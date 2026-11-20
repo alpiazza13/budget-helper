@@ -1,5 +1,15 @@
 # Local development
 
+## Prerequisites
+| Tool | Version | Install |
+|---|---|---|
+| Node | 24 LTS (`.nvmrc`; matches Lambda `nodejs24.x`) | `brew install fnm`, add `eval "$(fnm env --use-on-cd --shell zsh)"` to `~/.zshrc`, then `fnm install` in the repo |
+| pnpm | pinned by `packageManager` in `package.json` | `corepack enable` (ships with Node 24; no global pnpm) |
+| gitleaks | 8.x | `brew install gitleaks` (the pre-commit hook refuses to run without it) |
+| Docker | with Compose v2 | Docker Desktop |
+
+Then `pnpm install && pnpm hooks:install`. `pnpm install` fails on the wrong Node major (`engineStrict`). See [ADR-0013](adr/0013-toolchain.md).
+
 ## Daily loop
 ```bash
 docker compose up -d        # DynamoDB Local on :8000 (add --profile admin for dynamodb-admin on :8001)
@@ -16,9 +26,11 @@ pnpm sync:watch             # sync every 15 min in the foreground
 ## Useful commands
 | Command                                                   | What it does                                                                                                            |
 | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `pnpm typecheck` / `pnpm lint` / `pnpm test`              | the gate every change must pass                                                                                         |
+| `pnpm typecheck` / `pnpm lint` / `pnpm test`              | the gate every change must pass (`lint` = ESLint incl. dependency boundaries + `prettier --check`)                      |
 | `pnpm test:watch`                                         | Vitest watch mode                                                                                                       |
-| `pnpm config:check`                                       | report which config keys are set / missing / invalid, without printing values. Run this first for any config problem \| |
+| `pnpm build` / `pnpm format`                              | `tsc -b` all packages / Prettier write (Markdown is formatted by hand)                                                  |
+| `pnpm config:check [--env <file>]`                        | report which config keys are set / missing / invalid, without printing values. Run this first for any config problem   |
+| `pnpm hooks:install`                                      | install the lefthook git hooks                                                                                          |
 | `pnpm e2e`                                                | Playwright against the local stack with fake Google/Bedrock adapters                                                    |
 | `pnpm db:create-tables`                                   | create DynamoDB Local tables from the shared definitions                                                                |
 | `pnpm db:reset`                                           | drop + recreate local tables (destroys local data)                                                                      |
@@ -31,6 +43,17 @@ pnpm sync:watch             # sync every 15 min in the foreground
 | `pnpm gen:openapi`                                        | regenerate `openapi.json` + client types                                                                                |
 | `pnpm eval`                                               | run the AI suggester over fixtures/history and report agreement (costs Bedrock tokens)                                  |
 | `pnpm secrets:gitleaks`                                   | regenerate private gitleaks rules after changing `.env`                                                                 |
+
+Commands for later stages (DB, sync, users, fixtures, e2e, eval) appear as those stages land.
+
+## Git hooks and secret scanning
+- **pre-commit**: gitleaks scans the staged changes, then lint-staged runs Prettier on staged files.
+- **commit-msg**: gitleaks scans the commit message (private values are banned there too).
+- Both use `.gitleaks.private.toml` (gitignored) = the default gitleaks rules + rules for your private values: partner names (full and each name), owner names, the partner tab title, card last-4s from `CARD_ROUTES`, `SELF_EMAILS`, `GMAIL_ACCOUNT`, `BUDGET_SPREADSHEET_ID*`. Placeholders from `.env.example` (`1111`, `you@example.com`, …) are allowed.
+- If `.env` exists and is newer than `.gitleaks.private.toml`, the hook blocks the commit until you run `pnpm secrets:gitleaks`.
+- Findings are printed redacted. Don't bypass with `--no-verify`; remove the value and refer to "partner" / placeholders instead.
+- **Card last-4 that looks like a year** (19xx/20xx): `pnpm secrets:gitleaks` warns, because that rule will also match the year in dates. Write such dates differently in tracked files (e.g. `M/D/YY`) until an allowlist option is needed.
+- CI runs the same scan over the full history, building the private rules from the `PRIVATE_TERMS` repo secret (see SETUP §5).
 
 ## Signing in locally
 Use the real Google login (the web OAuth client has the localhost redirect URI). Your email must be in the Users table (`pnpm users:add`). Swagger UI for the API is at http://localhost:5173/api/docs.

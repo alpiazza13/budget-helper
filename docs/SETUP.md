@@ -29,12 +29,14 @@ A browser opens. Sign in **as the budget inbox account** (not your personal one)
 4. **Billing guardrail**: create an AWS Budget of $5/month with an email alert now. Don't wait for Stage 9.
 
 ## 5. Local secrets and private rules
+Requires gitleaks on PATH (`brew install gitleaks`; see LOCAL_DEV prerequisites).
 ```bash
 cp .env.example .env        # fill in every value
+pnpm config:check           # every key should be `set` (or `unset (optional)`)
 pnpm secrets:gitleaks       # writes .gitleaks.private.toml from .env
-pnpm hooks:install          # lefthook pre-commit
+pnpm hooks:install          # lefthook pre-commit + commit-msg
 ```
-In GitHub: add a repo secret `PRIVATE_TERMS` (newline-separated private strings: partner names, partner tab title, card last-4s, emails, spreadsheet IDs) so CI can run the same private scan.
+In GitHub: add a repo secret `PRIVATE_TERMS` so CI can run the same private scan. One term per line: partner full name **and** each of her names on its own line, owner names, the partner tab title, each card last-4, each private email, each spreadsheet ID. Lines starting with `#` are ignored. Without it, CI scans with the default rules only and prints a warning.
 
 ## 6. Users and rules
 ```bash

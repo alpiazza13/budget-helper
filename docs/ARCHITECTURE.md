@@ -69,13 +69,21 @@ budget-helper/
 ├─ infra/                  # AWS CDK (TypeScript)
 ├─ scripts/                # gmail-authorize, users, create-local-tables, migrations,
 │                          #   fixtures-capture, fixtures-scrub, gen-private-gitleaks, eval
+│  └─ hooks/               #   gitleaks.sh (shared by the lefthook pre-commit and commit-msg hooks)
 ├─ docs/
+├─ .github/workflows/      # ci.yml: typecheck, lint, test, build, gitleaks (default + private rules)
 ├─ docker-compose.yml      # dynamodb-local (+ optional dynamodb-admin)
+├─ eslint.config.js        # flat config; eslint.boundaries.js enforces the dependency rule
+├─ lefthook.yml            # git hooks (pnpm hooks:install)
+├─ tsconfig.base.json      # strict options shared by every package (project references)
+├─ vitest.config.ts        # one Vitest project per package
 ├─ .env.example
 └─ CLAUDE.md
 ```
 
 **Dependency rule**: `domain` depends only on `contracts`. `app-services` depends on `domain` + port *interfaces*. `adapters` implement those ports. `apps/*` wire everything together. This is what makes the domain heavily unit-testable and lets e2e tests swap Google/Bedrock for fakes.
+
+The rule is enforced by tooling ([ADR-0013](adr/0013-toolchain.md)): `eslint.boundaries.js` lists which workspace packages each package may import (`no-restricted-imports`), and bans Node built-ins, I/O clients and I/O globals (`fetch`, `process`, …) in `domain` and `contracts`. Each package's tsconfig has `rootDir: "src"`, so relative imports into another package fail to compile; packages import each other only through `@budget-helper/<name>`.
 
 ### Ports
 ```ts

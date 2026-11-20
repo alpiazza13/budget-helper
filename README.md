@@ -8,11 +8,13 @@ Reads purchase and payment notification emails from a dedicated Gmail inbox, tur
 
 ## Quickstart (local)
 
-Prerequisites: Node (see `.nvmrc`), pnpm, Docker, a Google Cloud project, and an AWS account with Bedrock model access. One-time setup is in [docs/SETUP.md](docs/SETUP.md).
+Prerequisites: Node 24 (see `.nvmrc`; e.g. `brew install fnm && fnm install`), pnpm via corepack (`corepack enable`), gitleaks (`brew install gitleaks`), Docker, a Google Cloud project, and an AWS account with Bedrock model access. One-time setup is in [docs/SETUP.md](docs/SETUP.md); toolchain details in [docs/LOCAL_DEV.md](docs/LOCAL_DEV.md).
 
 ```bash
 pnpm install
+pnpm hooks:install            # git hooks: gitleaks + formatting on every commit
 cp .env.example .env          # fill in values (see docs/SETUP.md)
+pnpm config:check             # set / missing / invalid per key (never prints values)
 pnpm secrets:gitleaks         # generate private gitleaks rules from .env
 docker compose up -d          # DynamoDB Local
 pnpm db:create-tables
