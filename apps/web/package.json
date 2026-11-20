@@ -1,0 +1,15 @@
+{
+  "name": "@budget-helper/web",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Vite + React SPA (Stage 7).",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@budget-helper/contracts": "workspace:*",
+    "@budget-helper/domain": "workspace:*",
+    "@budget-helper/api-client": "workspace:*"
+  }
+}

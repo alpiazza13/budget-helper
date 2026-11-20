@@ -1,0 +1,10 @@
+{
+  "name": "@budget-helper/api-client",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Generated OpenAPI client types (build artifact, Stage 6).",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

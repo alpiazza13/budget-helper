@@ -1,0 +1,14 @@
+{
+  "name": "@budget-helper/infra",
+  "version": "0.0.0",
+  "private": true,
+  "description": "AWS CDK app (Stage 9).",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@budget-helper/contracts": "workspace:*",
+    "@budget-helper/adapters": "workspace:*"
+  }
+}
