@@ -18,23 +18,29 @@ const ALLOWED = {
   scripts: ['contracts', 'domain', 'app-services', 'adapters'],
 };
 
-/** Packages that must stay pure: no Node built-ins, no I/O clients, no ambient I/O globals. */
-const PURE = new Set(['packages/contracts', 'packages/domain']);
+/**
+ * Packages that do no I/O: no Node built-ins, no I/O clients, no ambient I/O globals, no dynamic import().
+ * contracts and domain are pure; app-services orchestrates through port interfaces; adapters do the I/O.
+ */
+const NO_IO = new Set(['packages/contracts', 'packages/domain', 'packages/app-services']);
 
 const NODE_BUILTINS = [
   ...new Set(builtinModules.filter((m) => !m.startsWith('_')).map((m) => m.replace(/^node:/, ''))),
 ];
 const IO_PACKAGES = ['@aws-sdk/*', '@googleapis/*', 'googleapis', 'google-auth-library', 'pino', 'hono', 'hono/*'];
+const IO_GLOBALS = ['fetch', 'process', 'require', 'XMLHttpRequest', 'WebSocket', 'Buffer'];
+const GLOBAL_OBJECTS = ['globalThis', 'window', 'self', 'global'];
 
 /** @returns {import('eslint').Linter.Config[]} */
 export function boundaryConfigs() {
   return Object.entries(ALLOWED).map(([dir, allowed]) => {
     const self = dir.split('/').at(-1);
     const forbidden = WORKSPACE.filter((p) => p !== self && !allowed.includes(p));
+    const allowedText = allowed.length ? allowed.map((p) => `@budget-helper/${p}`).join(', ') : 'no workspace packages';
     const patterns = [
       {
         group: forbidden.flatMap((p) => [`@budget-helper/${p}`, `@budget-helper/${p}/*`]),
-        message: `${dir} may only import ${allowed.length ? allowed.map((p) => `@budget-helper/${p}`).join(', ') : 'no workspace packages'} (dependency rule, ARCHITECTURE §2).`,
+        message: `${dir} may only import ${allowedText} (dependency rule, ARCHITECTURE §2).`,
       },
       {
         group: ['@budget-helper/*/*'],
@@ -42,28 +48,24 @@ export function boundaryConfigs() {
       },
     ].filter((p) => p.group.length > 0);
 
-    const config = {
-      name: `boundaries/${dir}`,
-      files: [`${dir}/**/*.{ts,tsx,js,mjs}`],
-      rules: { 'no-restricted-imports': ['error', { patterns }] },
-    };
+    /** @type {Record<string, import('eslint').Linter.RuleEntry>} */
+    const rules = {};
+    /** Exact module names. Built-ins must not be gitignore-style patterns: Node's `domain` would match @budget-helper/domain. */
+    const paths = [];
 
-    if (PURE.has(dir)) {
-      patterns.push(
-        {
-          group: ['node:*', ...NODE_BUILTINS, ...NODE_BUILTINS.map((m) => `${m}/*`)],
-          message: `${dir} is pure: no Node built-ins / I/O.`,
-        },
-        { group: IO_PACKAGES, message: `${dir} is pure: I/O clients belong in packages/adapters.` },
-      );
-      config.rules['no-restricted-globals'] = [
+    if (NO_IO.has(dir)) {
+      const message = `${dir} does no I/O (I/O belongs in packages/adapters).`;
+      paths.push(...NODE_BUILTINS.map((name) => ({ name, message })));
+      patterns.push({ group: ['node:*'], message }, { group: IO_PACKAGES, message });
+      rules['no-restricted-globals'] = ['error', ...IO_GLOBALS.map((name) => ({ name, message }))];
+      rules['no-restricted-properties'] = [
         'error',
-        ...['fetch', 'process', 'require', 'XMLHttpRequest', 'WebSocket', 'Buffer'].map((name) => ({
-          name,
-          message: `${dir} is pure: no I/O or process access.`,
-        })),
+        ...GLOBAL_OBJECTS.flatMap((object) => IO_GLOBALS.map((property) => ({ object, property, message }))),
       ];
+      rules['no-restricted-syntax'] = ['error', { selector: 'ImportExpression', message: `${message} No import().` }];
     }
-    return config;
+
+    rules['no-restricted-imports'] = ['error', { paths, patterns }];
+    return { name: `boundaries/${dir}`, files: [`${dir}/**/*.{ts,tsx,js,mjs}`], rules };
   });
 }

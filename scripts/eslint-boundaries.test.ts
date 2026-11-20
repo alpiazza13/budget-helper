@@ -27,6 +27,8 @@ describe('dependency boundaries', () => {
     ['packages/domain/src/x.ts', "import { S3Client } from '@aws-sdk/client-s3';"],
     ['packages/contracts/src/x.ts', "import { x } from '@budget-helper/domain';"],
     ['packages/app-services/src/x.ts', "import { x } from '@budget-helper/adapters';"],
+    ['packages/app-services/src/x.ts', "import { DynamoDBClient } from '@aws-sdk/client-dynamodb';"],
+    ['packages/app-services/src/x.ts', "import { readFile } from 'node:fs/promises';"],
     ['packages/adapters/src/x.ts', "import { x } from '@budget-helper/api';"],
     ['apps/web/src/x.ts', "import { x } from '@budget-helper/adapters';"],
     ['apps/api/src/x.ts', "import { x } from '@budget-helper/domain/src/money';"],
@@ -51,5 +53,11 @@ describe('dependency boundaries', () => {
       'no-restricted-globals',
     );
     expect(errors('packages/domain/src/x.ts', 'export const e = process.env;')).toContain('no-restricted-globals');
+    expect(errors('packages/domain/src/x.ts', 'export const e = globalThis.process.env;')).toContain(
+      'no-restricted-properties',
+    );
+    expect(errors('packages/app-services/src/x.ts', "export const m = () => import('node:fs');")).toContain(
+      'no-restricted-syntax',
+    );
   });
 });
