@@ -1,0 +1,271 @@
+# Budget Helper — Design
+
+| | |
+|---|---|
+| Status | Draft v1 — approved for implementation |
+| Last updated | 2026-11-20 |
+| Related | [ARCHITECTURE.md](ARCHITECTURE.md) · [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) · [ADRs](adr/) |
+
+> **Privacy rule for this repo:** the owner's partner is only ever called "partner" in code, docs, tests, commit messages and logs. Her name, the real partner tab title, card digits, email addresses and the spreadsheet ID live only in `.env` (locally) and SSM Parameter Store (in AWS). See [ADR-0009](adr/0009-private-values-outside-git.md).
+
+---
+
+## 1. Problem
+
+Purchases and payments generate notification emails (card alerts, Venmo, etc.) that land in a dedicated **budget inbox** (a personal Gmail account). Today the owner reads each one, types a row into the right tab of a Google Sheets budget, and trashes the email. That is slow, repetitive and easy to fall behind on.
+
+## 2. Goals and non-goals
+
+**Goals (v1)**
+- Read the budget inbox automatically and turn relevant emails into **suggested budget rows**.
+- Let an authorized user **approve, edit-then-approve, or reject** each suggestion in a web app.
+- Approved suggestions are **written to Google Sheets** (columns A–F only) and the source email is **trashed** once everything from it is resolved.
+- The user can always see the **raw email** behind a suggestion.
+- Run **locally first**; later host on AWS for **near-zero monthly cost**.
+- Keep private values (partner identity, card digits, account emails, spreadsheet ID) **out of git**.
+
+**Non-goals (v1)**
+- Writing to any tab other than `spending`, `partner_spending`, `calcio`.
+- Editing columns beyond A–F (formula columns like Parent Category are left alone).
+- Fully automatic publishing without human approval.
+- Multi-budget / multi-tenant support. Other users only ever see *this* budget, if allowlisted.
+- Real-time push from Gmail (polling is enough; see [ADR-0005](adr/0005-poll-gmail-history.md)).
+- Mobile app. The web UI should be usable on a phone browser, but no native app.
+
+## 3. Requirements
+
+### Functional
+| ID | Requirement |
+|---|---|
+| F1 | Ingest new messages from the budget inbox that match the sender allowlist. |
+| F2 | Parse each message into zero or more **events** (purchase, Venmo payment, calcio log, ignorable). |
+| F3 | Produce **suggestions** for the `spending`, `partner_spending` and `calcio` tabs. |
+| F4 | List pending suggestions; view each one with its source email (rendered HTML, plain text, headers). |
+| F5 | Edit a suggestion's fields; approve (with or without edits); reject. |
+| F6 | On approval, write to the sheet: append a row and/or adjust an existing row's price (reimbursements). |
+| F7 | Trash a source email when every suggestion linked to it is resolved (configurable; disabled in dev). |
+| F8 | Record an audit log of every user action (before/after state). |
+| F9 | Sign in with Google; only allowlisted users get in; permissions are per user (`read`, `write`, `admin`). |
+| F10 | Manual "Sync now" plus a scheduled sync. |
+| F11 | Plain-English **parsing rules** (owner-authored, versioned) guide the AI. |
+
+### Non-functional
+| ID | Requirement |
+|---|---|
+| N1 | Hosting cost ≈ $0–2/month excluding the domain (see §14). |
+| N2 | Budget data is visible only to allowlisted users. Raw emails are treated as sensitive. |
+| N3 | Private values are never in source control, enforced by gitleaks in a pre-commit hook and in CI. |
+| N4 | Ingest is idempotent: re-running sync never duplicates suggestions. |
+| N5 | Sheet writes are safe: header verification, row-content verification before adjustments, no double appends on retry. |
+| N6 | Fully runnable locally with a **dev copy** of the spreadsheet and trashing disabled. |
+| N7 | Typed end to end (TypeScript strict, shared zod schemas, OpenAPI contract). |
+| N8 | Docs are updated in the same change as the code. |
+
+## 4. Scope of v1
+
+### 4.1 Target tabs
+
+Tab titles are configured in env; code only knows the **tab keys**.
+
+| Tab key | Env var for title | Columns written | Row date format |
+|---|---|---|---|
+| `spending` | `TAB_SPENDING_TITLE` | A Date · B Description · C Category · D Method · E Price · F Period | `M/D/YYYY` |
+| `partner_spending` | `TAB_PARTNER_SPENDING_TITLE` | same as `spending` | `M/D/YYYY` |
+| `calcio` | `TAB_CALCIO_TITLE` | A Date · B Duration (minutes) · C Location · D Price · E Notes · F period | `M/D/YY` |
+
+Columns G onward are never written. Some tabs keep summary formulas to the right of the data, and Parent Category (H) is formula-driven.
+
+### 4.2 Email types handled
+
+Only messages from allowlisted senders are ingested (`INGEST_SENDERS` + calcio rule). Everything else in the inbox is ignored and never stored.
+
+| Source | Detection | Result |
+|---|---|---|
+| Wells Fargo card alert | sender `alerts@notify.wellsfargo.com`, subject "You made a purchase…" | Purchase → tab and Method from `CARD_ROUTES` by last 4 |
+| Bank of America card alert | sender `onlinebanking@ealerts.bankofamerica.com` | Purchase → `partner_spending` (via `CARD_ROUTES`) |
+| Target Circle card alert | forwarded by the owner; inner sender `TargetCard.Services@…target.com` | Purchase → `spending` (via `CARD_ROUTES`) |
+| Venmo "You paid X" | sender `venmo@venmo.com` (direct or forwarded) | Payment → new row for the payer's tab, Method `Venmo` |
+| Venmo "X paid you" / "X paid $N to your Venmo account" | same | Reimbursement → adjust the payee's original row (see §8) |
+| Venmo "X requests $N" | same | **Ignored** |
+| Venmo monthly "transaction history" | same | **Ignored** |
+| Calcio update | from owner's address, subject matches `/^\s*calcio update\s*$/i` | Calcio row (see §9) |
+| Anything else from an allowlisted sender | — | `unparsed`: AI fallback extraction, flagged **needs review** |
+
+BofA and Target exact formats are captured as fixtures in Implementation Stage 2 (they aren't inspected yet).
+
+## 5. Key concepts
+
+- **SourceEmail**: one Gmail **message** (not thread), keyed by Gmail message ID. Raw content is stored by the app because Gmail permanently deletes trashed messages after 30 days. Has a `disposition`: `suggested`, `ignored` or `unparsed`.
+- **ParsedEvent**: deterministic output of a sender-specific parser, e.g. `CardPurchase{issuer, last4, amountCents, merchantRaw, date}` or `VenmoPayment{accountOwner, direction, counterparty, amountCents, note, date}`.
+- **Suggestion**: a proposed change to the budget, made of one or more **operations**. It links to one or more source messages (one Venmo transfer can arrive as two emails).
+- **Operation**:
+  - `append{tabKey, row}`: add a row.
+  - `adjust{tabKey, rowRef{rowNumber, expected{date, description, priceCents}}, deltaCents}`: change an existing row's price (reimbursements). `expected` is a snapshot; the write is refused if the row no longer matches.
+- **Interaction**: audit record of a user action on a suggestion (edit, approve, reject, retry) with before/after.
+- **Parsing rules**: owner-authored plain-English guidance for the AI, stored in the DB with versions. Every suggestion records the rules version it was generated with.
+- **Memory**: learned mappings from approvals, e.g. normalized merchant → past final rows, calcio team → venue.
+
+## 6. Processing pipeline
+
+```
+Gmail ──sync──▶ SourceEmail ──parse──▶ ParsedEvent[] ──route/dedupe──▶ draft ops ──AI enrich──▶ Suggestion(pending)
+                                                                                                    │
+User: edit / approve / reject ◀──────────────────────────────────────────────────────────────────────┘
+          │ approve
+          ▼
+     Publish ops to Sheets ──▶ Suggestion(published) ──▶ memory update ──▶ trash email if all resolved
+```
+
+1. **Sync** (scheduled every 15 min and on demand): call `history.list` from the stored `historyId`, collect `messagesAdded`, fetch metadata, and keep only allowlisted senders. If the history cursor has expired (404), fall back to `messages.list` with the ingest query since the last successful sync date. Skip message IDs already stored (idempotent).
+2. **Store** metadata in DynamoDB and raw MIME (HTML + text) in the blob store.
+3. **Parse** with a deterministic parser picked by sender/subject. Parsers extract every **factual** field (amount, date, card last 4, merchant, counterparty) using code, never the AI.
+4. **Route** to tab and Method using `CARD_ROUTES` and Venmo owner rules (§7). **Dedupe** Venmo transfers seen from both sides.
+5. **Enrich with AI** (Bedrock): description, category and period for purchases; extraction for calcio; best-effort fields for `unparsed`. The AI gets the parsed event, not the raw email (except for the `unparsed` fallback, which is redacted first; see §12).
+6. **Create a Suggestion** with `aiOperations` (immutable) and `operations` (editable), plus warnings and confidence.
+
+Warnings shown in the UI include: `possible_duplicate` (same tab, date and amount already in the sheet or pending), `needs_review` (AI fallback, or a validation check failed), `new_category` (category not in the tab's vocabulary), `no_candidate_row` (reimbursement with no match).
+
+## 7. Routing
+
+### Cards
+`CARD_ROUTES` (env, JSON) maps `issuer:last4` (or `issuer:*`) to a tab and Method label:
+
+```json
+{
+  "wellsfargo:1111": { "tab": "spending", "method": "Autograph Card" },
+  "wellsfargo:2222": { "tab": "spending", "method": "Bilt Card" },
+  "wellsfargo:3333": { "tab": "spending", "method": "Active Cash Credit Card" },
+  "bofa:*":          { "tab": "partner_spending", "method": "Credit Card" },
+  "target:*":        { "tab": "spending", "method": "Target Card" }
+}
+```
+(Digits above are placeholders.) An unknown card produces a suggestion with `needs_review` and no tab preselected.
+
+### Venmo account owner
+The budget inbox receives Venmo notifications for two accounts. Owner is decided by the envelope:
+- Forwarded by an address in `SELF_EMAILS` → owner = **self**.
+- Sent directly by `venmo@venmo.com` → owner = `VENMO_DIRECT_OWNER` (expected: `partner`; see open question Q1).
+
+Counterparty class: names in `SELF_NAMES` → self; names in `PARTNER_NAMES` → partner; anyone else → friend.
+
+## 8. Reimbursements and transfers
+
+Rows are **net of reimbursement**: if someone pays the owner back for part of a dinner, the owner's dinner row is reduced by that amount. If the payer is the partner, she also gets her own row for what she paid.
+
+| Event | Operations |
+|---|---|
+| Owner or partner pays a friend ("You paid X $N") | `append` to the payer's tab, Method `Venmo`, AI description from the Venmo note |
+| Friend pays owner ("X paid you $N") | `adjust` owner's original row by −N |
+| Partner pays owner $N | `adjust` owner's original row by −N **and** `append` to `partner_spending`: same date, description, category and period as the original, Method `Venmo`, price N |
+| Owner pays partner $N | mirror image: `adjust` partner's original row by −N **and** `append` to `spending` (assumption; see Q2) |
+| Friend pays partner | `adjust` partner's original row by −N (assumption; see Q2) |
+
+**Dedupe**: a self↔partner transfer usually arrives twice (once from each Venmo account). Key: `venmo:{payer}:{payee}:{amountCents}:{localDate}`. The second email is linked to the existing suggestion instead of creating a new one, even if that suggestion is already published.
+
+**Finding the original row** happens when the suggestion is viewed, not frozen when it's created, because the original may be approved later:
+- Candidates are **published rows** in the target tab: the last ~200 rows from the sheet, filtered to dates from (payment date − 21 days) to the payment date, with price ≥ N.
+- Ranking: token overlap between the Venmo note and the description, mention of the partner/"with", recency, and price closeness (exact half or exact amount scores higher).
+- The UI shows the top 5 in a dropdown. If the original is probably still pending in the app, the UI says to approve it first and then refresh the candidates.
+- No candidate → `no_candidate_row`. The user can type a row number, or reject and do it manually. Imperfect handling is acceptable in v1.
+
+**Safe adjust**: before writing, re-read the referenced row. If date, description and price all equal `expected`, write the new price. If not, search the tab for exactly one row matching `expected` (rows may have moved). If there is exactly one, use it; otherwise fail with `row_moved` and let the user re-pick.
+
+## 9. Calcio
+
+Calcio emails are free-text logs the owner sends to the inbox (e.g. `Yesterday 11/10, 45 minutes, rangers match, tied 1-1…`). They contain no spending.
+
+AI extraction (Bedrock, tool-forced JSON) returns:
+- `date`: resolved from relative words ("today", "yesterday") against the email's **send time in `America/New_York`**. Messages are often sent after midnight UTC, so the UTC date would be wrong.
+- `durationMinutes`
+- `teamOrEvent`: e.g. "elders", "rangers", "nycfooty".
+- `notes`: the text with the leading date and duration fragments removed. Guard: ≥90% of note tokens must appear in the email, or the suggestion is flagged `needs_review`.
+
+Then:
+- `location` comes from calcio memory (team keyword → most recent venue seen in the tab, bootstrapped by reading existing rows). If unknown, the AI guesses and the suggestion is flagged `needs_review`.
+- `price` = 0. `period` = blank, unless the parsing rules say otherwise.
+
+## 10. Review and publish
+
+### Suggestion state machine
+```
+pending ──approve──▶ publishing ──ok──▶ published
+   │  ▲                   │
+   │  └──edit             └──error──▶ publish_failed ──retry──▶ publishing
+   └──reject──▶ rejected                    └──reject──▶ rejected
+```
+- Edits and approvals carry the suggestion's `version` (optimistic concurrency), so two users can't overwrite each other.
+- `approve` may include edited operations in the same call.
+- Publishing runs operations **in order** and records per-operation status (`todo`, `writing`, `done`, `failed`), so a retry resumes where it stopped.
+- **No double appends**: an append marks itself `writing` with its intended row before calling Sheets. On retry, an op in `writing` first checks the last rows of the tab for that exact content. If it's found, the op is marked `done` without writing again.
+- **Per-tab lock** (a DynamoDB lease item) serializes appends so two approvals can't claim the same "next row".
+- **Header check** before every write: row 1, columns A–F must exactly equal the tab registry's headers, or the publish fails with `schema_mismatch`.
+- Values are written with `valueInputOption=USER_ENTERED` as real numbers and dates. A text price would be skipped by the sheet's `SUM` total.
+- The "next row" is found from the last non-empty cell in column A, never with `values.append`, because summary formulas sit to the right of the data.
+
+## 11. Email trashing
+
+- Trash **one message** (`users.messages.trash`) at a time, never the whole thread. Alerts with the same subject share a thread.
+- `suggested` emails: trash when every linked suggestion is `published` or `rejected`.
+- `ignored` emails (Venmo requests, statements): trash immediately if `AUTO_TRASH_IGNORED=true` (default `false` in v1, so behavior can be observed first).
+- `unparsed` emails with no suggestion: trash when the user clicks "Dismiss".
+- Never permanently delete. The OAuth scope is `gmail.modify`, which can't permanently delete anyway.
+- `GMAIL_TRASH_ENABLED=false` in dev. The app logs what it *would* have trashed.
+
+## 12. AI usage and data handling
+
+- **Provider**: Amazon Bedrock, Claude Haiku-class model via the Converse API with forced tool use for structured output ([ADR-0006](adr/0006-deterministic-parsers-then-llm.md)). The model ID is configurable.
+- **What the AI decides**: description, category, period, calcio extraction and venue guess, and fields for `unparsed` emails. **What it never decides**: amounts, card routing, or which account a payment came from.
+- **Prompt contents**: active parsing rules, tab schema, category vocabulary (distinct Category values in recent rows), ~50 recent rows from the target tab as style examples, memory hits for the same merchant or team, and the parsed event JSON.
+- **Learning**: no fine-tuning. Approved suggestions feed memory (exact-match lookup on normalized merchant). This is a lightweight retrieval step, with no vector DB.
+- **Raw email to the AI**: only for the `unparsed` fallback, after redaction: digit runs of 8+ are masked, along with card-number patterns and anything that looks like an account number. The fallback's extracted amount must appear literally in the email text, or the suggestion is flagged `needs_review`.
+- **Data processing**: Bedrock runs inside the AWS account. Confirm during setup that AWS's Bedrock data-privacy terms still say prompts and outputs aren't used for model training. Prompts and completions are never logged by the app.
+- **Validation**: every AI response is parsed with zod. On failure, retry once; then create the suggestion with only the deterministic fields filled in and flag it `needs_review`.
+
+## 13. Security and privacy
+
+- **Auth**: Google OIDC sign-in (scopes `openid email profile` only) → allowlist check in the `Users` table → app-issued session JWT in a `__Host-session` cookie (HttpOnly, Secure, SameSite=Lax, 12 h). Users who aren't allowlisted get a 403 page and no record is created; the attempt is logged.
+- **Authorization**: each user has a permission set (`read`, `write`, `admin`), checked per endpoint. The user record is loaded on every request, so revoking access takes effect immediately.
+- **CSRF**: SameSite=Lax plus a required `X-Requested-With: budget-helper` header on every non-GET request.
+- **Viewing raw email**: HTML is rendered in an `<iframe sandbox>` (no scripts, no same-origin) via `srcdoc`, with a CSP that blocks remote images (tracking pixels) and forms. A plain-text tab is also available.
+- **Service credentials**:
+  - Gmail: an OAuth refresh token for the budget inbox (`gmail.modify`).
+  - Sheets: a service account with Editor access on **only** the budget spreadsheet (and a separate dev copy).
+  - Both are stored in SSM SecureString (AWS-managed key) or a gitignored `secrets/` dir locally.
+- **Data at rest**: DynamoDB and S3 server-side encryption (default). The S3 bucket blocks all public access.
+- **Logging**: pino with redaction. Email bodies, prompts, row descriptions and partner identifiers are never logged; IDs and amounts are OK.
+- **Repo hygiene**: `.env`, `secrets/` and `.gitleaks.private.toml` are gitignored. A generated private gitleaks config blocks the partner name, the partner tab title, configured card digits and account emails (pre-commit + CI).
+- **Test fixtures** are synthetic or scrubbed with `pnpm fixtures:scrub` (replaces private values from `.env` with placeholders).
+
+## 14. Cost model (AWS, steady state)
+
+| Item | Expected monthly cost |
+|---|---|
+| Lambda (API + sync every 15 min ≈ 3k invocations) | $0, within the always-free tier |
+| DynamoDB (on-demand, < 100 MB) | ~$0, within the always-free storage; request charges are cents |
+| S3 raw email store (< 100 MB) | < $0.01 |
+| API Gateway HTTP API (a few thousand requests) | ~$0.01 |
+| CloudFront | $0 at this volume |
+| EventBridge Scheduler | $0 at this volume |
+| SSM Parameter Store (standard params, AWS-managed key) | $0 |
+| Bedrock (Haiku-class, ~300 calls × ~3k tokens) | well under $1 |
+| CloudWatch Logs (30-day retention) | cents |
+| Domain at Porkbun (DNS stays at Porkbun) | ~$10–15/year |
+
+**Cost traps to avoid**: putting Lambdas in a VPC (needs a NAT gateway, ~$30+/mo), Secrets Manager ($0.40/secret/mo; use SSM SecureString), customer-managed KMS keys ($1/mo each), Route 53 hosted zone (unneeded with Porkbun DNS), unbounded log retention. An **AWS Budget alarm at $5** is created in Deploy Stage 9.
+
+## 15. Open questions
+
+| # | Question | Current assumption |
+|---|---|---|
+| Q1 | Are Venmo emails sent directly (not forwarded) to the budget inbox always from the partner's Venmo account? | Yes → `VENMO_DIRECT_OWNER=partner` |
+| Q2 | When the owner pays the partner (or a friend pays the partner), is it the mirror image of §8? | Yes, mirror image |
+| Q3 | For the partner's reimbursement row, is Method `Venmo` and date = original row's date right? | Yes |
+| Q4 | Zelle notifications (forwarded): same as Venmo reimbursements? | v1: `unparsed` → manual |
+| Q5 | Card refunds/credits: negative row, or adjust the original? | v1: `needs_review` with a negative amount |
+| Q6 | Should rule-ignored emails be auto-trashed? | Off in v1; revisit after a week |
+| Q7 | Period column rules (e.g. groceries → store name; subway → weekly range) | Written into the parsing rules text; learned from examples |
+
+## 16. Decisions
+
+See [docs/adr](adr/). Summary:
+0002 serverless (no containers in prod) · 0003 DynamoDB · 0004 Zod + OpenAPI with Hono · 0005 poll Gmail history · 0006 deterministic parsers, then the AI · 0007 tab schemas in code · 0008 Google OIDC + allowlist + session cookie · 0009 private values outside git · 0010 message is the unit of processing · 0011 Vite SPA, not Next.js · 0012 Docker only for local dependencies.

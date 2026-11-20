@@ -1,0 +1,33 @@
+# CLAUDE.md — rules for working in this repo
+
+Read [docs/DESIGN.md](docs/DESIGN.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before making changes. Work stage by stage per [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md).
+
+## Hard rules
+1. **Privacy.** Never write the partner's name, the partner tab title, card numbers or last-4 digits, real email addresses, or the spreadsheet ID into any tracked file: code, tests, fixtures, docs, comments, commit messages. Refer to her only as "partner". Read such values from config (`packages/adapters/src/config.ts`). Use placeholders in examples (`1111`, `you@example.com`).
+2. **Fixtures** must be synthetic or produced by `pnpm fixtures:scrub` and reviewed. Never commit anything from `fixtures-raw/`.
+3. **Never write to the real spreadsheet or trash real email from tests or local dev.** Local dev uses the dev spreadsheet and `GMAIL_TRASH_ENABLED=false`. Live tests run only with `LIVE_TESTS=1` and only against the dev sheet.
+4. **Amounts are never produced by the LLM** for known senders. Parsers extract facts; the LLM fills judgment fields only.
+5. **Money is integer cents** internally. Dates are local `YYYY-MM-DD` in `America/New_York`.
+6. **Sheet writes touch columns A–F only**, with a header check first. Never use `values.append`.
+7. Respect the dependency rule: `domain` has no I/O and imports only `contracts`.
+8. Don't log email bodies, prompts, completions, descriptions or partner identifiers.
+9. You may read `.env` when debugging, but run `pnpm config:check` first. Never copy real `.env` values into tracked files or commit messages, and never print secrets (tokens, client secrets, the JWT secret, keys) in output. Don't open `secrets/`.
+
+## Every change
+- `pnpm typecheck && pnpm lint && pnpm test` must pass.
+- If you changed an API route: `pnpm gen:openapi` and commit the generated client types.
+- Update docs **in the same change**: affected sections of DESIGN/ARCHITECTURE, LOCAL_DEV/SETUP/DEPLOY/RUNBOOK if commands or setup changed, PARSERS.md for parser changes.
+- A significant or hard-to-reverse decision gets a new ADR in `docs/adr/` (copy `0000-template.md`).
+- Add a line to `CHANGELOG.md`.
+
+## Git workflow
+- One branch per stage or feature: `stage_or_feature-<n>-<short-name>` (e.g. `stage-0-scaffold`), created from an up-to-date `main`.
+- Small commits with conventional messages; never commit directly to `main`.
+- At the end of a stage: all checks green, docs + CHANGELOG updated, then open a PR (`gh pr create`) summarizing what was built and any deviations from the docs.
+- Never force-push, rewrite history, or merge without the owner's approval.
+
+## Conventions
+- TypeScript strict; zod at every boundary (HTTP, DB, config, LLM output, Sheets reads).
+- Tests next to code (`*.test.ts`); fixtures under `packages/domain/test/fixtures/`.
+- IDs are ULIDs. Errors use the shared `{ error: { code, message, details? } }` shape.
+- Conventional commit messages (`feat:`, `fix:`, `docs:`, `chore:`, `test:`).

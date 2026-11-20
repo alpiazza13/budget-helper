@@ -1,0 +1,43 @@
+# One-time setup
+
+Everything here is done once per environment. Record anything non-obvious you discover back into this file.
+
+## 1. Spreadsheets
+1. In Google Sheets, **File → Make a copy** of the real Budget spreadsheet → name it `Budget (dev)`. Local development only ever points at this copy.
+2. Note both spreadsheet IDs (the long ID in the URL). The dev ID goes in `.env` as `BUDGET_SPREADSHEET_ID`; the real ID goes only into SSM at deploy time.
+
+## 2. Google Cloud project
+1. Create a project (e.g. `budget-helper`) at console.cloud.google.com.
+2. **Enable APIs**: Gmail API, Google Sheets API.
+3. **OAuth consent screen**: External, app name "Budget Helper", your email as support/developer contact. Scopes: `openid`, `email`, `profile`, `https://www.googleapis.com/auth/gmail.modify`.
+4. **Publishing status**: Google OAuth apps left in *Testing* issue refresh tokens that expire after about 7 days, which would break sync weekly. For a personal app, move it to *In production* and accept the "unverified app" warning when you authorize. `gmail.modify` is a restricted scope; check Google's current policy for personal/unverified use at setup time and record what you found here.
+5. **OAuth clients**:
+   - `budget-helper-login`: type *Web application*. Authorized redirect URIs: `http://localhost:5173/api/auth/google/callback` (plus the production URL in Stage 9). → `LOGIN_OAUTH_CLIENT_ID/SECRET`.
+   - `budget-helper-gmail`: type *Desktop app* (used only by the loopback authorize script). → `GMAIL_OAUTH_CLIENT_ID/SECRET`.
+6. **Service account** for Sheets: IAM → Service accounts → create `budget-sheets`. Create a JSON key → save as `secrets/sheets-sa.json` (gitignored). Share **only** `Budget (dev)` (and later the real Budget) with the service account's email as **Editor**.
+
+## 3. Gmail refresh token (budget inbox)
+```bash
+pnpm gmail:authorize
+```
+A browser opens. Sign in **as the budget inbox account** (not your personal one) and approve `gmail.modify`. The script prints a refresh token → `GMAIL_REFRESH_TOKEN` in `.env`. Redo this if you see `invalid_grant` (see RUNBOOK).
+
+## 4. AWS account
+1. Create an AWS account (or reuse one). Turn on MFA for root; create an admin IAM Identity Center user for yourself.
+2. Configure the CLI profile `budget-helper` (`aws configure sso`).
+3. **Bedrock**: in `BEDROCK_REGION`, open Bedrock → Model access → enable a Claude Haiku-class model. Put its model or inference-profile ID in `BEDROCK_MODEL_ID`. Confirm the current Bedrock data-privacy statement (no training on inputs) and note the date you checked here.
+4. **Billing guardrail**: create an AWS Budget of $5/month with an email alert now. Don't wait for Stage 9.
+
+## 5. Local secrets and private rules
+```bash
+cp .env.example .env        # fill in every value
+pnpm secrets:gitleaks       # writes .gitleaks.private.toml from .env
+pnpm hooks:install          # lefthook pre-commit
+```
+In GitHub: add a repo secret `PRIVATE_TERMS` (newline-separated private strings: partner names, partner tab title, card last-4s, emails, spreadsheet IDs) so CI can run the same private scan.
+
+## 6. Users and rules
+```bash
+pnpm users:add you@example.com --perms read,write,admin
+pnpm rules:set ./my-rules.md     # my-rules.md is gitignored; rules live in the DB
+```

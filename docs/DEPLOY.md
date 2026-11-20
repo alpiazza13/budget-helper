@@ -1,0 +1,42 @@
+# Deploying to AWS
+
+> Filled in during Stage 9. Outline and decisions below; replace TODOs with exact commands as they're validated.
+
+## Shape
+- CDK app in `infra/` with stacks: `Data`, `Api`, `Worker`, `Web`, `Ops` (see IMPLEMENTATION_PLAN Stage 9).
+- Region: `us-east-1` (also needed for the CloudFront ACM certificate).
+- **No VPC** for any Lambda (avoids NAT gateway cost).
+- One environment (`prod`) to begin with; `TABLE_PREFIX=bh-prod-`.
+
+## Secrets and private config (SSM Parameter Store, SecureString, AWS-managed key)
+| Parameter | Content |
+|---|---|
+| `/budget-helper/prod/gmail-refresh-token` | Gmail refresh token |
+| `/budget-helper/prod/gmail-oauth-client` | JSON `{id, secret}` |
+| `/budget-helper/prod/login-oauth-client` | JSON `{id, secret}` |
+| `/budget-helper/prod/session-jwt-secret` | random 48 bytes, base64 |
+| `/budget-helper/prod/sheets-sa-key` | service account JSON |
+| `/budget-helper/prod/private-config` | JSON: spreadsheet ID, partner tab title, `CARD_ROUTES`, `SELF_*`, `PARTNER_NAMES`, `GMAIL_ACCOUNT` |
+
+Create them with `scripts/ssm-put.ts` (reads from a local file you then delete). TODO: exact command.
+
+## First deploy
+1. `pnpm -C infra cdk bootstrap` (once per account/region).
+2. Put SSM parameters.
+3. `pnpm -C infra cdk deploy --all`.
+4. `pnpm users:add you@example.com --perms read,write,admin --env prod`.
+5. `pnpm sync:init --from-now --env prod` (or copy the local cursor if cutting over from local).
+6. Google Cloud: add `https://budget.<your-domain>/api/auth/google/callback` to the web OAuth client.
+
+## Custom domain (Porkbun)
+1. CDK requests an ACM certificate for `budget.<your-domain>` in `us-east-1` (DNS validation).
+2. At Porkbun, add the validation CNAME shown in ACM; wait for *Issued*.
+3. At Porkbun, add `CNAME budget → <distribution>.cloudfront.net`.
+4. Set `APP_BASE_URL` accordingly and redeploy.
+
+## CI/CD
+- GitHub Actions `deploy.yml`: on tag `v*` or manual dispatch, assume an AWS role via GitHub OIDC (no stored AWS keys), run `cdk deploy --all --require-approval never` behind a GitHub Environment with required reviewer.
+
+## Rollback
+- Lambda code: redeploy the previous tag.
+- Data: DynamoDB point-in-time recovery is **off** by default (it costs money); enable it if the data ever matters beyond the sheet (the sheet is the system of record for budget rows).

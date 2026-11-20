@@ -1,0 +1,268 @@
+# Budget Helper — Architecture
+
+Companion to [DESIGN.md](DESIGN.md). This file describes *how* the system is built: components, repo layout, data model, API, and the main flows.
+
+## 1. System overview
+
+```mermaid
+flowchart LR
+  subgraph Google
+    GM[Gmail: budget inbox]
+    GS[Google Sheets: Budget]
+    GO[Google OIDC]
+  end
+  subgraph AWS
+    CF[CloudFront]
+    S3W[S3: web assets]
+    APIGW[API Gateway HTTP API]
+    API[Lambda: api]
+    SYNC[Lambda: sync worker]
+    SCH[EventBridge Scheduler 15 min]
+    DDB[(DynamoDB)]
+    S3R[(S3: raw emails)]
+    SSM[SSM Parameter Store]
+    BR[Bedrock]
+  end
+  User((User browser)) --> CF
+  CF -->|/*| S3W
+  CF -->|/api/*| APIGW --> API
+  SCH --> SYNC
+  API -->|Sync now: async invoke| SYNC
+  API --> DDB & S3R & GS & GM
+  SYNC --> GM & DDB & S3R & BR & GS
+  API --> GO
+  API & SYNC --> SSM
+```
+
+Locally, the same code runs as:
+- `apps/api` as a Node HTTP server (`pnpm dev:api`, port 8787)
+- `apps/web` on the Vite dev server (`pnpm dev:web`, port 5173, proxies `/api` → 8787)
+- the sync worker as a CLI (`pnpm sync`), plus an optional interval runner (`pnpm sync:watch`)
+- DynamoDB Local in Docker Compose
+- a filesystem blob store (`.data/blobs/`)
+- the real Gmail (trash disabled), a **dev copy** of the spreadsheet, and real Bedrock, or `SUGGESTER=fake` for offline work
+
+## 2. Repository layout (pnpm workspace)
+
+```
+budget-helper/
+├─ apps/
+│  ├─ api/                 # Hono app, route definitions (zod-openapi), Lambda handlers
+│  │  ├─ src/app.ts        # builds the Hono app (no AWS specifics)
+│  │  ├─ src/server.ts     # local Node server entry
+│  │  ├─ src/lambda/api.ts # API Gateway handler (thin wrapper)
+│  │  ├─ src/lambda/sync.ts# sync worker handler (thin wrapper)
+│  │  ├─ src/routes/       # auth, suggestions, emails, sync, meta, rules
+│  │  └─ src/middleware/   # session, permissions, csrf, error mapping
+│  └─ web/                 # Vite + React + TS SPA
+│     ├─ src/api/          # openapi-fetch client (generated types)
+│     ├─ src/features/     # inbox, suggestion-editor, email-viewer, history, sync
+│     └─ e2e/              # Playwright
+├─ packages/
+│  ├─ contracts/           # zod schemas shared by api, web, domain (DTOs, enums, Operation)
+│  ├─ domain/              # PURE logic, no I/O: parsers, routing, dedupe, tab registry,
+│  │                       #   suggestion builder, candidate ranking, money/date utils
+│  ├─ app-services/        # orchestration with ports: SyncService, PublishService, ReviewService
+│  ├─ adapters/            # implementations of ports: gmail, sheets, dynamo repos,
+│  │                       #   blob (fs/s3), bedrock suggester, fake suggester, clock, config
+│  └─ api-client/          # generated OpenAPI types (openapi-typescript) — build artifact
+├─ infra/                  # AWS CDK (TypeScript)
+├─ scripts/                # gmail-authorize, users, create-local-tables, migrations,
+│                          #   fixtures-capture, fixtures-scrub, gen-private-gitleaks, eval
+├─ docs/
+├─ docker-compose.yml      # dynamodb-local (+ optional dynamodb-admin)
+├─ .env.example
+└─ CLAUDE.md
+```
+
+**Dependency rule**: `domain` depends only on `contracts`. `app-services` depends on `domain` + port *interfaces*. `adapters` implement those ports. `apps/*` wire everything together. This is what makes the domain heavily unit-testable and lets e2e tests swap Google/Bedrock for fakes.
+
+### Ports
+```ts
+interface MailPort      { listNewMessageIds(cursor): Promise<{ids, nextCursor}>; getMessage(id): Promise<RawMessage>; trash(id): Promise<void> }
+interface SheetPort     { readHeader(tab): Promise<string[]>; readRows(tab, range): Promise<Row[]>; findNextEmptyRow(tab): Promise<number>;
+                          writeRow(tab, rowNumber, values): Promise<void>; writeCell(tab, a1, value): Promise<void> }
+interface SuggesterPort { enrichPurchase(input): Promise<PurchaseEnrichment>; extractCalcio(input): Promise<CalcioExtraction>;
+                          fallbackExtract(input): Promise<FallbackExtraction> }
+interface BlobPort      { put(key, body): Promise<void>; get(key): Promise<Buffer> }
+interface Clock         { now(): Date }
+// + repositories: UsersRepo, EmailsRepo, SuggestionsRepo, InteractionsRepo, MemoryRepo, RulesRepo, MetaRepo
+```
+
+## 3. Tab registry (code)
+
+`packages/domain/src/tabs.ts`, one entry per tab key:
+
+```ts
+export const TABS = {
+  spending: {
+    titleEnv: 'TAB_SPENDING_TITLE',
+    headers: ['Date', 'Description', 'Category', 'Method', 'Price', 'Period'],
+    columns: 'A:F',
+    dateFormat: 'M/D/YYYY',
+    rowSchema: SpendingRow,          // zod: date, description, category, method, priceCents, period?
+  },
+  partner_spending: { titleEnv: 'TAB_PARTNER_SPENDING_TITLE', /* same shape as spending */ },
+  calcio: {
+    titleEnv: 'TAB_CALCIO_TITLE',
+    headers: ['Date', 'Duration (minutes)', 'Location', 'Price', 'Notes', 'period'],
+    columns: 'A:F',
+    dateFormat: 'M/D/YY',
+    rowSchema: CalcioRow,            // date, durationMinutes, location, priceCents, notes, period?
+  },
+} as const;
+```
+
+Money is **integer cents** everywhere internally; conversion to a number with two decimals happens only in the sheet adapter. Dates are local calendar dates (`YYYY-MM-DD`) in `America/New_York`, formatted per tab at write time.
+
+## 4. Data model (DynamoDB, on-demand)
+
+Every item has `schemaVersion` (number). Items are validated with zod on read and write ([ADR-0003](adr/0003-dynamodb.md)).
+
+| Table | Keys | Main attributes | GSIs |
+|---|---|---|---|
+| `Users` | PK `email` | `permissions: ('read'\|'write'\|'admin')[]`, `createdAt`, `addedBy`, `lastLoginAt` | — |
+| `SourceEmails` | PK `messageId` | `threadId`, `from`, `to`, `subject`, `internalDate`, `historyId`, `blobKeyHtml`, `blobKeyText`, `parserId`, `disposition` (`suggested`\|`ignored`\|`unparsed`), `suggestionIds[]`, `trashedAt?`, `dismissedAt?`, `ingestedAt` | `byDisposition` (PK `disposition`, SK `internalDate`) |
+| `Suggestions` | PK `id` (ULID) | `kind` (`purchase`\|`venmo_payment`\|`reimbursement`\|`calcio`\|`fallback`), `status`, `version`, `sourceMessageIds[]`, `dedupeKey?`, `aiOperations`, `operations`, `opStatus[]`, `warnings[]`, `confidence`, `rulesVersion`, `modelId`, `parsedEvent`, `createdAt`, `updatedAt`, `publishedAt?`, `publishError?` | `byStatus` (PK `status`, SK `createdAt`), `byDedupeKey` (PK `dedupeKey`) |
+| `Interactions` | PK `suggestionId`, SK `at#ulid` | `action` (`edit`\|`approve`\|`reject`\|`retry`\|`dismiss`), `userEmail`, `before`, `after`, `note?` | — |
+| `Memory` | PK `key` (`merchant#<normalized>` or `calcio-team#<team>`), SK `at` | `tabKey`, `row` (final approved values), `suggestionId` | — |
+| `ParsingRules` | PK `ruleset` (`default`), SK `version` (zero-padded) | `text`, `createdBy`, `createdAt`, `active` | — |
+| `Meta` | PK `pk` | sync cursor (`pk=sync#gmail`: `historyId`, `lastRunAt`, `lastSuccessAt`, `lastError`), locks (`pk=lock#<name>`: `owner`, `expiresAt`), applied migrations (`pk=migration#<id>`), category vocab cache (`pk=vocab#<tab>`) | — |
+
+**Operation shape** (`packages/contracts`):
+```ts
+type Operation =
+  | { type: 'append'; tabKey: TabKey; row: SpendingRow | CalcioRow }
+  | { type: 'adjust'; tabKey: 'spending' | 'partner_spending';
+      rowRef: { rowNumber: number; expected: { date: string; description: string; priceCents: number } };
+      deltaCents: number };   // negative for reimbursements
+type OpStatus = { index: number; state: 'todo' | 'writing' | 'done' | 'failed'; rowNumber?: number; error?: string };
+```
+
+**Blob keys**: `emails/<messageId>/body.html`, `emails/<messageId>/body.txt`, `emails/<messageId>/headers.json`.
+
+**Table definitions** live in one module (`packages/adapters/src/dynamo/tables.ts`) imported by both CDK and `scripts/create-local-tables.ts`, so local and cloud tables never drift apart.
+
+## 5. API (OpenAPI 3.1, generated from zod)
+
+Base path `/api`. Every endpoint except `auth/*` and `health` requires a session. "Perm" is the required permission.
+
+| Method & path | Perm | Purpose |
+|---|---|---|
+| `GET /health` | — | liveness |
+| `GET /auth/google/start` | — | redirect to Google (state + PKCE, stored in a short-lived signed cookie) |
+| `GET /auth/google/callback` | — | exchange code, verify ID token, allowlist check, set session cookie |
+| `POST /auth/logout` | — | clear cookie |
+| `GET /me` | read | current user + permissions |
+| `GET /suggestions?status=&cursor=` | read | list (default `pending`), newest first |
+| `GET /suggestions/{id}` | read | suggestion + source email summaries + interactions |
+| `GET /suggestions/{id}/candidates` | read | reimbursement candidate rows (computed live) |
+| `PATCH /suggestions/{id}` | write | edit `operations` (body includes `version`) |
+| `POST /suggestions/{id}/approve` | write | optional edited `operations` + `version` → publish |
+| `POST /suggestions/{id}/reject` | write | optional `note` |
+| `POST /suggestions/{id}/retry` | write | retry `publish_failed` |
+| `GET /emails?disposition=` | read | e.g. unparsed emails needing attention |
+| `GET /emails/{messageId}` | read | metadata + linked suggestions |
+| `GET /emails/{messageId}/raw?format=html\|text\|headers` | read | raw content (HTML served for iframe `srcdoc` use) |
+| `POST /emails/{messageId}/dismiss` | write | resolve an unparsed/ignored email (may trash) |
+| `POST /sync` | write | start sync asynchronously → `202 {runId}` |
+| `GET /sync/status` | read | last run, last success, last error, pending count |
+| `GET /meta/tabs` | read | tab schemas + category & method vocab for form building |
+| `GET /rules` | read | active parsing rules |
+| `PUT /rules` | admin | new rules version |
+| `GET /openapi.json` | read | the spec (Swagger UI at `/api/docs` in dev only) |
+
+Errors use one shape: `{ error: { code, message, details? } }`, with codes like `version_conflict`, `schema_mismatch`, `row_moved`, `forbidden`, `validation_failed`.
+
+**Contract pipeline**: routes are defined with `@hono/zod-openapi` → `pnpm gen:openapi` writes `openapi.json` → `openapi-typescript` generates `packages/api-client` → the web app uses `openapi-fetch`. CI fails if the generated files are stale.
+
+## 6. Key flows
+
+### 6.1 Sign-in
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant A as API
+  participant G as Google
+  B->>A: GET /api/auth/google/start
+  A-->>B: 302 to Google (state, PKCE challenge) + tmp cookie
+  B->>G: consent (openid email profile)
+  G-->>B: 302 /api/auth/google/callback?code&state
+  B->>A: callback
+  A->>G: exchange code (+ verifier)
+  A->>A: verify id_token (iss, aud, exp, email_verified)
+  A->>A: Users.get(email) → 403 page if absent
+  A-->>B: Set-Cookie __Host-session=JWT(12h); 302 /
+```
+
+### 6.2 Sync
+```mermaid
+sequenceDiagram
+  participant S as SyncService
+  participant M as Meta
+  participant G as Gmail
+  participant D as Dynamo/Blob
+  participant P as Domain (parse/route)
+  participant AI as Bedrock
+  S->>M: acquire lock#sync (lease 5 min)
+  S->>M: read historyId
+  S->>G: history.list(startHistoryId) [404 → messages.list(q, after)]
+  loop each new messageId
+    S->>D: exists? → skip
+    S->>G: messages.get(format=full)
+    S->>P: allowlisted? parse → events
+    S->>D: store SourceEmail + blobs
+    S->>P: route, dedupe (byDedupeKey)
+    S->>AI: enrich / extract (validated with zod)
+    S->>D: put Suggestion(pending), link email
+  end
+  S->>M: save new historyId, lastSuccessAt; release lock
+```
+Each message is processed independently. A failure on one is recorded (`disposition=unparsed`, warning `processing_error`) and does not block the others. The cursor only advances past messages that were stored.
+
+### 6.3 Approve / publish
+1. Conditional update: `status=pending AND version=:v` → `status=publishing`, `version+1`, operations replaced by the edited ones (validated against the tab schemas). Write an `approve` Interaction with before/after.
+2. Acquire `lock#sheet:<tab>` for each tab touched.
+3. For each op whose state isn't `done`:
+   - Header check (cached per invocation).
+   - `append`: if state is `writing`, look for the row in the last 20 rows → if found, mark `done`. Otherwise set state `writing` (persist), find the next empty row from column A, write A:F, mark `done` with `rowNumber`.
+   - `adjust`: read the row and compare to `expected`; if it differs, scan for a unique match; else fail `row_moved`. Write the new price to column E (Spending-style tabs) and mark `done`.
+4. All done → `published`. Any failure → `publish_failed` with the error.
+5. Update memory (merchant/team → final row).
+6. For each source message: if all linked suggestions are terminal and `GMAIL_TRASH_ENABLED` → `messages.trash`, set `trashedAt`.
+
+## 7. Frontend
+
+- **Stack**: Vite, React, TypeScript (strict), React Router, TanStack Query, openapi-fetch, a small component kit (shadcn/ui + Tailwind, or plain CSS modules; pick one in Stage 7 and record an ADR).
+- **Screens**:
+  - **Inbox**: pending suggestions as cards (tab badge, date, description, amount, method, warnings, confidence). Keyboard shortcuts: `a` approve, `e` edit, `r` reject, `j/k` move.
+  - **Suggestion editor**: form generated from the tab schema (category/method as combo boxes from vocab), operations list for reimbursements with a candidate-row picker.
+  - **Email viewer** (drawer): sandboxed HTML iframe, plain-text tab, headers tab.
+  - **Needs attention**: unparsed emails, publish failures.
+  - **History**: published/rejected with their interaction log.
+  - **Sync**: status chip + "Sync now".
+  - **Rules** (admin): textarea editor with version history.
+- Mobile-friendly layout. Approving from a phone is a real use case.
+
+## 8. Configuration
+
+All config is read once by `packages/adapters/src/config.ts`, validated with zod, and fails fast with a clear message. Locally it comes from `.env`; on AWS from Lambda env vars (non-secret) and SSM (secret or private). See [.env.example](../.env.example) for the full list.
+
+## 9. Observability
+
+- pino JSON logs with a `requestId`/`runId` on every line and redaction paths configured centrally.
+- Sync run summary log: counts of messages seen, stored, ignored, suggestions created, errors.
+- CloudWatch alarm (Stage 9): sync Lambda errors ≥ 1 in 1 hour, and `lastSuccessAt` older than 2 hours (custom metric) → email via SNS.
+- UI shows "last successful sync" so staleness is visible.
+
+## 10. Testing strategy
+
+| Layer | Tooling | What |
+|---|---|---|
+| Domain | Vitest | parsers (golden tests on synthetic/scrubbed fixtures), routing, dedupe keys, candidate ranking, money/date utils, tab row formatting |
+| App services | Vitest + in-memory fakes of all ports | sync idempotency, cursor fallback, publish resume, trash rules, version conflicts |
+| Adapters | Vitest + DynamoDB Local; Sheets/Gmail with recorded responses; optional live tests against the dev sheet behind `LIVE_TESTS=1` | repo behavior, sheet header/next-row/append/adjust |
+| API | Vitest calling `app.request()` (Hono) | authz matrix, CSRF, validation, error codes |
+| Web | Vitest + React Testing Library + MSW | components, forms, optimistic updates |
+| E2E | Playwright against the local stack with fake Gmail/Sheets/Suggester | sign-in (test-mode auth bypass, only allowed when `NODE_ENV=test`), approve, edit, reject, reimbursement |
+| AI eval | `pnpm eval` | runs the suggester over scrubbed fixtures + the approval history; reports field-level agreement. Not part of CI (costs money). |

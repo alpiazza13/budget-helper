@@ -1,0 +1,17 @@
+# Runbook
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| Sync fails with `invalid_grant` | Gmail refresh token revoked or expired (password change, app still in *Testing*, 6+ months unused) | Run `pnpm gmail:authorize` as the budget inbox; update `.env` / SSM `gmail-refresh-token`. If it recurs weekly, the OAuth app is in *Testing* (see SETUP §2.4). |
+| Sync logs `history cursor expired, falling back` | `historyId` older than Gmail retains (about a week offline) | Automatic: falls back to `messages.list` since last success. If the gap is large, review suggestions for duplicates. |
+| Sync stuck / "already running" | stale `lock#sync` lease after a crash | Leases expire after 5 min; to force: `pnpm meta:unlock sync`. |
+| Publish fails `schema_mismatch` | A header in A–F of the tab was renamed or moved | Restore the header, or update the tab registry in `packages/domain/src/tabs.ts` (+ ADR if meaningful) and redeploy; then **Retry**. |
+| Publish fails `row_moved` | Reimbursement target row was edited, moved, or deleted after the suggestion was made | Open the suggestion, pick the row again from candidates, approve. |
+| Publish failed midway | crash/timeout between operations | Click **Retry**: completed ops are skipped; an append in `writing` state is checked for before re-writing. |
+| Duplicate row in the sheet | manual entry plus approval, or retry before the idempotency check existed | Delete the duplicate row in the sheet; consider rejecting `possible_duplicate` suggestions by default. |
+| Suggestions all say `needs_review` with AI errors | Bedrock throttling, access revoked, or model ID retired | Check CloudWatch logs for the sync Lambda; verify model access and `BEDROCK_MODEL_ID`. |
+| A sender's alerts suddenly become `unparsed` | Bank changed the email template | `pnpm fixtures:capture` a sample, scrub it, update the parser + golden test (PARSERS.md). |
+| Someone can't sign in | not in Users table, or `email_verified=false` | `pnpm users:add <email> --perms read,write`. |
+| Remove someone's access | — | `pnpm users:remove <email>`: takes effect on their next request. |
+| Everyone logged out | `session-jwt-secret` rotated | Expected; sign in again. |
+| Bill alarm | something outside the design (VPC/NAT, logs, Bedrock loop) | Cost Explorer by service; check that sync Lambda isn't erroring in a retry loop; reserved concurrency is 1. |
