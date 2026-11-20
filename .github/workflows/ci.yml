@@ -49,15 +49,24 @@ jobs:
       - name: Gitleaks
         env:
           PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}
+        # Only rule/file/line/commit are printed: a finding's context line could contain other private values.
         run: |
+          config_args=""
           if [ -n "${PRIVATE_TERMS}" ]; then
             printf '%s\n' "${PRIVATE_TERMS}" | pnpm -s secrets:gitleaks --terms-stdin
-            gitleaks git --redact --no-banner --config .gitleaks.private.toml .
+            config_args="--config .gitleaks.private.toml"
           else
             echo "::warning::PRIVATE_TERMS secret is not set; scanning with the default gitleaks rules only."
-            gitleaks git --redact --no-banner .
           fi
+          status=0
+          gitleaks git --redact --no-banner $config_args \
+            --report-format json --report-path "$RUNNER_TEMP/gitleaks.json" . || status=$?
           rm -f .gitleaks.private.toml
+          if [ "$status" -ne 0 ]; then
+            jq -r '.[] | "::error file=\(.File),line=\(.StartLine)::\(.RuleID) in commit \(.Commit[0:8])"' \
+              "$RUNNER_TEMP/gitleaks.json" || true
+            exit "$status"
+          fi
 
       - run: pnpm typecheck
       - run: pnpm lint

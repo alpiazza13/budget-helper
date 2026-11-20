@@ -107,6 +107,8 @@ export function termGroupsFromEnv(env: Readonly<Record<string, string | undefine
   ];
 }
 
+const NAME_LINE = /^[\p{L}][\p{L}' .-]*[\p{L}]$/u;
+
 /** Classify free-form terms (CI's PRIVATE_TERMS secret: one term per line). */
 export function termGroupsFromList(text: string): TermGroup[] {
   const lines = text
@@ -118,7 +120,8 @@ export function termGroupsFromList(text: string): TermGroup[] {
       id: 'private-term-name',
       description: 'Private name',
       kind: 'name',
-      terms: lines.filter((l) => /^[\p{L}][\p{L}' .-]*[\p{L}]$/u.test(l)),
+      // Each name line plus its individual names, like PARTNER_NAMES in .env mode.
+      terms: lines.filter((l) => NAME_LINE.test(l)).flatMap((l) => [l, ...l.split(/\s+/)]),
     },
     {
       id: 'private-term-last4',
@@ -130,7 +133,7 @@ export function termGroupsFromList(text: string): TermGroup[] {
       id: 'private-term',
       description: 'Private value',
       kind: 'literal',
-      terms: lines.filter((l) => !/^\d{4}$/.test(l) && !/^[\p{L}][\p{L}' .-]*[\p{L}]$/u.test(l)),
+      terms: lines.filter((l) => !/^\d{4}$/.test(l) && !NAME_LINE.test(l)),
     },
   ];
 }

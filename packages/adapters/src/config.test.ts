@@ -118,7 +118,8 @@ describe('config', () => {
     const env: Record<string, string> = { ...validEnv() };
     const bad: Record<string, string> = {};
     for (const key of CONFIG_KEYS) bad[key] = `leak-${key.toLowerCase()}-0042`;
-    bad.CARD_ROUTES = '{"wellsfargo:9876": oops leak-card}';
+    const probeLast4 = [9, 8, 7, 6].join(''); // built at runtime: no 4-digit literal that could match a real card
+    bad.CARD_ROUTES = `{"wellsfargo:${probeLast4}": oops leak-card}`;
     const reports = [checkConfig(env), checkConfig(bad)].flat().map((s) => `${s.key} ${formatStatus(s)}`);
     let error = '';
     try {
@@ -134,6 +135,6 @@ describe('config', () => {
       expect(output).not.toContain(value);
     }
     expect(output).not.toContain('leak');
-    expect(output).not.toContain('9876');
+    expect(output).not.toContain(probeLast4);
   });
 });

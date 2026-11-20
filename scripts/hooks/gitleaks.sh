@@ -2,7 +2,8 @@
 # Shared gitleaks runner for lefthook (ADR-0009).
 #   gitleaks.sh staged          scan staged changes (pre-commit)
 #   gitleaks.sh message <file>  scan the commit message (commit-msg)
-# Uses .gitleaks.private.toml (default rules + private values) when present. Findings are redacted.
+# Uses .gitleaks.private.toml (default rules + private values) when present. Findings are redacted
+# (--verbose shows rule, file and line locally; CI prints only rule/file/line, see ci.yml).
 set -eu
 
 mode="${1:-}"
@@ -32,11 +33,11 @@ run() {
 
 case "$mode" in
   staged)
-    run git --pre-commit --staged --redact --no-banner --log-level warn "$root"
+    run git --pre-commit --staged --redact --verbose --no-banner --log-level warn "$root"
     ;;
   message)
     msg_file="${2:?commit message file required}"
-    run stdin --redact --no-banner --log-level warn <"$msg_file"
+    run stdin --redact --verbose --no-banner --log-level warn <"$msg_file"
     ;;
   *)
     echo "usage: gitleaks.sh staged | message <file>" >&2
