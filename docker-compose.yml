@@ -1,0 +1,31 @@
+# Local dependencies only (ADR-0012). The api and web apps run natively with `pnpm dev`.
+#   docker compose up -d                   DynamoDB Local on :8000
+#   docker compose --profile admin up -d   + dynamodb-admin UI on :8001
+name: budget-helper
+
+services:
+  dynamodb:
+    image: amazon/dynamodb-local:3.3.2
+    command: ['-jar', 'DynamoDBLocal.jar', '-sharedDb', '-dbPath', '/home/dynamodblocal/data']
+    working_dir: /home/dynamodblocal
+    # The named volume is created root-owned; run as root so DynamoDB Local can write to it (local only).
+    user: root
+    ports:
+      - '127.0.0.1:8000:8000'
+    volumes:
+      - dynamodb-data:/home/dynamodblocal/data
+
+  dynamodb-admin:
+    image: aaronshaf/dynamodb-admin:5.3.4
+    profiles: [admin]
+    depends_on: [dynamodb]
+    environment:
+      DYNAMO_ENDPOINT: http://dynamodb:8000
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+    ports:
+      - '127.0.0.1:8001:8001'
+
+volumes:
+  dynamodb-data:
