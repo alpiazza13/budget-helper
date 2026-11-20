@@ -49,14 +49,19 @@ jobs:
       - name: Gitleaks
         env:
           PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}
+          # Fork and Dependabot PRs can't read repo secrets; everything else must have them.
+          SECRETS_EXPECTED: ${{ github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
         # Only rule/file/line/commit are printed: a finding's context line could contain other private values.
         run: |
           config_args=""
           if [ -n "${PRIVATE_TERMS}" ]; then
             printf '%s\n' "${PRIVATE_TERMS}" | pnpm -s secrets:gitleaks --terms-stdin
             config_args="--config .gitleaks.private.toml"
+          elif [ "${SECRETS_EXPECTED}" = "true" ]; then
+            echo "::error::PRIVATE_TERMS repo secret is missing or empty, so the private-value scan can't run (docs/SETUP.md §5)."
+            exit 1
           else
-            echo "::warning::PRIVATE_TERMS secret is not set; scanning with the default gitleaks rules only."
+            echo "::warning::PRIVATE_TERMS is not available to this run (fork or Dependabot PR); default gitleaks rules only."
           fi
           status=0
           gitleaks git --redact --no-banner $config_args \
