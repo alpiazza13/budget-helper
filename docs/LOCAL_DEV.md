@@ -49,11 +49,12 @@ Commands for later stages (DB, sync, users, fixtures, e2e, eval) appear as those
 ## Git hooks and secret scanning
 - **pre-commit**: gitleaks scans the staged changes, then lint-staged runs Prettier on staged files.
 - **commit-msg**: gitleaks scans the commit message (private values are banned there too).
-- Both use `.gitleaks.private.toml` (gitignored) = the default gitleaks rules + rules for your private values: partner names (full and each name), owner names, the partner tab title, card last-4s from `CARD_ROUTES`, `SELF_EMAILS`, `GMAIL_ACCOUNT`, `BUDGET_SPREADSHEET_ID*`. Placeholders from `.env.example` (`1111`, `you@example.com`, …) are allowed.
-- If `.env` exists and is newer than `.gitleaks.private.toml`, the hook blocks the commit until you run `pnpm secrets:gitleaks`.
-- Findings are printed redacted. Don't bypass with `--no-verify`; remove the value and refer to "partner" / placeholders instead.
+- Both use `.gitleaks.private.toml` (gitignored) = the default gitleaks rules + rules for your private values and credentials: partner names (full and each name, accent-aware), owner names, the partner tab title, card last-4s from `CARD_ROUTES`, `SELF_EMAILS`, `GMAIL_ACCOUNT`, `BUDGET_SPREADSHEET_ID*`, and the OAuth client secrets, Gmail refresh token and session JWT secret. `pnpm secrets:gitleaks` reads `.env` and every `.env.*` file except `.env.example` (e.g. `.env.prod-local`). Placeholders from `.env.example` (`1111`, `you@example.com`, …) are allowed.
+- **Fails closed**: if any of those env files exists and `.gitleaks.private.toml` is missing or older than it, the commit is blocked until you run `pnpm secrets:gitleaks`. With no env file at all, the hook warns and uses the default rules only.
+- Output is only the rule id, file and line, never the value or the surrounding line (which could hold other private values). Don't bypass with `--no-verify`; remove the value and refer to "partner" / placeholders instead.
 - **Card last-4 that looks like a year** (19xx/20xx): `pnpm secrets:gitleaks` warns, because that rule will also match the year in dates. Write such dates differently in tracked files (e.g. `M/D/YY`) until an allowlist option is needed.
-- CI runs the same scan over the full history, building the private rules from the `PRIVATE_TERMS` repo secret (see SETUP §5).
+- **Not scanned**: the private config extends gitleaks' default config, so its global path allowlist (lockfiles, images such as `.svg`, …) also applies to the private rules. Don't put private values in those files.
+- CI runs the same scan over the full history, building the private rules from the `PRIVATE_TERMS` repo secret (see SETUP §5), and prints only rule/file/line/commit.
 
 ## Signing in locally
 Use the real Google login (the web OAuth client has the localhost redirect URI). Your email must be in the Users table (`pnpm users:add`). Swagger UI for the API is at http://localhost:5173/api/docs.
