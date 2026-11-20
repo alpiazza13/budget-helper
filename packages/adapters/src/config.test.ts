@@ -115,6 +115,11 @@ describe('config', () => {
     expect(statusOf({ ...validEnv(), [key]: value }, key)?.status).toBe('invalid');
   });
 
+  it('never lists malformed keys (they can contain values)', () => {
+    const statuses = checkConfig(validEnv(), ['PARTNER_NAMES Sentinel Q', 'Sentinel Quux', 'EXTRA_KEY']);
+    expect(statuses.filter((s) => s.status === 'unknown').map((s) => s.key)).toEqual(['EXTRA_KEY']);
+  });
+
   it('lists unknown keys only from the provided key set', () => {
     const statuses = checkConfig({ ...validEnv(), TYPO_KEY: 'x' }, ['TYPO_KEY', 'NODE_ENV']);
     expect(statuses.filter((s) => s.status === 'unknown').map((s) => s.key)).toEqual(['TYPO_KEY']);

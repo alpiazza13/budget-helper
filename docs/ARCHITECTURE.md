@@ -83,7 +83,7 @@ budget-helper/
 
 **Dependency rule**: `domain` depends only on `contracts`. `app-services` depends on `domain` + port *interfaces*. `adapters` implement those ports. `apps/*` wire everything together. This is what makes the domain heavily unit-testable and lets e2e tests swap Google/Bedrock for fakes.
 
-The rule is enforced by tooling ([ADR-0013](adr/0013-toolchain.md)): `eslint.boundaries.js` lists which workspace packages each package may import (`no-restricted-imports`), and bans Node built-ins, I/O clients and I/O globals (`fetch`, `process`, …) in `domain` and `contracts`. Each package's tsconfig has `rootDir: "src"`, so relative imports into another package fail to compile; packages import each other only through `@budget-helper/<name>`.
+The rule is enforced by tooling ([ADR-0013](adr/0013-toolchain.md)): `eslint.boundaries.js` lists which workspace packages each package may import (`no-restricted-imports`), and bans Node built-ins, I/O clients, I/O globals (`fetch`, `process`, …) and dynamic `import()` in `contracts`, `domain` and `app-services` (which reaches the outside world only through ports). Each package's tsconfig has `rootDir: "src"`, so relative imports into another package fail to compile; packages import each other only through `@budget-helper/<name>`.
 
 ### Ports
 ```ts

@@ -1,19 +1,25 @@
 /**
- * `pnpm secrets:gitleaks [--env <path>] [--terms-stdin] [--out <path>]`
+ * `pnpm secrets:gitleaks [--env <path>]... [--terms-stdin] [--out <path>]`
  *
  * Writes `.gitleaks.private.toml` (gitignored): the default gitleaks rules plus rules for the
- * private values in `.env` (ADR-0009). CI uses `--terms-stdin` with the PRIVATE_TERMS secret.
+ * private values and credentials in every local env file (`.env`, `.env.*` except `.env.example`;
+ * or the given `--env` files). CI uses `--terms-stdin` with the PRIVATE_TERMS secret (ADR-0009).
  * Prints counts only, never the values.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { REPO_ROOT, readEnvFile } from './lib/env-file.js';
-import { buildPrivateGitleaksConfig, termGroupsFromEnv, termGroupsFromList } from './lib/gitleaks-rules.js';
+import { REPO_ROOT, localEnvFiles, readEnvFile } from './lib/env-file.js';
+import {
+  buildPrivateGitleaksConfig,
+  termGroupsFromEnv,
+  termGroupsFromList,
+  type TermGroup,
+} from './lib/gitleaks-rules.js';
 
 const { values } = parseArgs({
   options: {
-    env: { type: 'string' },
+    env: { type: 'string', multiple: true },
     'terms-stdin': { type: 'boolean', default: false },
     out: { type: 'string' },
   },
@@ -21,17 +27,30 @@ const { values } = parseArgs({
 
 const out = resolve(values.out ?? resolve(REPO_ROOT, '.gitleaks.private.toml'));
 
-let groups;
+let groups: TermGroup[];
 if (values['terms-stdin']) {
   groups = termGroupsFromList(readFileSync(0, 'utf8'));
 } else {
-  const envPath = resolve(values.env ?? resolve(REPO_ROOT, '.env'));
-  const env = readEnvFile(envPath);
-  if (!env) {
-    console.error(`No env file at ${envPath}. Copy .env.example to .env first (docs/SETUP.md).`);
+  const files = values.env?.map((f) => resolve(f)) ?? localEnvFiles();
+  if (files.length === 0) {
+    console.error('No .env file found. Copy .env.example to .env first (docs/SETUP.md).');
     process.exit(1);
   }
-  groups = termGroupsFromEnv(env);
+  groups = [];
+  for (const file of files) {
+    const env = readEnvFile(file);
+    if (!env) {
+      console.error(`No env file at ${file}.`);
+      process.exit(1);
+    }
+    // Merge per rule id across files (e.g. .env and .env.prod-local hold different spreadsheet IDs).
+    for (const g of termGroupsFromEnv(env)) {
+      const existing = groups.find((x) => x.id === g.id);
+      if (existing) existing.terms.push(...g.terms);
+      else groups.push({ ...g, terms: [...g.terms] });
+    }
+  }
+  console.log(`Read ${files.map((f) => basename(f)).join(', ')}.`);
 }
 
 const result = buildPrivateGitleaksConfig(groups);

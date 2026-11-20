@@ -2,13 +2,14 @@
  * Build a private gitleaks config (extends the default ruleset) from private values (ADR-0009).
  * Pure: no I/O. The generated TOML contains the private values, so it is gitignored and must never be printed.
  */
+import { PRIVATE_KEYS, SECRET_KEYS } from '@budget-helper/adapters';
 
 export type TermKind =
-  /** whole-word match, whitespace-flexible (person names) */
+  /** whole-word match (Unicode-aware), whitespace-flexible: person names */
   | 'name'
-  /** exact substring, case-insensitive (emails, IDs, tab titles) */
+  /** exact substring, case-insensitive: emails, IDs, tab titles, secrets */
   | 'literal'
-  /** 4 digits not adjacent to other digits (card last 4) */
+  /** 4 digits not adjacent to other digits: card last 4 */
   | 'last4';
 
 export interface TermGroup {
@@ -27,6 +28,9 @@ export const PLACEHOLDERS = new Set(
 
 const MIN_TERM_LENGTH = 3;
 
+/** Prefix marking a PRIVATE_TERMS line as a person name (matched as a whole and per individual name). */
+export const NAME_PREFIX = 'name:';
+
 const isPlaceholder = (term: string) => {
   const t = term.trim().toLowerCase();
   return PLACEHOLDERS.has(t) || t.endsWith('@example.com');
@@ -38,30 +42,39 @@ const splitList = (value: string | undefined) =>
     .map((t) => t.trim())
     .filter((t) => t.length > 0);
 
-/** Escape for Go RE2. Single quotes become \x27 so the regex can sit inside a TOML ''' literal. */
+/** A full name plus each individual name in it. */
+const withNameParts = (names: readonly string[]) => [...names, ...names.flatMap((n) => n.split(/\s+/))];
+
+/**
+ * Escape for Go RE2. Apostrophes match both ' and ’ (and are written as \x27 so the regex can sit
+ * inside a TOML ''' literal).
+ */
 export function escapeRegex(term: string): string {
-  return term.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&').replace(/'/g, '\\x27');
+  return term.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&').replace(/['’]/g, '[\\x27’]');
 }
 
 function termPattern(kind: TermKind, term: string): string {
+  return kind === 'name' ? term.trim().split(/\s+/).map(escapeRegex).join('\\s+') : escapeRegex(term);
+}
+
+// RE2's \b is ASCII-only, so names use explicit Unicode-aware boundaries (e.g. names starting or ending in é, Å).
+const NOT_WORD = '[^\\p{L}\\p{N}_]';
+
+function ruleRegex(kind: TermKind, alternation: string): string {
   switch (kind) {
     case 'name':
-      return `\\b${term.trim().split(/\s+/).map(escapeRegex).join('\\s+')}\\b`;
+      return `(?i)(?:^|${NOT_WORD})(${alternation})(?:${NOT_WORD}|$)`;
     case 'literal':
-      return escapeRegex(term);
+      return `(?i)(${alternation})`;
     case 'last4':
-      return escapeRegex(term);
+      return `(?:^|[^0-9])(${alternation})(?:[^0-9]|$)`;
   }
 }
 
 const tomlString = (s: string) => JSON.stringify(s);
 
-/** Collect private terms from a parsed `.env`. Unknown or blank keys are skipped. */
+/** Collect private terms from parsed env files. Unknown or blank keys are skipped. */
 export function termGroupsFromEnv(env: Readonly<Record<string, string | undefined>>): TermGroup[] {
-  const partnerNames = splitList(env.PARTNER_NAMES);
-  // Each name plus each token (first name, last name) of 3+ characters.
-  const partnerTerms = [...partnerNames, ...partnerNames.flatMap((n) => n.split(/\s+/))];
-
   const cardDigits: string[] = [];
   if (env.CARD_ROUTES?.trim()) {
     let routes: unknown;
@@ -83,13 +96,13 @@ export function termGroupsFromEnv(env: Readonly<Record<string, string | undefine
     .map(([, v]) => v ?? '');
 
   return [
-    { id: 'private-partner-name', description: 'Partner name (use "partner")', kind: 'name', terms: partnerTerms },
     {
-      id: 'private-self-name',
-      description: 'Owner name as used by Venmo',
+      id: 'private-partner-name',
+      description: 'Partner name (use "partner")',
       kind: 'name',
-      terms: splitList(env.SELF_NAMES),
+      terms: withNameParts(splitList(env.PARTNER_NAMES)),
     },
+    { id: 'private-self-name', description: 'Owner name', kind: 'name', terms: splitList(env.SELF_NAMES) },
     {
       id: 'private-partner-tab-title',
       description: 'Real partner tab title (use the tab key partner_spending)',
@@ -104,36 +117,42 @@ export function termGroupsFromEnv(env: Readonly<Record<string, string | undefine
       terms: [...splitList(env.SELF_EMAILS), env.GMAIL_ACCOUNT ?? ''],
     },
     { id: 'private-spreadsheet-id', description: 'Budget spreadsheet ID', kind: 'literal', terms: spreadsheetIds },
+    {
+      id: 'private-secret',
+      description: 'Credential from .env',
+      kind: 'literal',
+      terms: SECRET_KEYS.map((k) => env[k] ?? ''),
+    },
   ];
 }
 
-const NAME_LINE = /^[\p{L}][\p{L}' .-]*[\p{L}]$/u;
+/** Every key whose value must become a rule; a test feeds each one through `termGroupsFromEnv`. */
+export const KEYS_REQUIRING_RULES: readonly string[] = [...PRIVATE_KEYS, ...SECRET_KEYS];
 
-/** Classify free-form terms (CI's PRIVATE_TERMS secret: one term per line). */
+/**
+ * Classify free-form terms (CI's PRIVATE_TERMS secret), one per line:
+ * `name: First Last` → person name (whole and per name); 4 digits → card last-4; anything else → exact literal.
+ */
 export function termGroupsFromList(text: string): TermGroup[] {
   const lines = text
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l.length > 0 && !l.startsWith('#'));
+  const isName = (l: string) => l.toLowerCase().startsWith(NAME_PREFIX);
+  const isLast4 = (l: string) => /^\d{4}$/.test(l);
   return [
     {
       id: 'private-term-name',
       description: 'Private name',
       kind: 'name',
-      // Each name line plus its individual names, like PARTNER_NAMES in .env mode.
-      terms: lines.filter((l) => NAME_LINE.test(l)).flatMap((l) => [l, ...l.split(/\s+/)]),
+      terms: withNameParts(lines.filter(isName).map((l) => l.slice(NAME_PREFIX.length).trim())),
     },
-    {
-      id: 'private-term-last4',
-      description: 'Card last-4 digits',
-      kind: 'last4',
-      terms: lines.filter((l) => /^\d{4}$/.test(l)),
-    },
+    { id: 'private-term-last4', description: 'Card last-4 digits', kind: 'last4', terms: lines.filter(isLast4) },
     {
       id: 'private-term',
       description: 'Private value',
       kind: 'literal',
-      terms: lines.filter((l) => !/^\d{4}$/.test(l) && !NAME_LINE.test(l)),
+      terms: lines.filter((l) => !isName(l) && !isLast4(l)),
     },
   ];
 }
@@ -152,7 +171,7 @@ export function cleanGroup(group: TermGroup): TermGroup {
     seen.add(key);
     terms.push(term);
   }
-  // Longest first so alternation prefers full names over tokens.
+  // Longest first so alternation prefers full names over individual names.
   terms.sort((a, b) => b.length - a.length);
   return { ...group, terms };
 }
@@ -169,6 +188,7 @@ export function buildPrivateGitleaksConfig(groups: readonly TermGroup[]): BuildR
   const cleaned = groups.map(cleanGroup).filter((g) => g.terms.length > 0);
   const lines = [
     '# GENERATED by `pnpm secrets:gitleaks`. Contains private values: gitignored, never commit or print.',
+    '# Note: the default config is extended, so its global path allowlist (lockfiles, images, ...) applies here too.',
     'title = "budget-helper private rules"',
     '',
     '[extend]',
@@ -177,21 +197,17 @@ export function buildPrivateGitleaksConfig(groups: readonly TermGroup[]): BuildR
 
   for (const g of cleaned) {
     const alternation = g.terms.map((t) => termPattern(g.kind, t)).join('|');
-    const regex = g.kind === 'last4' ? `(?:^|[^0-9])(${alternation})(?:[^0-9]|$)` : `(?i)(${alternation})`;
-    const keywords = g.kind === 'name' ? g.terms.flatMap((t) => t.split(/\s+/)) : g.terms;
+    // Keywords are a lowercase substring prefilter; use apostrophe-free pieces so both ' and ’ still match.
+    const keywords = g.terms.flatMap((t) => t.toLowerCase().split(/[\s'’]+/)).filter((k) => k.length > 0);
     lines.push(
       '',
       '[[rules]]',
       `id = ${tomlString(g.id)}`,
       `description = ${tomlString(g.description)}`,
-      `regex = '''${regex}'''`,
+      `regex = '''${ruleRegex(g.kind, alternation)}'''`,
       'secretGroup = 1',
-      `keywords = [${[...new Set(keywords.map((k) => k.toLowerCase()))].map(tomlString).join(', ')}]`,
+      `keywords = [${[...new Set(keywords)].map(tomlString).join(', ')}]`,
     );
-    if (g.kind === 'last4') {
-      // Lockfile integrity hashes contain random digit runs.
-      lines.push('[[rules.allowlists]]', `paths = ['''(^|/)pnpm-lock\\.yaml$''']`);
-    }
   }
 
   const last4 = cleaned.filter((g) => g.kind === 'last4').flatMap((g) => g.terms);

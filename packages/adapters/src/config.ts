@@ -124,17 +124,30 @@ const fields = {
 export type ConfigKey = keyof typeof fields;
 export const CONFIG_KEYS = Object.keys(fields) as ConfigKey[];
 
-/** Keys whose values must never reach git; source of `pnpm secrets:gitleaks` (ADR-0009). */
+/**
+ * Keys whose values identify people, accounts or cards and must never reach git (ADR-0009).
+ * `pnpm secrets:gitleaks` turns every one of them into a rule (enforced by a test).
+ */
 export const PRIVATE_KEYS = [
   'SELF_NAMES',
   'SELF_EMAILS',
   'PARTNER_NAMES',
   'GMAIL_ACCOUNT',
-  'GMAIL_REFRESH_TOKEN',
   'BUDGET_SPREADSHEET_ID',
   'TAB_PARTNER_SPENDING_TITLE',
   'CARD_ROUTES',
 ] as const satisfies readonly ConfigKey[];
+
+/** Credentials. Also turned into gitleaks rules: generic secret rules don't catch bare tokens or base64 keys. */
+export const SECRET_KEYS = [
+  'GMAIL_OAUTH_CLIENT_SECRET',
+  'GMAIL_REFRESH_TOKEN',
+  'LOGIN_OAUTH_CLIENT_SECRET',
+  'SESSION_JWT_SECRET',
+] as const satisfies readonly ConfigKey[];
+
+/** Env var names, for telling real keys apart from malformed `.env` lines (which can contain values). */
+export const ENV_KEY_PATTERN = /^[A-Z][A-Z0-9_]*$/;
 
 /** Required only in some setups: `key` is required when `when(parsed)` holds. */
 const conditional: readonly { key: ConfigKey; when: (c: Record<string, unknown>) => boolean; reason: string }[] = [
@@ -239,7 +252,8 @@ export function checkConfig(env: RawEnv, unknownKeysFrom: readonly string[] = []
 
   const known = new Set<string>(CONFIG_KEYS);
   for (const key of unknownKeysFrom) {
-    if (!known.has(key)) statuses.push({ key, status: 'unknown' });
+    // A "key" that isn't an env-var name came from a malformed line and may contain a value: never echo it.
+    if (!known.has(key) && ENV_KEY_PATTERN.test(key)) statuses.push({ key, status: 'unknown' });
   }
   return statuses;
 }

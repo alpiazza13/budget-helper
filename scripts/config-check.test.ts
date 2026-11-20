@@ -71,6 +71,14 @@ describe('pnpm config:check', () => {
     expect(out).not.toContain('Sentinel');
   }, 30_000);
 
+  it('counts malformed lines without printing them', () => {
+    const { code, out } = run(syntheticEnv() + '\nPARTNER_NAMES Sentinelmalformed Q=1\nSentinelother Quux = x\n');
+    expect(code).toBe(0);
+    expect(out).toContain('2 malformed line(s) ignored');
+    expect(out).not.toContain('Sentinelmalformed');
+    expect(out).not.toContain('Sentinelother');
+  }, 30_000);
+
   it('exits 1 when the env file does not exist', () => {
     const r = spawnSync(
       process.execPath,
