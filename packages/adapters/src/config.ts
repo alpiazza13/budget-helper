@@ -210,6 +210,17 @@ export function checkConfig(env: RawEnv, unknownKeysFrom: readonly string[] = []
       reasons.set(key, [...(reasons.get(key) ?? []), issue]);
     }
   }
+  // zod skips the object-level refinement while any field is invalid, so evaluate conditional
+  // requirements on the raw input too: they must show up even when other keys are missing.
+  for (const rule of conditional) {
+    const already = reasons.get(rule.key)?.some((i) => i.code === 'custom') ?? false;
+    if (!already && rule.when(input) && !(rule.key in input)) {
+      reasons.set(rule.key, [
+        ...(reasons.get(rule.key) ?? []),
+        { code: 'custom', path: [rule.key], message: rule.reason, input: undefined },
+      ]);
+    }
+  }
 
   const statuses: KeyStatus[] = CONFIG_KEYS.map((key): KeyStatus => {
     const present = key in input;

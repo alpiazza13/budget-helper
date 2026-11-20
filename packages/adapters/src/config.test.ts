@@ -88,6 +88,13 @@ describe('config', () => {
       status: 'missing',
       reason: 'required when BLOB_STORE=s3',
     });
+    // Reported even when unrelated keys are missing (zod skips object refinements in that case).
+    const partial = { ...validEnv(), BEDROCK_MODEL_ID: '', GMAIL_REFRESH_TOKEN: '' };
+    expect(statusOf(partial, 'BEDROCK_MODEL_ID')).toEqual({
+      key: 'BEDROCK_MODEL_ID',
+      status: 'missing',
+      reason: 'required when SUGGESTER=bedrock',
+    });
     const fake = { ...validEnv(), SUGGESTER: 'fake', BEDROCK_MODEL_ID: '', BEDROCK_REGION: '' };
     expect(isConfigOk(checkConfig(fake))).toBe(true);
   });
