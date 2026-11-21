@@ -1,0 +1,14 @@
+{
+  "name": "@budget-helper/app-services",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Orchestration over ports: SyncService, PublishService, ReviewService.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@budget-helper/contracts": "workspace:*",
+    "@budget-helper/domain": "workspace:*"
+  }
+}

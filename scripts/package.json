@@ -1,0 +1,11 @@
+{
+  "name": "@budget-helper/scripts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Developer CLIs: config:check, secrets:gitleaks, and later users/fixtures/migrations.",
+  "type": "module",
+  "dependencies": {
+    "@budget-helper/adapters": "workspace:*",
+    "zod": "catalog:"
+  }
+}

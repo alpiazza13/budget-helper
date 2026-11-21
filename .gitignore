@@ -1,3 +1,4 @@
+# OS / editor
 .DS_STORE
 .DS_Store
 .obsidian*
@@ -5,3 +6,21 @@
 # Claude Code personal files
 .claude/settings.local.json
 CLAUDE.local.md
+
+# Private config and secrets: never commit (ADR-0009)
+.env
+.env.*
+!.env.example
+secrets/
+.gitleaks.private.toml
+my-rules.md
+
+# Local data and raw fixture captures
+.data/
+fixtures-raw/
+
+# Build output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo

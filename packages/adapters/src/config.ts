@@ -1,0 +1,296 @@
+/**
+ * Application configuration: the single place env vars are read and validated (ARCHITECTURE §8).
+ *
+ * Locally the input is `.env`; on AWS it is Lambda env vars + SSM. Every key in `.env.example`
+ * has an entry in `CONFIG_KEYS`. Reports produced here contain key names and generic reasons
+ * only, NEVER values: several keys are private (ADR-0009) or secret.
+ */
+import { z } from 'zod';
+
+/** Raw env input: empty strings are treated as "not set". */
+export type RawEnv = Readonly<Record<string, string | undefined>>;
+
+const nonEmpty = z.string().trim().min(1);
+
+const csv = <T extends z.ZodType<string, string>>(item: T) =>
+  z
+    .string()
+    .transform((s) =>
+      s
+        .split(',')
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0),
+    )
+    .pipe(z.array(item).min(1));
+
+const bool = z.enum(['true', 'false']).transform((v) => v === 'true');
+
+const email = z.email();
+
+// Card-routed purchases only ever land on the spending-style tabs. Stage 1 moves TabKey into contracts.
+const CardRouteTab = z.enum(['spending', 'partner_spending']);
+const CardRouteKey = z.string().regex(/^[a-z][a-z0-9-]*:(\d{4}|\*)$/, 'keys must be issuer:last4 or issuer:*');
+const CardRoutes = z.record(CardRouteKey, z.object({ tab: CardRouteTab, method: nonEmpty }));
+
+const cardRoutes = z
+  .string()
+  .transform((s, ctx) => {
+    try {
+      return JSON.parse(s) as unknown;
+    } catch {
+      // Do not surface the JSON.parse message: it quotes the input.
+      ctx.addIssue({ code: 'custom', message: 'must be valid JSON' });
+      return z.NEVER;
+    }
+  })
+  .pipe(CardRoutes);
+
+const base64Secret = z
+  .string()
+  .refine(
+    (s) => /^[A-Za-z0-9+/]+={0,2}$/.test(s) && Buffer.from(s, 'base64').length >= 32,
+    'must be base64 encoding at least 32 bytes',
+  );
+
+const regexSource = z.string().transform((s, ctx) => {
+  try {
+    return new RegExp(s, 'i');
+  } catch {
+    ctx.addIssue({ code: 'custom', message: 'must be a valid regular expression' });
+    return z.NEVER;
+  }
+});
+
+/** Field schemas. Optional keys are wrapped with `.optional()`; conditional requirements live in `refine` below. */
+const fields = {
+  // Runtime
+  NODE_ENV: z.enum(['development', 'test', 'production']),
+  APP_BASE_URL: z.url(),
+  API_PORT: z.coerce.number().int().min(1).max(65535),
+  TZ_LOCAL: z.literal('America/New_York', 'must be America/New_York'),
+
+  // Owner / partner identity [private]
+  SELF_NAMES: csv(nonEmpty),
+  SELF_EMAILS: csv(email),
+  PARTNER_NAMES: csv(nonEmpty),
+  VENMO_DIRECT_OWNER: z.enum(['self', 'partner']),
+
+  // Gmail
+  GMAIL_ACCOUNT: email,
+  GMAIL_OAUTH_CLIENT_ID: nonEmpty,
+  GMAIL_OAUTH_CLIENT_SECRET: nonEmpty,
+  GMAIL_REFRESH_TOKEN: nonEmpty,
+  GMAIL_TRASH_ENABLED: bool,
+  AUTO_TRASH_IGNORED: bool,
+  INGEST_SENDERS: csv(email),
+  CALCIO_SUBJECT_REGEX: regexSource,
+
+  // Google Sheets
+  GOOGLE_SERVICE_ACCOUNT_KEY_FILE: nonEmpty,
+  BUDGET_SPREADSHEET_ID: z.string().regex(/^[A-Za-z0-9_-]{20,}$/, 'must look like a spreadsheet ID'),
+  TAB_SPENDING_TITLE: nonEmpty,
+  TAB_PARTNER_SPENDING_TITLE: nonEmpty,
+  TAB_CALCIO_TITLE: nonEmpty,
+
+  // Card routing [private]
+  CARD_ROUTES: cardRoutes,
+
+  // App login
+  LOGIN_OAUTH_CLIENT_ID: nonEmpty,
+  LOGIN_OAUTH_CLIENT_SECRET: nonEmpty,
+  SESSION_JWT_SECRET: base64Secret,
+
+  // AWS / data
+  AWS_REGION: z.string().regex(/^[a-z]{2}(-[a-z]+)+-\d$/, 'must be an AWS region'),
+  AWS_PROFILE: nonEmpty.optional(),
+  DYNAMODB_ENDPOINT: z.url().optional(),
+  TABLE_PREFIX: z.string().regex(/^[A-Za-z0-9_.-]+$/, 'must be letters, digits, _ . -'),
+  BLOB_STORE: z.enum(['fs', 's3']),
+  BLOB_FS_DIR: nonEmpty.optional(),
+  BLOB_S3_BUCKET: nonEmpty.optional(),
+
+  // AI
+  SUGGESTER: z.enum(['bedrock', 'fake']),
+  BEDROCK_REGION: z
+    .string()
+    .regex(/^[a-z]{2}(-[a-z]+)+-\d$/, 'must be an AWS region')
+    .optional(),
+  BEDROCK_MODEL_ID: nonEmpty.optional(),
+
+  // Testing
+  LIVE_TESTS: z.enum(['0', '1']).transform((v) => v === '1'),
+} as const;
+
+export type ConfigKey = keyof typeof fields;
+export const CONFIG_KEYS = Object.keys(fields) as ConfigKey[];
+
+/**
+ * Keys whose values identify people, accounts or cards and must never reach git (ADR-0009).
+ * `pnpm secrets:gitleaks` turns every one of them into a rule (enforced by a test).
+ */
+export const PRIVATE_KEYS = [
+  'SELF_NAMES',
+  'SELF_EMAILS',
+  'PARTNER_NAMES',
+  'GMAIL_ACCOUNT',
+  'BUDGET_SPREADSHEET_ID',
+  'TAB_PARTNER_SPENDING_TITLE',
+  'CARD_ROUTES',
+] as const satisfies readonly ConfigKey[];
+
+/** Credentials. Also turned into gitleaks rules: generic secret rules don't catch bare tokens or base64 keys. */
+export const SECRET_KEYS = [
+  'GMAIL_OAUTH_CLIENT_SECRET',
+  'GMAIL_REFRESH_TOKEN',
+  'LOGIN_OAUTH_CLIENT_SECRET',
+  'SESSION_JWT_SECRET',
+] as const satisfies readonly ConfigKey[];
+
+/** Env var names, for telling real keys apart from malformed `.env` lines (which can contain values). */
+export const ENV_KEY_PATTERN = /^[A-Z][A-Z0-9_]*$/;
+
+/** Required only in some setups: `key` is required when `when(parsed)` holds. */
+const conditional: readonly { key: ConfigKey; when: (c: Record<string, unknown>) => boolean; reason: string }[] = [
+  { key: 'BLOB_FS_DIR', when: (c) => c.BLOB_STORE === 'fs', reason: 'required when BLOB_STORE=fs' },
+  { key: 'BLOB_S3_BUCKET', when: (c) => c.BLOB_STORE === 's3', reason: 'required when BLOB_STORE=s3' },
+  { key: 'BEDROCK_REGION', when: (c) => c.SUGGESTER === 'bedrock', reason: 'required when SUGGESTER=bedrock' },
+  { key: 'BEDROCK_MODEL_ID', when: (c) => c.SUGGESTER === 'bedrock', reason: 'required when SUGGESTER=bedrock' },
+];
+
+export const ConfigSchema = z.object(fields).superRefine((c, ctx) => {
+  for (const rule of conditional) {
+    if (rule.when(c) && c[rule.key] === undefined) {
+      ctx.addIssue({ code: 'custom', path: [rule.key], message: rule.reason });
+    }
+  }
+});
+
+export type Config = z.infer<typeof ConfigSchema>;
+
+export type KeyStatus =
+  | { key: string; status: 'set' }
+  | { key: string; status: 'unset'; note: 'optional' }
+  | { key: string; status: 'missing'; reason?: string }
+  | { key: string; status: 'invalid'; reason: string }
+  | { key: string; status: 'unknown' };
+
+/** Drop empty strings so blank `.env` entries count as "not set". */
+function normalize(env: RawEnv): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v !== undefined && v.trim() !== '') out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * A value-free description of a zod issue. Built from the issue code and schema-defined fields only;
+ * zod messages are used just for our own `custom` issues, whose text never includes input.
+ */
+function safeReason(issue: z.core.$ZodIssue): string {
+  switch (issue.code) {
+    case 'custom':
+      return issue.message;
+    case 'invalid_type':
+      return `expected ${issue.expected}`;
+    case 'invalid_value':
+      return `expected one of ${issue.values.map((v) => JSON.stringify(v)).join(', ')}`;
+    case 'invalid_format':
+      return issue.format === 'regex' ? issue.message : `invalid ${issue.format}`;
+    case 'too_small':
+      return issue.origin === 'array' ? 'must not be empty' : 'too small or too short';
+    case 'too_big':
+      return 'too big or too long';
+    case 'invalid_key':
+      return 'contains an invalid key';
+    default:
+      return issue.code.replaceAll('_', ' ');
+  }
+}
+
+/**
+ * Validate `env` and return one status per key (known keys first, then unknown keys in the input).
+ * `unknownKeysFrom` limits the "unknown" check to a specific key set (e.g. the keys in a `.env` file),
+ * since `process.env` contains plenty of unrelated variables.
+ */
+export function checkConfig(env: RawEnv, unknownKeysFrom: readonly string[] = []): KeyStatus[] {
+  const input = normalize(env);
+  const result = ConfigSchema.safeParse(input);
+  const reasons = new Map<string, z.core.$ZodIssue[]>();
+  if (!result.success) {
+    for (const issue of result.error.issues) {
+      const key = String(issue.path[0] ?? '');
+      reasons.set(key, [...(reasons.get(key) ?? []), issue]);
+    }
+  }
+  // zod skips the object-level refinement while any field is invalid, so evaluate conditional
+  // requirements on the raw input too: they must show up even when other keys are missing.
+  for (const rule of conditional) {
+    const already = reasons.get(rule.key)?.some((i) => i.code === 'custom') ?? false;
+    if (!already && rule.when(input) && !(rule.key in input)) {
+      reasons.set(rule.key, [
+        ...(reasons.get(rule.key) ?? []),
+        { code: 'custom', path: [rule.key], message: rule.reason, input: undefined },
+      ]);
+    }
+  }
+
+  const statuses: KeyStatus[] = CONFIG_KEYS.map((key): KeyStatus => {
+    const present = key in input;
+    const issues = reasons.get(key);
+    if (issues) {
+      if (!present) {
+        // Only our own conditional-requirement messages are worth showing for an absent key.
+        const custom = issues.filter((i) => i.code === 'custom').map((i) => i.message);
+        return custom.length ? { key, status: 'missing', reason: custom.join('; ') } : { key, status: 'missing' };
+      }
+      return { key, status: 'invalid', reason: [...new Set(issues.map(safeReason))].join('; ') };
+    }
+    if (present) return { key, status: 'set' };
+    return { key, status: 'unset', note: 'optional' };
+  });
+
+  const known = new Set<string>(CONFIG_KEYS);
+  for (const key of unknownKeysFrom) {
+    // A "key" that isn't an env-var name came from a malformed line and may contain a value: never echo it.
+    if (!known.has(key) && ENV_KEY_PATTERN.test(key)) statuses.push({ key, status: 'unknown' });
+  }
+  return statuses;
+}
+
+export function isConfigOk(statuses: readonly KeyStatus[]): boolean {
+  return statuses.every((s) => s.status === 'set' || s.status === 'unset' || s.status === 'unknown');
+}
+
+export function formatStatus(s: KeyStatus): string {
+  switch (s.status) {
+    case 'set':
+      return 'set';
+    case 'unset':
+      return 'unset (optional)';
+    case 'missing':
+      return s.reason ? `missing (${s.reason})` : 'missing';
+    case 'invalid':
+      return `invalid (${s.reason})`;
+    case 'unknown':
+      return 'unknown key (ignored)';
+  }
+}
+
+export class ConfigError extends Error {
+  override readonly name = 'ConfigError';
+  constructor(readonly statuses: readonly KeyStatus[]) {
+    const bad = statuses.filter((s) => s.status === 'missing' || s.status === 'invalid');
+    super(
+      `Invalid configuration (run \`pnpm config:check\`):\n` +
+        bad.map((s) => `  ${s.key}: ${formatStatus(s)}`).join('\n'),
+    );
+  }
+}
+
+/** Parse and validate config, failing fast with a value-free error. */
+export function loadConfig(env: RawEnv): Config {
+  const result = ConfigSchema.safeParse(normalize(env));
+  if (!result.success) throw new ConfigError(checkConfig(env));
+  return result.data;
+}

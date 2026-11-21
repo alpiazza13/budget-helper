@@ -1,0 +1,13 @@
+# Git hooks (install with `pnpm hooks:install`). See docs/LOCAL_DEV.md.
+pre-commit:
+  piped: true # stop at the first failure; secrets scan runs before formatting
+  jobs:
+    - name: gitleaks
+      run: sh scripts/hooks/gitleaks.sh staged
+    - name: format
+      run: pnpm exec lint-staged
+
+commit-msg:
+  jobs:
+    - name: gitleaks-message
+      run: sh scripts/hooks/gitleaks.sh message {1}

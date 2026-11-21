@@ -1,0 +1,13 @@
+{
+  "name": "@budget-helper/domain",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pure logic, no I/O: parsers, routing, dedupe, tab registry, money/date utils.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@budget-helper/contracts": "workspace:*"
+  }
+}

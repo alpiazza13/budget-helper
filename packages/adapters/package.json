@@ -1,0 +1,16 @@
+{
+  "name": "@budget-helper/adapters",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Port implementations (Gmail, Sheets, DynamoDB, blob, Bedrock) and config.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@budget-helper/contracts": "workspace:*",
+    "@budget-helper/domain": "workspace:*",
+    "@budget-helper/app-services": "workspace:*",
+    "zod": "catalog:"
+  }
+}

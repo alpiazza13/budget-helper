@@ -1,0 +1,13 @@
+{
+  "name": "@budget-helper/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Zod schemas shared by api, web and domain (DTOs, enums, Operation).",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  }
+}

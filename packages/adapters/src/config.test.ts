@@ -1,0 +1,152 @@
+import { describe, expect, it } from 'vitest';
+import { CONFIG_KEYS, ConfigError, checkConfig, formatStatus, isConfigOk, loadConfig, type RawEnv } from './config.js';
+
+// Entirely synthetic values. Sentinel strings let us assert that nothing from the input leaks into reports.
+const validEnv = (): Record<string, string> => ({
+  NODE_ENV: 'test',
+  APP_BASE_URL: 'http://localhost:5173',
+  API_PORT: '8787',
+  TZ_LOCAL: 'America/New_York',
+  SELF_NAMES: 'Sentinelself Owner',
+  SELF_EMAILS: 'owner-sentinel@example.com',
+  PARTNER_NAMES: 'Sentinelpartner',
+  VENMO_DIRECT_OWNER: 'partner',
+  GMAIL_ACCOUNT: 'inbox-sentinel@example.com',
+  GMAIL_OAUTH_CLIENT_ID: 'gmail-client-sentinel',
+  GMAIL_OAUTH_CLIENT_SECRET: 'gmail-secret-sentinel',
+  GMAIL_REFRESH_TOKEN: 'refresh-token-sentinel',
+  GMAIL_TRASH_ENABLED: 'false',
+  AUTO_TRASH_IGNORED: 'false',
+  INGEST_SENDERS: 'alerts@example.com,venmo@example.com',
+  CALCIO_SUBJECT_REGEX: '^\\s*calcio update\\s*$',
+  GOOGLE_SERVICE_ACCOUNT_KEY_FILE: './secrets/sa.json',
+  BUDGET_SPREADSHEET_ID: 'SheetIdSentinel_0123456789abcdef',
+  TAB_SPENDING_TITLE: 'Spending',
+  TAB_PARTNER_SPENDING_TITLE: 'PartnerTabSentinel',
+  TAB_CALCIO_TITLE: 'calcio',
+  CARD_ROUTES: JSON.stringify({
+    'wellsfargo:1111': { tab: 'spending', method: 'Card A' },
+    'bofa:*': { tab: 'partner_spending', method: 'Card B' },
+  }),
+  LOGIN_OAUTH_CLIENT_ID: 'login-client-sentinel',
+  LOGIN_OAUTH_CLIENT_SECRET: 'login-secret-sentinel',
+  SESSION_JWT_SECRET: Buffer.alloc(48, 7).toString('base64'),
+  AWS_REGION: 'us-east-1',
+  AWS_PROFILE: 'budget-helper',
+  DYNAMODB_ENDPOINT: 'http://localhost:8000',
+  TABLE_PREFIX: 'bh-test-',
+  BLOB_STORE: 'fs',
+  BLOB_FS_DIR: './.data/blobs',
+  BLOB_S3_BUCKET: '',
+  SUGGESTER: 'bedrock',
+  BEDROCK_REGION: 'us-east-1',
+  BEDROCK_MODEL_ID: 'model-sentinel',
+  LIVE_TESTS: '0',
+});
+
+const statusOf = (env: RawEnv, key: string) => checkConfig(env).find((s) => s.key === key);
+
+describe('config', () => {
+  it('accepts a complete synthetic env and parses typed values', () => {
+    const config = loadConfig(validEnv());
+    expect(config.API_PORT).toBe(8787);
+    expect(config.GMAIL_TRASH_ENABLED).toBe(false);
+    expect(config.LIVE_TESTS).toBe(false);
+    expect(config.INGEST_SENDERS).toEqual(['alerts@example.com', 'venmo@example.com']);
+    expect(config.CARD_ROUTES['bofa:*']?.tab).toBe('partner_spending');
+    expect(config.CALCIO_SUBJECT_REGEX.test('  Calcio Update ')).toBe(true);
+    expect(config.BLOB_S3_BUCKET).toBeUndefined();
+    expect(isConfigOk(checkConfig(validEnv()))).toBe(true);
+  });
+
+  it('covers every key in .env.example', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const example = await readFile(new URL('../../../.env.example', import.meta.url), 'utf8');
+    const exampleKeys = [...example.matchAll(/^([A-Z][A-Z0-9_]*)=/gm)].map((m) => m[1]);
+    expect([...CONFIG_KEYS].sort()).toEqual([...exampleKeys].sort());
+  });
+
+  it('reports missing required keys, treating blank values as missing', () => {
+    const env: Record<string, string> = { ...validEnv(), GMAIL_REFRESH_TOKEN: '' };
+    delete env.PARTNER_NAMES;
+    expect(statusOf(env, 'GMAIL_REFRESH_TOKEN')).toEqual({ key: 'GMAIL_REFRESH_TOKEN', status: 'missing' });
+    expect(statusOf(env, 'PARTNER_NAMES')?.status).toBe('missing');
+    expect(isConfigOk(checkConfig(env))).toBe(false);
+  });
+
+  it('reports optional keys as unset', () => {
+    const env: Record<string, string> = { ...validEnv() };
+    delete env.DYNAMODB_ENDPOINT;
+    expect(statusOf(env, 'DYNAMODB_ENDPOINT')).toEqual({ key: 'DYNAMODB_ENDPOINT', status: 'unset', note: 'optional' });
+    expect(isConfigOk(checkConfig(env))).toBe(true);
+  });
+
+  it('applies conditional requirements', () => {
+    const s3 = { ...validEnv(), BLOB_STORE: 's3' };
+    expect(statusOf(s3, 'BLOB_S3_BUCKET')).toEqual({
+      key: 'BLOB_S3_BUCKET',
+      status: 'missing',
+      reason: 'required when BLOB_STORE=s3',
+    });
+    // Reported even when unrelated keys are missing (zod skips object refinements in that case).
+    const partial = { ...validEnv(), BEDROCK_MODEL_ID: '', GMAIL_REFRESH_TOKEN: '' };
+    expect(statusOf(partial, 'BEDROCK_MODEL_ID')).toEqual({
+      key: 'BEDROCK_MODEL_ID',
+      status: 'missing',
+      reason: 'required when SUGGESTER=bedrock',
+    });
+    const fake = { ...validEnv(), SUGGESTER: 'fake', BEDROCK_MODEL_ID: '', BEDROCK_REGION: '' };
+    expect(isConfigOk(checkConfig(fake))).toBe(true);
+  });
+
+  it.each([
+    ['API_PORT', 'not-a-port'],
+    ['VENMO_DIRECT_OWNER', 'somebody'],
+    ['SELF_EMAILS', 'not-an-email'],
+    ['GMAIL_TRASH_ENABLED', 'yes'],
+    ['TZ_LOCAL', 'Europe/Rome'],
+    ['CARD_ROUTES', '{not json'],
+    ['CARD_ROUTES', JSON.stringify({ 'wellsfargo:12': { tab: 'spending', method: 'X' } })],
+    ['CARD_ROUTES', JSON.stringify({ 'wellsfargo:1234': { tab: 'calcio', method: 'X' } })],
+    ['SESSION_JWT_SECRET', 'c2hvcnQ='],
+    ['CALCIO_SUBJECT_REGEX', '(unclosed'],
+    ['BUDGET_SPREADSHEET_ID', 'short'],
+  ])('flags %s=%s as invalid', (key, value) => {
+    expect(statusOf({ ...validEnv(), [key]: value }, key)?.status).toBe('invalid');
+  });
+
+  it('never lists malformed keys (they can contain values)', () => {
+    const statuses = checkConfig(validEnv(), ['PARTNER_NAMES Sentinel Q', 'Sentinel Quux', 'EXTRA_KEY']);
+    expect(statuses.filter((s) => s.status === 'unknown').map((s) => s.key)).toEqual(['EXTRA_KEY']);
+  });
+
+  it('lists unknown keys only from the provided key set', () => {
+    const statuses = checkConfig({ ...validEnv(), TYPO_KEY: 'x' }, ['TYPO_KEY', 'NODE_ENV']);
+    expect(statuses.filter((s) => s.status === 'unknown').map((s) => s.key)).toEqual(['TYPO_KEY']);
+  });
+
+  it('never includes input values in reports or errors', () => {
+    // Make every value invalid-ish with a unique sentinel, plus the valid sentinels above.
+    const env: Record<string, string> = { ...validEnv() };
+    const bad: Record<string, string> = {};
+    for (const key of CONFIG_KEYS) bad[key] = `leak-${key.toLowerCase()}-0042`;
+    const probeLast4 = [9, 8, 7, 6].join(''); // built at runtime: no 4-digit literal that could match a real card
+    bad.CARD_ROUTES = `{"wellsfargo:${probeLast4}": oops leak-card}`;
+    const reports = [checkConfig(env), checkConfig(bad)].flat().map((s) => `${s.key} ${formatStatus(s)}`);
+    let error = '';
+    try {
+      loadConfig(bad);
+    } catch (e) {
+      expect(e).toBeInstanceOf(ConfigError);
+      error = (e as Error).message;
+    }
+    const output = [...reports, error].join('\n');
+    for (const value of [...Object.values(env), ...Object.values(bad)]) {
+      if (value.length < 4 || ['test', 'false', 'fs', 'bedrock', 'partner', 'America/New_York'].includes(value))
+        continue;
+      expect(output).not.toContain(value);
+    }
+    expect(output).not.toContain('leak');
+    expect(output).not.toContain(probeLast4);
+  });
+});

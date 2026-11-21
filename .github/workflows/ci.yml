@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GITLEAKS_VERSION: 8.30.1
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # gitleaks scans the full history
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Enable pnpm (corepack, version from packageManager)
+        run: corepack enable
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # Secrets scan first: default rules + private rules built from the PRIVATE_TERMS repo secret (ADR-0009).
+      - name: Install gitleaks
+        run: |
+          curl -sSfL -o gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum --check --strict
+          tar -xzf gitleaks.tar.gz gitleaks
+          sudo install -m 0755 gitleaks /usr/local/bin/gitleaks
+          rm gitleaks gitleaks.tar.gz
+
+      - name: Gitleaks
+        env:
+          PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}
+          # Fork and Dependabot PRs can't read repo secrets; everything else must have them.
+          SECRETS_EXPECTED: ${{ github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+        # Only rule/file/line/commit are printed: a finding's context line could contain other private values.
+        run: |
+          config_args=""
+          if [ -n "${PRIVATE_TERMS}" ]; then
+            printf '%s\n' "${PRIVATE_TERMS}" | pnpm -s secrets:gitleaks --terms-stdin
+            config_args="--config .gitleaks.private.toml"
+          elif [ "${SECRETS_EXPECTED}" = "true" ]; then
+            echo "::error::PRIVATE_TERMS repo secret is missing or empty, so the private-value scan can't run (docs/SETUP.md §5)."
+            exit 1
+          else
+            echo "::warning::PRIVATE_TERMS is not available to this run (fork or Dependabot PR); default gitleaks rules only."
+          fi
+          status=0
+          gitleaks git --redact --no-banner $config_args \
+            --report-format json --report-path "$RUNNER_TEMP/gitleaks.json" . || status=$?
+          rm -f .gitleaks.private.toml
+          if [ "$status" -ne 0 ]; then
+            jq -r '.[] | "::error file=\(.File),line=\(.StartLine)::\(.RuleID) in commit \(.Commit[0:8])"' \
+              "$RUNNER_TEMP/gitleaks.json" || true
+            exit "$status"
+          fi
+
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build

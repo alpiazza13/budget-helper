@@ -1,0 +1,17 @@
+{
+  "name": "@budget-helper/api",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Hono API, local server and Lambda handlers (Stage 6).",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@budget-helper/contracts": "workspace:*",
+    "@budget-helper/domain": "workspace:*",
+    "@budget-helper/app-services": "workspace:*",
+    "@budget-helper/adapters": "workspace:*",
+    "@budget-helper/api-client": "workspace:*"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/contracts" },
+    { "path": "packages/domain" },
+    { "path": "packages/app-services" },
+    { "path": "packages/adapters" },
+    { "path": "packages/api-client" },
+    { "path": "apps/api" },
+    { "path": "apps/web" },
+    { "path": "infra" }
+  ]
+}

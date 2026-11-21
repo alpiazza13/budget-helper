@@ -1,0 +1,8 @@
+pnpm-lock.yaml
+**/dist/
+coverage/
+.obsidian/
+.claude/
+packages/api-client/src/generated/
+# Docs are formatted by hand (tables are kept readable in raw form).
+*.md
