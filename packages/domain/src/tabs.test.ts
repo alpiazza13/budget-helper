@@ -1,4 +1,4 @@
-import type { CalcioRow, SpendingRow } from '@budget-helper/contracts';
+import type { CalcioRow, SpendingRow, TabKey } from '@budget-helper/contracts';
 import { describe, expect, it } from 'vitest';
 import { headersMatch, rowToSheetValues, sheetValuesToRow, TABS } from './tabs.js';
 
@@ -16,6 +16,10 @@ const calcio: CalcioRow = {
   priceCents: 0,
   notes: 'rangers match, tied 1-1',
 };
+
+/** Reads where the formatted (text-column) render is the same as the values, unless given. */
+const read = <K extends TabKey>(tabKey: K, values: readonly unknown[], formatted: readonly unknown[] = values) =>
+  sheetValuesToRow(tabKey, values, formatted);
 
 describe('TABS registry', () => {
   it('has the documented layout (DESIGN §4.1)', () => {
@@ -92,49 +96,49 @@ describe('sheetValuesToRow', () => {
   it('reads values written by rowToSheetValues back (apostrophes are not part of the stored value)', () => {
     const unquote = (v: string | number) => (typeof v === 'string' ? v.replace(/^'/, '') : v);
     const s = { ...spending, period: 'Week of 11/2' };
-    expect(sheetValuesToRow('spending', rowToSheetValues('spending', s).map(unquote))).toEqual({ ok: true, row: s });
-    expect(sheetValuesToRow('calcio', rowToSheetValues('calcio', calcio).map(unquote))).toEqual({
+    expect(read('spending', rowToSheetValues('spending', s).map(unquote))).toEqual({ ok: true, row: s });
+    expect(read('calcio', rowToSheetValues('calcio', calcio).map(unquote))).toEqual({
       ok: true,
       row: calcio,
     });
   });
 
   it('reads UNFORMATTED_VALUE cells (date serials, plain numbers)', () => {
-    expect(sheetValuesToRow('spending', [46331, 'Dinner', 'Restaurants', 'Credit Card', 42.5])).toEqual({
+    expect(read('spending', [46331, 'Dinner', 'Restaurants', 'Credit Card', 42.5])).toEqual({
       ok: true,
       row: spending,
     });
   });
 
   it('reads FORMATTED_VALUE cells ($ prices, both date formats)', () => {
-    expect(sheetValuesToRow('spending', ['11/5/2026', 'Dinner', 'Restaurants', 'Credit Card', '$42.50'])).toEqual({
+    expect(read('spending', ['11/5/2026', 'Dinner', 'Restaurants', 'Credit Card', '$42.50'])).toEqual({
       ok: true,
       row: spending,
     });
-    expect(sheetValuesToRow('calcio', ['11/5/26', '45', 'Pier 40', '$0.00', 'rangers match, tied 1-1'])).toEqual({
+    expect(read('calcio', ['11/5/26', '45', 'Pier 40', '$0.00', 'rangers match, tied 1-1'])).toEqual({
       ok: true,
       row: calcio,
     });
   });
 
   it('accepts hand-typed rows with blank category and method (lenient read)', () => {
-    expect(sheetValuesToRow('spending', ['11/3/2026', 'Dinner', '', '', 80])).toEqual({
+    expect(read('spending', ['11/3/2026', 'Dinner', '', '', 80])).toEqual({
       ok: true,
       row: { date: '2026-11-03', description: 'Dinner', category: '', method: '', priceCents: 8000 },
     });
-    expect(sheetValuesToRow('calcio', ['11/5/26', 45, '', 0])).toEqual({
+    expect(read('calcio', ['11/5/26', 45, '', 0])).toEqual({
       ok: true,
       row: { date: '2026-11-05', durationMinutes: 45, location: '', priceCents: 0, notes: '' },
     });
   });
 
   it('trims text and omits a blank period', () => {
-    const result = sheetValuesToRow('spending', ['11/5/2026', ' Dinner ', 'Restaurants ', 'Credit Card', 42.5, '  ']);
+    const result = read('spending', ['11/5/2026', ' Dinner ', 'Restaurants ', 'Credit Card', 42.5, '  ']);
     expect(result).toEqual({ ok: true, row: spending });
   });
 
   it('rounds fractional cents from formulas', () => {
-    const result = sheetValuesToRow('spending', ['11/5/2026', 'Dinner', 'Restaurants', 'Credit Card', 80 / 3]);
+    const result = read('spending', ['11/5/2026', 'Dinner', 'Restaurants', 'Credit Card', 80 / 3]);
     expect(result.ok && result.row.priceCents).toBe(2667);
   });
 
@@ -147,7 +151,7 @@ describe('sheetValuesToRow', () => {
     ['text price', ['11/5/2026', 'Dinner', 'X', 'Y', 'about $10'], 'invalid_price'],
     ['missing description', ['11/5/2026', '', 'X', 'Y', 10], 'invalid_field:description'],
   ])('rejects a spending row with %s', (_name, values, reason) => {
-    expect(sheetValuesToRow('spending', values)).toEqual({ ok: false, reason });
+    expect(read('spending', values)).toEqual({ ok: false, reason });
   });
 
   it.each<[string, readonly unknown[], string]>([
@@ -155,12 +159,40 @@ describe('sheetValuesToRow', () => {
     ['fractional duration', ['11/5/26', 45.5, 'Pier 40', 0], 'invalid_duration'],
     ['text duration', ['11/5/26', '45 min', 'Pier 40', 0], 'invalid_duration'],
   ])('rejects a calcio row with %s', (_name, values, reason) => {
-    expect(sheetValuesToRow('calcio', values)).toEqual({ ok: false, reason });
+    expect(read('calcio', values)).toEqual({ ok: false, reason });
   });
 
   it('never puts cell contents in the reason', () => {
-    const result = sheetValuesToRow('spending', ['11/5/2026', 'x'.repeat(600), 'X', 'Y', 10]);
+    const result = read('spending', ['11/5/2026', '', 'secret-category', 'Y', 10]);
     expect(result).toEqual({ ok: false, reason: 'invalid_field:description' });
+  });
+
+  it('accepts long hand-typed descriptions (the 500-char cap applies to writes only)', () => {
+    expect(read('spending', ['11/5/2026', 'x'.repeat(600), 'X', 'Y', 10]).ok).toBe(true);
+  });
+
+  it('takes text columns from the formatted render (a hand-typed 11/17 period becomes a date serial)', () => {
+    // Unformatted: Sheets parsed the period "11/17" into a date (serial 46343) and the price is a number.
+    const values = [46346, 'Groceries', 'Food', 'Credit Card', 12.5, 46343];
+    const formatted = ['11/20/2026', 'Groceries', 'Food', 'Credit Card', '$12.50', '11/17'];
+    expect(read('spending', values, formatted)).toEqual({
+      ok: true,
+      row: {
+        date: '2026-11-20',
+        description: 'Groceries',
+        category: 'Food',
+        method: 'Credit Card',
+        priceCents: 1250,
+        period: '11/17',
+      },
+    });
+  });
+
+  it('takes the price from the unformatted values (a format that hides cents cannot lose them)', () => {
+    const values = [46346, 'Dinner', 'Food', 'Card', 26.67];
+    const formatted = ['11/20/2026', 'Dinner', 'Food', 'Card', '$27'];
+    const result = read('spending', values, formatted);
+    expect(result.ok && result.row.priceCents).toBe(2667);
   });
 });
 

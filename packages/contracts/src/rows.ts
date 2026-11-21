@@ -9,17 +9,25 @@ export type TabKey = z.infer<typeof TabKey>;
 export const SpendingTabKey = z.enum(['spending', 'partner_spending']);
 export type SpendingTabKey = z.infer<typeof SpendingTabKey>;
 
+/** Text cells are trimmed. Rows the app writes are capped; rows read from the sheet are not (see below). */
 const MAX_TEXT = 500;
+const blankToUndefined = (v: string) => (v === '' ? undefined : v);
+
 const text = z.string().trim().max(MAX_TEXT);
 const requiredText = text.min(1);
 /** Optional text. A blank value (e.g. an empty form field or sheet cell) becomes `undefined`. */
-const period = text.transform((v) => (v === '' ? undefined : v)).optional();
+const period = text.transform(blankToUndefined).optional();
+
+/** Trimmed text as found in the sheet, any length. Also used for snapshots of sheet rows (`RowRef`). */
+export const SheetText = z.string().trim();
+const sheetPeriod = SheetText.transform(blankToUndefined).optional();
 
 /*
  * Two schemas per tab (owner decision, Stage 1):
  * - `SpendingRow` / `CalcioRow` are STRICT: what the app writes. Approving requires every field the app fills.
  * - `SheetSpendingRow` / `SheetCalcioRow` are LENIENT: rows already in the sheet, possibly typed by hand with
- *   blank cells. A row with a blank Category must still be found as a reimbursement candidate.
+ *   blank cells. A row with a blank Category must still be found as a reimbursement candidate. They have no
+ *   length cap either, so a long hand-typed description doesn't silently drop out of the candidates.
  * Date, Description (spending), Duration (calcio) and Price are required in both.
  */
 
@@ -35,8 +43,10 @@ export type SpendingRow = z.infer<typeof SpendingRow>;
 
 export const SheetSpendingRow = z.strictObject({
   ...SpendingRow.shape,
-  category: text,
-  method: text,
+  description: SheetText.min(1),
+  category: SheetText,
+  method: SheetText,
+  period: sheetPeriod,
 });
 export type SheetSpendingRow = z.infer<typeof SheetSpendingRow>;
 
@@ -57,6 +67,8 @@ export type CalcioRow = z.infer<typeof CalcioRow>;
 
 export const SheetCalcioRow = z.strictObject({
   ...CalcioRow.shape,
-  location: text,
+  location: SheetText,
+  notes: SheetText,
+  period: sheetPeriod,
 });
 export type SheetCalcioRow = z.infer<typeof SheetCalcioRow>;

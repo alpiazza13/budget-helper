@@ -123,13 +123,23 @@ function cellMinutes(value: unknown): number | undefined {
 
 /**
  * Cells read from columns A–F → a typed row, validated with the tab's lenient schema. Never throws.
- * Accepts what the API returns with `UNFORMATTED_VALUE` (numbers as numbers; dates as serials, or text with
- * `dateTimeRenderOption=FORMATTED_STRING`) and with `FORMATTED_VALUE` (`$12.34`, `11/20/2026`). Short rows are
- * padded: the API omits trailing empty cells.
+ *
+ * The Sheets API renders a whole range one way, and neither way works for every column:
+ * - `values`: read with `valueRenderOption=UNFORMATTED_VALUE`. Used for the date (a serial, or text with
+ *   `dateTimeRenderOption=FORMATTED_STRING`), price and duration, so a price format that hides cents can't
+ *   lose them. Formatted strings (`$12.34`, `11/20/2026`, `11/20/26`) are accepted here too.
+ * - `formatted`: the same range read with `FORMATTED_VALUE`. Used for the text columns, because Sheets turns
+ *   hand-typed text like `11/17` (a weekly Period) into a date, whose unformatted value is a serial number.
+ * Short rows are padded: the API omits trailing empty cells.
  */
-export function sheetValuesToRow<K extends TabKey>(tabKey: K, values: readonly unknown[]): SheetRowResult<K> {
+export function sheetValuesToRow<K extends TabKey>(
+  tabKey: K,
+  values: readonly unknown[],
+  formatted: readonly unknown[],
+): SheetRowResult<K> {
   const cells = Array.from({ length: 6 }, (_, i) => values[i]);
-  if (cells.every((c) => cellText(c) === '')) return { ok: false, reason: 'empty' };
+  const text = (i: number) => cellText(formatted[i]);
+  if (cells.every((c, i) => cellText(c) === '' && text(i) === '')) return { ok: false, reason: 'empty' };
 
   const date = parseSheetDate(cells[0]);
   if (date === undefined) return { ok: false, reason: 'invalid_date' };
@@ -138,20 +148,14 @@ export function sheetValuesToRow<K extends TabKey>(tabKey: K, values: readonly u
   const priceCents = cellCents(cells[isCalcio ? 3 : 4]);
   if (priceCents === undefined) return { ok: false, reason: 'invalid_price' };
 
-  const period = cellText(cells[5]);
+  const period = text(5);
   let candidate: Record<string, unknown>;
   if (isCalcio) {
     const durationMinutes = cellMinutes(cells[1]);
     if (durationMinutes === undefined) return { ok: false, reason: 'invalid_duration' };
-    candidate = { date, durationMinutes, location: cellText(cells[2]), priceCents, notes: cellText(cells[4]) };
+    candidate = { date, durationMinutes, location: text(2), priceCents, notes: text(4) };
   } else {
-    candidate = {
-      date,
-      description: cellText(cells[1]),
-      category: cellText(cells[2]),
-      method: cellText(cells[3]),
-      priceCents,
-    };
+    candidate = { date, description: text(1), category: text(2), method: text(3), priceCents };
   }
   if (period !== '') candidate.period = period;
 

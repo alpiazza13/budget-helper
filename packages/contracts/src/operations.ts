@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Cents, LocalDate } from './primitives.js';
-import { CalcioRow, SpendingRow, SpendingTabKey } from './rows.js';
+import { CalcioRow, SheetText, SpendingRow, SpendingTabKey } from './rows.js';
 
 /** Sheet row numbers are 1-based and row 1 is the header, so data rows start at 2. */
 export const DataRowNumber = z.number().int().min(2);
@@ -17,7 +17,8 @@ export const RowRef = z.strictObject({
   rowNumber: DataRowNumber,
   expected: z.strictObject({
     date: LocalDate,
-    description: z.string().min(1),
+    /** Trimmed like rows read from the sheet, so the snapshot compares equal to a re-read row. */
+    description: SheetText.min(1),
     priceCents: Cents,
   }),
 });
