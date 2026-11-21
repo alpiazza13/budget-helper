@@ -108,7 +108,8 @@ export const TABS = {
     headers: ['Date', 'Description', 'Category', 'Method', 'Price', 'Period'],
     columns: 'A:F',
     dateFormat: 'M/D/YYYY',
-    rowSchema: SpendingRow,          // zod: date, description, category, method, priceCents, period?
+    rowSchema: SpendingRow,          // strict (writes): date, description, category, method, priceCents, period?
+    sheetRowSchema: SheetSpendingRow, // lenient (reads): category and method may be blank
   },
   partner_spending: { titleEnv: 'TAB_PARTNER_SPENDING_TITLE', /* same shape as spending */ },
   calcio: {
@@ -116,12 +117,22 @@ export const TABS = {
     headers: ['Date', 'Duration (minutes)', 'Location', 'Price', 'Notes', 'period'],
     columns: 'A:F',
     dateFormat: 'M/D/YY',
-    rowSchema: CalcioRow,            // date, durationMinutes, location, priceCents, notes, period?
+    rowSchema: CalcioRow,            // strict: date, durationMinutes, location, priceCents, notes (may be ''), period?
+    sheetRowSchema: SheetCalcioRow,  // lenient: location may be blank
   },
 } as const;
 ```
 
-Money is **integer cents** everywhere internally; conversion to a number with two decimals happens only in the sheet adapter. Dates are local calendar dates (`YYYY-MM-DD`) in `America/New_York`, formatted per tab at write time.
+**Two row schemas per tab.** Rows the app writes use the strict schema (an approval needs every field the app fills). Rows read back from the sheet may have been typed by hand with blank cells, so reads use the lenient schema: a dinner row with no Category must still show up as a reimbursement candidate. Date, Description (spending), Duration (calcio) and Price are required in both. Schemas live in `packages/contracts/src/rows.ts`.
+
+**Conversions** (`packages/domain/src/tabs.ts`, pure; the Sheets adapter is the only caller):
+- `rowToSheetValues(tabKey, row)` → exactly six A–F values. The date is tab-formatted text (Sheets parses it as a real date; this relies on the spreadsheet's locale being US). Price and duration are real numbers (`centsToSheetNumber`), so `SUM` totals include them. Text cells get a leading apostrophe, which Sheets stores as "plain text" rather than as part of the value, so `USER_ENTERED` never turns a description into a formula (`=…` from an email) or reinterprets `3/4`, `Mar 5` or `1-1`. A blank period is an empty cell.
+- `sheetValuesToRow(tabKey, cells)` → `{ ok: true, row } | { ok: false, reason }`; never throws, and `reason` never contains cell contents. It accepts both `UNFORMATTED_VALUE` cells (numbers, date serials) and formatted ones (`$12.34`, `11/20/2026`, `11/20/26`), and pads the short rows the API returns when trailing cells are empty. The adapter should read with `valueRenderOption=UNFORMATTED_VALUE`.
+- `headersMatch(tabKey, row1)`: exact comparison of A–F; columns after F are ignored.
+
+Money is **integer cents** everywhere internally (`packages/domain/src/money.ts`); text amounts are parsed by `parseMoneyToCents` without floating-point multiplication and anything ambiguous (3+ decimals, bad comma grouping) is rejected, and cents become a two-decimal number only in `rowToSheetValues`. Dates are local calendar dates (`YYYY-MM-DD`) in `America/New_York` (`packages/domain/src/dates.ts`): `localDateOf(instant)` is the only place an instant becomes a date (an email sent at 22:30 New York time is already the next day in UTC), and all other date math is calendar arithmetic on `YYYY-MM-DD` strings, independent of the host time zone. Dates are formatted per tab at write time; two-digit years (`M/D/YY`) always mean 20YY.
+
+`normalizeMerchant()` (`packages/domain/src/merchant.ts`) builds the merchant-memory key: lowercase, accents removed, processor prefixes before `*` (`SQ *`, `TST*`, `PAYPAL *`, …), store numbers, reference suffixes, `.com` and punctuation stripped.
 
 ## 4. Data model (DynamoDB, on-demand)
 
@@ -267,7 +278,7 @@ All config is read once by `packages/adapters/src/config.ts`, validated with zod
 
 | Layer | Tooling | What |
 |---|---|---|
-| Domain | Vitest | parsers (golden tests on synthetic/scrubbed fixtures), routing, dedupe keys, candidate ranking, money/date utils, tab row formatting |
+| Domain | Vitest (run with `TZ=Pacific/Kiritimati`, UTC+14, so any use of host-local time fails) | parsers (golden tests on synthetic/scrubbed fixtures), routing, dedupe keys, candidate ranking, money/date utils, tab row formatting |
 | App services | Vitest + in-memory fakes of all ports | sync idempotency, cursor fallback, publish resume, trash rules, version conflicts |
 | Adapters | Vitest + DynamoDB Local; Sheets/Gmail with recorded responses; optional live tests against the dev sheet behind `LIVE_TESTS=1` | repo behavior, sheet header/next-row/append/adjust |
 | API | Vitest calling `app.request()` (Hono) | authz matrix, CSRF, validation, error codes |
