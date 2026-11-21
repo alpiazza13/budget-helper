@@ -1,7 +1,8 @@
 /**
  * Merchant normalization: the exact-match key for merchant memory (`merchant#<normalized>`, DESIGN §12).
  * The same merchant should normalize the same way across card alerts, whatever the processor prefix, store
- * number or reference suffix. It is a lookup key, not a display name.
+ * number or reference suffix. It is a lookup key, not a display name. When unsure, keep a token: a missed
+ * memory hit is cheaper than two different merchants sharing a key.
  */
 
 /**
@@ -31,8 +32,20 @@ const PREFIX_RE = new RegExp(`^(?:${PROCESSOR_PREFIXES.join('|')})\\s*\\*\\s*`);
 /** Store-number markers: `#123`, `no. 123`, `store 123`, `str 123`, `unit 123` (and anything after them). */
 const STORE_NUMBER_RE = /\s*(?:#|\bno\.?\s*|\bstore\s+|\bstr\s+|\bunit\s+)\d+.*$/;
 
-/** A reference token: letters and digits mixed, at least 4 characters (e.g. `2k4ab12`, `ab12cd3ef`). */
-const isReference = (token: string) => token.length >= 4 && /\d/.test(token) && /[a-z]/.test(token);
+const digitCount = (token: string) => token.replace(/\D/g, '').length;
+const hasDigit = (token: string) => /\d/.test(token);
+
+/**
+ * A trailing store/terminal number or reference code: 3+ digits, all digits or mixed with letters
+ * (`01234`, `f12345`). Short numbers stay: they are usually part of the name (`Forever 21`, `Studio 54`).
+ */
+const isTrailingCode = (token: string) => digitCount(token) >= 3;
+
+const words = (text: string) =>
+  text
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .filter((t) => t !== '');
 
 export function normalizeMerchant(raw: string): string {
   let s = raw
@@ -53,11 +66,13 @@ export function normalizeMerchant(raw: string): string {
     .replace(/\.(?:com|net|org|co)\b/g, '') // amazon.com → amazon
     .replace(STORE_NUMBER_RE, '')
     .replace(/['’`]/g, '') // joe's → joes
-    .replace(/&/g, ' and ')
-    .replace(/[^a-z0-9]+/g, ' '); // remaining punctuation (incl. `*`) → space
+    .replace(/&/g, ' and ');
 
-  const tokens = s.split(' ').filter((t) => t !== '' && !isReference(t));
-  // Trailing all-digit tokens are store or terminal numbers (`walgreens 01234`).
-  while (tokens.length > 1 && /^\d+$/.test(tokens.at(-1) ?? '')) tokens.pop();
+  // Text after a `*` is a suffix: keep its words (`UBER *EATS`), drop its codes (`AMAZON*AB12CD3`).
+  const [main = '', ...suffixes] = s.split('*');
+  const tokens = [...words(main), ...suffixes.flatMap(words).filter((t) => !hasDigit(t))];
+
+  // Trailing store numbers / reference codes, but never the first word (`7ELEVEN 12345` → `7eleven`).
+  while (tokens.length > 1 && isTrailingCode(tokens.at(-1) ?? '')) tokens.pop();
   return tokens.join(' ');
 }

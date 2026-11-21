@@ -18,6 +18,13 @@ describe('normalizeMerchant', () => {
     ['Trader Joe’s #552 Brooklyn', 'trader joes'],
     ['DUANE READE NO. 14', 'duane reade'],
     ['CVS/PHARMACY 01234', 'cvs pharmacy'],
+    ['7ELEVEN 12345', '7eleven'], // the first word is never dropped
+    // numbers that are part of the name are kept
+    ['21st Amendment Brewery', '21st amendment brewery'],
+    ['42nd Street Deli', '42nd street deli'],
+    ['Forever 21', 'forever 21'],
+    ['STUDIO 54', 'studio 54'],
+    ['PIER 1 IMPORTS', 'pier 1 imports'],
     ['7-ELEVEN 34012', '7 eleven'],
     // reference suffixes and domains
     ['AMAZON.COM*AB12CD3EF', 'amazon'],
