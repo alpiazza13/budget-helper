@@ -12,7 +12,14 @@ export default defineConfig({
   test: {
     projects: [...dirs('packages'), ...dirs('apps'), 'infra', 'scripts'].map((root) => ({
       extends: true,
-      test: { root, name: root, exclude: [...configDefaults.exclude, '**/dist/**'] },
+      test: {
+        root,
+        name: root,
+        exclude: [...configDefaults.exclude, '**/dist/**'],
+        // Domain dates must resolve in America/New_York whatever the host time zone is. Run the domain tests in
+        // UTC+14 so any accidental use of host-local time (getDate(), toLocaleDateString(), ...) fails loudly.
+        ...(root === 'packages/domain' ? { env: { TZ: 'Pacific/Kiritimati' } } : {}),
+      },
     })),
   },
 });

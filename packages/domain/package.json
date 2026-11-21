@@ -8,6 +8,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@budget-helper/contracts": "workspace:*"
+    "@budget-helper/contracts": "workspace:*",
+    "@date-fns/tz": "1.5.0"
   }
 }
