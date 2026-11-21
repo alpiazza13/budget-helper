@@ -47,6 +47,9 @@ export function centsToSheetNumber(cents: number): number {
 /**
  * A number read from a sheet cell → cents, rounded to the nearest cent (a hand-typed formula like `=80/3`
  * can hold fractional cents). Returns `undefined` for non-finite or out-of-range values.
+ * Exact half-cents are not rounded consistently (`1.005` → 100 because of binary floating point; `Math.round`
+ * rounds negative halves toward +∞). Only hand-typed fractional-cent values are affected, and every read of
+ * the same cell gives the same result, so snapshots still compare equal.
  */
 export function sheetNumberToCents(value: number): number | undefined {
   if (!Number.isFinite(value)) return undefined;

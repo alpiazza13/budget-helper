@@ -41,7 +41,9 @@ export function localDateOf(instant: Date | number): LocalDate {
   const ms = typeof instant === 'number' ? instant : instant.getTime();
   if (!Number.isFinite(ms)) throw new RangeError('invalid instant');
   const zoned = new TZDate(ms, LOCAL_TIME_ZONE);
-  return toLocalDate({ year: zoned.getFullYear(), month: zoned.getMonth() + 1, day: zoned.getDate() });
+  const date = toLocalDate({ year: zoned.getFullYear(), month: zoned.getMonth() + 1, day: zoned.getDate() });
+  if (!isLocalDate(date)) throw new RangeError('instant out of range');
+  return date;
 }
 
 const MS_PER_DAY = 86_400_000;
@@ -55,6 +57,7 @@ function dayNumber({ year, month, day }: Ymd): number {
 
 function fromDayNumber(n: number): LocalDate {
   const d = new Date(n * MS_PER_DAY);
+  if (!Number.isFinite(d.getTime())) throw new RangeError('date out of range');
   const ymd = { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
   if (ymd.year < 1 || ymd.year > 9999) throw new RangeError('date out of range');
   return toLocalDate(ymd);
@@ -93,7 +96,8 @@ const TAB_DATE_RE: Record<TabDateFormat, RegExp> = {
 
 /**
  * Parse a date written in exactly `format` (surrounding whitespace and zero-padded month/day are tolerated).
- * Returns `undefined` for anything else, including the other tab's format and impossible dates like 2/30.
+ * Returns `undefined` for anything else, including the other tab's format, impossible dates like 2/30, and
+ * `M/D/YYYY` years outside 1900–2099 (a typo in a budget row, not a real date).
  */
 export function parseTabDate(text: string, format: TabDateFormat): LocalDate | undefined {
   const m = TAB_DATE_RE[format].exec(text.trim());
@@ -101,6 +105,7 @@ export function parseTabDate(text: string, format: TabDateFormat): LocalDate | u
   const month = Number(m[1]);
   const day = Number(m[2]);
   const year = format === 'M/D/YY' ? 2000 + Number(m[3]) : Number(m[3]);
+  if (year < 1900 || year > 2099) return undefined;
   return isCalendarDate(year, month, day) ? toLocalDate({ year, month, day }) : undefined;
 }
 

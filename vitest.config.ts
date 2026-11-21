@@ -8,18 +8,22 @@ const dirs = (parent: string) =>
     .filter((d) => d.isDirectory())
     .map((d) => `${parent}/${d.name}`);
 
+const base = { exclude: [...configDefaults.exclude, '**/dist/**'] };
+
+// Domain dates must resolve in America/New_York whatever the host time zone is. The domain tests run twice, in
+// host zones where the local date differs from New York's for most of the day, so any accidental use of
+// host-local time (getDate(), toLocaleDateString(), ...) fails: UTC+14 without DST, and Lord Howe (UTC+10:30,
+// +11 in its summer) whose half-hour DST shift falls on different dates than New York's.
+const HOST_TIME_ZONES: Partial<Record<string, string[]>> = {
+  'packages/domain': ['Pacific/Kiritimati', 'Australia/Lord_Howe'],
+};
+
 export default defineConfig({
   test: {
-    projects: [...dirs('packages'), ...dirs('apps'), 'infra', 'scripts'].map((root) => ({
-      extends: true,
-      test: {
-        root,
-        name: root,
-        exclude: [...configDefaults.exclude, '**/dist/**'],
-        // Domain dates must resolve in America/New_York whatever the host time zone is. Run the domain tests in
-        // UTC+14 so any accidental use of host-local time (getDate(), toLocaleDateString(), ...) fails loudly.
-        ...(root === 'packages/domain' ? { env: { TZ: 'Pacific/Kiritimati' } } : {}),
-      },
-    })),
+    projects: [...dirs('packages'), ...dirs('apps'), 'infra', 'scripts'].flatMap((root) => {
+      const zones = HOST_TIME_ZONES[root];
+      if (!zones) return [{ extends: true, test: { ...base, root, name: root } }];
+      return zones.map((TZ) => ({ extends: true, test: { ...base, root, name: `${root} (TZ=${TZ})`, env: { TZ } } }));
+    }),
   },
 });

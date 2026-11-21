@@ -11,10 +11,12 @@ import {
 } from './dates.js';
 
 describe('test environment', () => {
-  // vitest.config.ts runs the domain project with TZ=Pacific/Kiritimati (UTC+14), where the host's local date
-  // differs from New York's for most of the day. Any accidental use of host-local time fails the tests below.
-  it('runs in a host time zone far from New York', () => {
-    expect(new Date('2026-11-21T00:00:00Z').getTimezoneOffset()).toBe(-14 * 60);
+  // vitest.config.ts runs the domain tests in host time zones far ahead of New York (see HOST_TIME_ZONES),
+  // so any accidental use of host-local time fails the tests below.
+  it('runs in a host time zone where the local date differs from New York', () => {
+    const instant = new Date('2026-11-21T03:30:00Z'); // 22:30 on 11/20 in New York
+    expect(instant.getDate()).toBe(21); // host-local day of month
+    expect(localDateOf(instant)).toBe('2026-11-20');
   });
 });
 
@@ -50,9 +52,11 @@ describe('localDateOf: instants resolve to the New York calendar date', () => {
     expect(localDateOf(Date.parse(iso))).toBe(expected);
   });
 
-  it('rejects invalid instants', () => {
+  it('rejects invalid and out-of-range instants', () => {
     expect(() => localDateOf(new Date('nope'))).toThrow(RangeError);
     expect(() => localDateOf(Number.NaN)).toThrow(RangeError);
+    expect(() => localDateOf(1e17)).toThrow(RangeError);
+    expect(() => localDateOf(-1e15)).toThrow(RangeError);
   });
 });
 
@@ -92,6 +96,8 @@ describe('calendar arithmetic', () => {
     expect(() => addDays('2026-11-20', 1.5)).toThrow(RangeError);
     expect(() => daysBetween('11/20/2026', '2026-11-20')).toThrow(RangeError);
     expect(() => compareLocalDates('2026-11-20', '')).toThrow(RangeError);
+    expect(() => addDays('2026-01-01', 1e12)).toThrow(RangeError);
+    expect(() => addDays('0001-01-01', -1)).toThrow(RangeError);
   });
   it('isLocalDate', () => {
     expect(isLocalDate('2026-11-20')).toBe(true);
@@ -122,12 +128,21 @@ describe('tab date formats', () => {
     it('formats years outside 2000–2099 too', () => {
       expect(formatTabDate('1999-12-31', 'M/D/YYYY')).toBe('12/31/1999');
     });
-    it.each(['11/20/26', '2026-11-20', '11-20-2026', '20/11/2026', '2/30/2026', '0/5/2026', '11/20/02026', ''])(
-      'rejects %j',
-      (text) => {
-        expect(parseTabDate(text, 'M/D/YYYY')).toBeUndefined();
-      },
-    );
+    it.each([
+      '11/20/26',
+      '2026-11-20',
+      '11-20-2026',
+      '20/11/2026',
+      '2/30/2026',
+      '0/5/2026',
+      '11/20/02026',
+      '1/1/0000',
+      '1/1/1899',
+      '1/1/2100',
+      '',
+    ])('rejects %j', (text) => {
+      expect(parseTabDate(text, 'M/D/YYYY')).toBeUndefined();
+    });
     it('tolerates whitespace and zero-padded month/day', () => {
       expect(parseTabDate(' 01/05/2026 ', 'M/D/YYYY')).toBe('2026-01-05');
     });
