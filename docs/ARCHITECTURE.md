@@ -127,7 +127,10 @@ export const TABS = {
 
 **Conversions** (`packages/domain/src/tabs.ts`, pure; the Sheets adapter is the only caller):
 - `rowToSheetValues(tabKey, row)` → exactly six A–F values. The date is tab-formatted text (Sheets parses it as a real date; this relies on the spreadsheet's locale being US). Price and duration are real numbers (`centsToSheetNumber`), so `SUM` totals include them. Text cells get a leading apostrophe, which Sheets stores as "plain text" rather than as part of the value, so `USER_ENTERED` never turns a description into a formula (`=…` from an email) or reinterprets `3/4`, `Mar 5` or `1-1`. A blank period is an empty cell.
-- `sheetValuesToRow(tabKey, cells)` → `{ ok: true, row } | { ok: false, reason }`; never throws, and `reason` never contains cell contents. It accepts both `UNFORMATTED_VALUE` cells (numbers, date serials) and formatted ones (`$12.34`, `11/20/2026`, `11/20/26`), and pads the short rows the API returns when trailing cells are empty. The adapter should read with `valueRenderOption=UNFORMATTED_VALUE`.
+- `sheetValuesToRow(tabKey, values, formatted)` → `{ ok: true, row } | { ok: false, reason }`; never throws, and `reason` never contains cell contents. The adapter reads the range **twice** and passes both renders, because neither works for every column:
+  - `values` (`valueRenderOption=UNFORMATTED_VALUE`) supplies date, price and duration, so a price format that hides cents can't lose them. Dates come back as serials (or text with `dateTimeRenderOption=FORMATTED_STRING`). Formatted strings (`$12.34`, `11/20/2026`, `11/20/26`) are accepted too.
+  - `formatted` (`FORMATTED_VALUE`) supplies the text columns, because Sheets turns hand-typed text such as a weekly period `11/17` into a date whose unformatted value is a serial number.
+  - Short rows are padded (the API omits trailing empty cells).
 - `headersMatch(tabKey, row1)`: exact comparison of A–F; columns after F are ignored.
 
 Money is **integer cents** everywhere internally (`packages/domain/src/money.ts`); text amounts are parsed by `parseMoneyToCents` without floating-point multiplication and anything ambiguous (3+ decimals, bad comma grouping) is rejected, and cents become a two-decimal number only in `rowToSheetValues`. Dates are local calendar dates (`YYYY-MM-DD`) in `America/New_York` (`packages/domain/src/dates.ts`): `localDateOf(instant)` is the only place an instant becomes a date (an email sent at 22:30 New York time is already the next day in UTC), and all other date math is calendar arithmetic on `YYYY-MM-DD` strings, independent of the host time zone. Dates are formatted per tab at write time; two-digit years (`M/D/YY`) always mean 20YY.
@@ -278,7 +281,7 @@ All config is read once by `packages/adapters/src/config.ts`, validated with zod
 
 | Layer | Tooling | What |
 |---|---|---|
-| Domain | Vitest (run with `TZ=Pacific/Kiritimati`, UTC+14, so any use of host-local time fails) | parsers (golden tests on synthetic/scrubbed fixtures), routing, dedupe keys, candidate ranking, money/date utils, tab row formatting |
+| Domain | Vitest, run twice with host `TZ=Pacific/Kiritimati` (UTC+14) and `TZ=Australia/Lord_Howe` (half-hour DST), so any use of host-local time fails | parsers (golden tests on synthetic/scrubbed fixtures), routing, dedupe keys, candidate ranking, money/date utils, tab row formatting |
 | App services | Vitest + in-memory fakes of all ports | sync idempotency, cursor fallback, publish resume, trash rules, version conflicts |
 | Adapters | Vitest + DynamoDB Local; Sheets/Gmail with recorded responses; optional live tests against the dev sheet behind `LIVE_TESTS=1` | repo behavior, sheet header/next-row/append/adjust |
 | API | Vitest calling `app.request()` (Hono) | authz matrix, CSRF, validation, error codes |
