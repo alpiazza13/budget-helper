@@ -75,7 +75,7 @@ Tab titles are configured in env; code only knows the **tab keys**.
 
 Columns G onward are never written. Some tabs keep summary formulas to the right of the data, and Parent Category (H) is formula-driven.
 
-Dates are written without zero padding (`1/5/2026`, `1/5/26`). Two-digit calcio years always mean 20YY. When reading existing rows, either format (or a Sheets date serial) is accepted, because rows may have been typed by hand. Category and Method (spending tabs) and Location (calcio) may be blank in rows read from the sheet, but the app never writes a row with them blank (see ARCHITECTURE §3).
+Dates are written without zero padding (`1/5/2026`, `1/5/26`). Two-digit calcio years always mean 20YY. When reading existing rows, either format (or a Sheets date serial) is accepted, because rows may have been typed by hand; a typed four-digit year outside 1900–2099 is treated as a typo and the row is skipped as an invalid date. Category and Method (spending tabs) and Location (calcio) may be blank in rows read from the sheet, but the app never writes a row with them blank (see ARCHITECTURE §3).
 
 ### 4.2 Email types handled
 
