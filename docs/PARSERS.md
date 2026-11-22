@@ -46,7 +46,7 @@ Fixtures are excluded from Prettier (`.prettierignore`): they must stay byte-for
 1. **Capture** samples (read-only; searches include Trash, where processed alerts end up):
    `pnpm fixtures:capture --into <parser-id> --query 'from:sender@example.com subject:"…"' --limit 5`
    → `fixtures-raw/<parser-id>/<gmail-id>.eml` + `.json` (gitignored). A query starting with `-` must be written `--query="-from:…"`. Needs `GMAIL_REFRESH_TOKEN` (`pnpm gmail:authorize`, SETUP §3). A `.eml` downloaded by hand from Gmail (⋮ → *Download message*) into `fixtures-raw/<parser-id>/` works too.
-2. **Scrub**: `pnpm fixtures:scrub` → `packages/domain/test/fixtures/<parser-id>/<gmail-id>/`. It decodes MIME first (so nothing hides in encoded text), keeps only From/To/Subject/Date, and replaces:
+2. **Scrub**: `pnpm fixtures:scrub` → `packages/domain/test/fixtures/<parser-id>/<case-name>/` (or `<gmail-id>/` until the message is named, step 3). It decodes MIME first (so nothing hides in encoded text), keeps only From/To/Subject/Date, and replaces:
    - owner/partner names (full, each part, accent-insensitive) → `First Last` / `Partner Name`; greeting names (`Hello NAME,`, up to three words) → `Customer`;
    - owner addresses → `you@example.com`, the inbox → `budget-inbox@example.com`, other addresses → `someone@example.com`, and the display name in front of a replaced address too (bank/Venmo/Target sender domains are kept; webmail domains never are);
    - `CARD_ROUTES` last-4s → `1111`, `2222`, … (in route-key order); other masked cards (`...NNNN`, `ending (in) NNNN`, `card #NNNN`, `acct xNNNN`, …) → `9999`. Cards routed by a wildcard (`bofa:*`) have no digits in `.env`: if an alert writes them some other way, add them to `scrub-terms.txt`;
@@ -54,7 +54,7 @@ Fixtures are excluded from Prettier (`.prettierignore`): they must stay byte-for
    - terms in the gitignored `fixtures-raw/scrub-terms.txt` (`term` or `term => replacement`): friends' names, addresses, Venmo notes (replace notes with fixed, believable stand-ins that keep their shape, never random text).
 
    It then checks its own output and **refuses** any message where a private value from `.env` survives (also entity-encoded or unaccented), printing only rule names.
-3. **Rename** each `<gmail-id>` folder to a descriptive case name (`direct-request`, `phone-location`) and set `id` in `headers.json` to match. Re-scrubbing writes `<gmail-id>` folders again, so delete the fixture folder first and rename again.
+3. **Name** each new message: add `<gmail-id> => <case-name>` (e.g. `1a1c754b00059d83 => direct-request`) to the gitignored `fixtures-raw/names.txt`, delete its `<gmail-id>` folder, and scrub again. The folder becomes `<case-name>/` with `id` `<parser-id>-<case-name>`. With every message named, re-scrubbing rewrites the committed fixtures in place: `git status` showing no changes under `packages/domain/test/fixtures/` confirms the scrubber still produces exactly what was reviewed.
 4. **Review by eye**: open every file (`body.html` in a browser). No names, card digits, addresses, usernames or overly personal notes may survive. Run `gitleaks dir packages/domain/test/fixtures -c .gitleaks.private.toml --redact` as a second check.
 5. Write `packages/domain/src/parsers/<parser-id>.ts` and register it in `registry.ts` (more specific parsers first). Add edge-case tests to `parsers.test.ts`.
 6. Add `expected.json` for each fixture and check every value against the email by hand (amount, last 4, merchant, date).

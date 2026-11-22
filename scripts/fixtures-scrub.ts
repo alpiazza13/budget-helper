@@ -1,10 +1,13 @@
 /**
  * `pnpm fixtures:scrub [--env <path>]`
  *
- * Turns every `fixtures-raw/<name>/<id>.eml` (from `pnpm fixtures:capture`, or downloaded by hand from Gmail) into
- * `packages/domain/test/fixtures/<name>/<id>/{headers.json, body.html, body.txt}` with private values replaced
- * (scripts/lib/scrub.ts). Optional `fixtures-raw/scrub-terms.txt` adds terms `.env` doesn't know (friends' names…),
- * one per line, `term` or `term => replacement`.
+ * Turns every `fixtures-raw/<group>/<id>.eml` (from `pnpm fixtures:capture`, or downloaded by hand from Gmail) into
+ * `packages/domain/test/fixtures/<group>/<case>/{headers.json, body.html, body.txt}` with private values replaced
+ * (scripts/lib/scrub.ts). Optional, both gitignored:
+ * - `fixtures-raw/scrub-terms.txt` adds terms `.env` doesn't know (friends' names…): `term` or `term => replacement`;
+ * - `fixtures-raw/names.txt` maps Gmail IDs to readable case names: `<gmail-id> => <case>`. Unmapped messages are
+ *   written to a folder named after the Gmail ID. With every message mapped, re-scrubbing rewrites the committed
+ *   fixtures in place, so `git status` shows whether anything changed.
  *
  * A message whose scrubbed output still contains a private value is NOT written. Existing `expected.json` files are
  * kept. Prints paths and rule names only, never content. ALWAYS review the output by eye before committing.
@@ -13,6 +16,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { basename, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { REPO_ROOT, readEnvFile } from './lib/env-file.js';
+import { fixtureName, parseFixtureNames } from './lib/fixture-names.js';
 import { scrubConfigFromEnv } from './lib/scrub.js';
 import { scrubEml } from './lib/scrub-eml.js';
 
@@ -34,6 +38,15 @@ if (!existsSync(RAW_DIR)) {
 
 const termsFile = join(RAW_DIR, 'scrub-terms.txt');
 const cfg = scrubConfigFromEnv(env, existsSync(termsFile) ? readFileSync(termsFile, 'utf8') : '');
+const namesFile = join(RAW_DIR, 'names.txt');
+let names: Map<string, string>;
+try {
+  names = parseFixtureNames(existsSync(namesFile) ? readFileSync(namesFile, 'utf8') : '');
+} catch (e) {
+  console.error((e as Error).message);
+  process.exit(1);
+}
+const unmapped: string[] = [];
 
 const groups = readdirSync(RAW_DIR, { withFileTypes: true }).filter((d) => d.isDirectory() && NAME_RE.test(d.name));
 let written = 0;
@@ -41,15 +54,16 @@ let refused = 0;
 for (const group of groups) {
   const dir = join(RAW_DIR, group.name);
   for (const file of readdirSync(dir).filter((f) => f.endsWith('.eml'))) {
-    const id = basename(file, '.eml')
+    const gmailId = basename(file, '.eml')
       .toLowerCase()
       .replace(/[^a-z0-9-]+/g, '-');
+    const target = fixtureName(group.name, gmailId, names);
     const sidecar = join(dir, `${basename(file, '.eml')}.json`);
     const internalDate = existsSync(sidecar)
       ? (JSON.parse(readFileSync(sidecar, 'utf8')) as { internalDate?: number }).internalDate
       : undefined;
     const label = `${group.name}/${file}`;
-    const result = await scrubEml(readFileSync(join(dir, file)), id, internalDate, cfg);
+    const result = await scrubEml(readFileSync(join(dir, file)), target.id, internalDate, cfg);
     if (!result.ok) {
       refused++;
       console.error(
@@ -59,7 +73,8 @@ for (const group of groups) {
       );
       continue;
     }
-    const out = join(OUT_DIR, group.name, id);
+    if (!target.mapped) unmapped.push(`${group.name}/${gmailId}`);
+    const out = join(OUT_DIR, group.name, target.folder);
     mkdirSync(out, { recursive: true });
     writeFileSync(join(out, 'headers.json'), `${JSON.stringify(result.headers, null, 2)}\n`);
     for (const [name, body] of [
@@ -74,5 +89,11 @@ for (const group of groups) {
   }
 }
 console.log(`\n${written} fixture(s) written, ${refused} refused.`);
+if (unmapped.length > 0) {
+  console.log(
+    `${unmapped.length} written under their Gmail ID (not in fixtures-raw/names.txt). Pick a case name for each and add ` +
+      '"<gmail-id> => <case-name>" lines, delete those folders, and scrub again.',
+  );
+}
 if (written > 0) console.log('Open every file and check no names, card digits, addresses or personal notes remain.');
 process.exit(refused > 0 ? 1 : 0);
