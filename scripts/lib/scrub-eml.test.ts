@@ -17,7 +17,7 @@ const eml = [
   'Received: from mx.sentinel-mail.test by sentinel; Tue, 10 Nov 2026 21:15:00 -0500',
   'DKIM-Signature: v=1; a=rsa-sha256; d=venmo.com; b=AAAA',
   'From: Venmo <venmo@venmo.com>',
-  'To: Zebulon Quixley <zeb.q@sentinel-mail.test>',
+  'To: Zebulon Quixley <zeb.q@sentinel-mail.test>, Contact Nickname <budget.box@sentinel-mail.test>, Pal <pal@elsewhere.test>',
   `Subject: ${subject}`,
   'Date: Tue, 10 Nov 2026 21:15:00 -0500',
   'Message-ID: <abc@sentinel-mail.test>',
@@ -49,13 +49,13 @@ describe('scrubEml', () => {
       id: 'msg-1',
       internalDate: 1_794_370_500_000,
       from: 'Venmo <venmo@venmo.com>',
-      to: 'First Last <you@example.com>',
+      to: 'First Last <you@example.com>, Budget Inbox <budget-inbox@example.com>, Someone <someone@example.com>',
       subject: 'Partner Name paid you $12.00',
       date: 'Tue, 10 Nov 2026 21:15:00 -0500',
     });
     expect(r.text).toContain('Partner Name paid you $12.00. Note: dinner');
     expect(r.html).toBe('<p>Partner Name paid you <b>$12.00</b> <a href="https://scrubbed.example/">view</a></p>');
-    expect(JSON.stringify(r)).not.toMatch(/Ximena|Válquez|Zebulon|sentinel-mail|DKIM|Received/);
+    expect(JSON.stringify(r)).not.toMatch(/Ximena|Válquez|Zebulon|sentinel-mail|Nickname|Pal|DKIM|Received/);
   });
 
   it('falls back to the Date header when there is no capture sidecar', async () => {

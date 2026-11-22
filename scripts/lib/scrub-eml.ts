@@ -6,7 +6,7 @@
  */
 import PostalMime from 'postal-mime';
 import type { Address } from 'postal-mime';
-import { findSurvivors, scrubText, type ScrubConfig } from './scrub.js';
+import { PLACEHOLDER, findSurvivors, scrubText, type ScrubConfig } from './scrub.js';
 
 export interface FixtureHeaders {
   id: string;
@@ -22,9 +22,24 @@ export type ScrubbedFixture =
   | { ok: false; survivors: string[] }
   | { ok: false; error: 'no_date' };
 
-function formatAddress(a: Address): string {
-  if (a.address === undefined) return [a.name, ...a.group.map(formatAddress)].join(', ');
-  return a.name ? `${a.name} <${a.address}>` : a.address;
+/**
+ * `Name <address>` with the address scrubbed. A display name is kept only for addresses the scrubber keeps (bank,
+ * Venmo, Target senders); any other mailbox gets a placeholder name: a display name can be a person's name that
+ * `.env` doesn't know (e.g. the contact name saved for the budget inbox).
+ */
+function formatAddress(a: Address, cfg: ScrubConfig): string {
+  if (a.address === undefined) return a.group.map((m) => formatAddress(m, cfg)).join(', ');
+  const address = scrubText(a.address, cfg);
+  if (!a.name) return address;
+  const name =
+    address === a.address
+      ? scrubText(a.name, cfg)
+      : address === PLACEHOLDER.selfEmail
+        ? PLACEHOLDER.selfFull
+        : address === PLACEHOLDER.inboxEmail
+          ? 'Budget Inbox'
+          : 'Someone';
+  return `${name} <${address}>`;
 }
 
 /**
@@ -46,10 +61,10 @@ export async function scrubEml(
   const headers: FixtureHeaders = {
     id,
     internalDate: when,
-    from: s(email.from ? formatAddress(email.from) : ''),
+    from: email.from ? formatAddress(email.from, cfg) : '',
     subject: s(email.subject ?? ''),
   };
-  if (email.to?.length) headers.to = s(email.to.map(formatAddress).join(', '));
+  if (email.to?.length) headers.to = email.to.map((a) => formatAddress(a, cfg)).join(', ');
   if (dateHeader) headers.date = s(dateHeader);
   const html = email.html === undefined ? undefined : s(email.html);
   const text = email.text === undefined ? undefined : s(email.text);
