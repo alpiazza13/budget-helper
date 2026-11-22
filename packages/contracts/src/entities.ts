@@ -91,14 +91,22 @@ export type MemoryEntry = z.infer<typeof MemoryEntry>;
 
 export const MAX_RULES_BYTES = 200_000;
 
+/** UTF-8 byte length, computed without TextEncoder (contracts has no DOM or Node types). */
+export function utf8Length(s: string): number {
+  let bytes = 0;
+  for (const ch of s) {
+    const cp = ch.codePointAt(0) ?? 0;
+    bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+
 /** One version of the owner's plain-English parsing rules (F11). Version 0 means "no rules yet". */
 export const ParsingRules = z.strictObject({
   ruleset: z.literal('default'),
   version: z.number().int().min(1),
   /** Capped in UTF-8 bytes, well under DynamoDB's 400 KB item limit. */
-  text: z
-    .string()
-    .refine((s) => new TextEncoder().encode(s).length <= MAX_RULES_BYTES, `must be at most ${MAX_RULES_BYTES} bytes`),
+  text: z.string().refine((s) => utf8Length(s) <= MAX_RULES_BYTES, `must be at most ${MAX_RULES_BYTES} bytes`),
   createdBy: z.string().min(1),
   createdAt: IsoDateTime,
   active: z.boolean(),

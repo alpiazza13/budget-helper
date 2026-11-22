@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { AppliedMigration, MAX_RULES_BYTES, MemoryEntry, MemoryKey, ParsingRules, User } from './entities.js';
+import {
+  AppliedMigration,
+  MAX_RULES_BYTES,
+  MemoryEntry,
+  MemoryKey,
+  ParsingRules,
+  User,
+  utf8Length,
+} from './entities.js';
 
 const AT = '2026-11-22T15:00:00.000Z';
 
@@ -39,6 +47,19 @@ describe('timestamps', () => {
     expect(User.safeParse({ ...base, createdAt: '2026-11-22T10:00:00.000Z' }).success).toBe(true);
     expect(User.safeParse({ ...base, createdAt: '2026-11-22T10:00:00Z' }).success).toBe(false);
     expect(User.safeParse({ ...base, createdAt: '2026-11-22T10:00:00.5Z' }).success).toBe(false);
+  });
+});
+
+describe('utf8Length', () => {
+  it.each([
+    ['', 0],
+    ['abc', 3],
+    ['héllo', 6],
+    ['€', 3],
+    ['😀', 4],
+    ['a😀é€', 10],
+  ])('%j is %i bytes', (s, bytes) => {
+    expect(utf8Length(s)).toBe(bytes);
   });
 });
 
