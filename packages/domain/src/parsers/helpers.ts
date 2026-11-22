@@ -59,11 +59,14 @@ export function longDate(text: string): LocalDate | undefined {
 }
 
 /**
- * The New York date the original message was sent: the forwarded header's date for a forward (a late forward keeps
- * the original date), otherwise Gmail's receive time in New York. Never the UTC date.
+ * The New York date the original message was sent: for a forward, the forwarded header's date (a late forward keeps
+ * the original date); for a direct message, Gmail's receive time in New York. Never the UTC date.
+ * `undefined` for a forward whose original date couldn't be read: the receive time would be the FORWARD's date,
+ * which can be days late, so callers return `invalid_date` instead of falling back.
  */
-export function sentDate(view: MessageView): LocalDate {
-  return view.originalDate ?? localDateOf(view.internalDate);
+export function sentDate(view: MessageView): LocalDate | undefined {
+  if (view.forwarded) return view.originalDate;
+  return localDateOf(view.internalDate);
 }
 
 /** Trailing ` -`, `,` etc. left by truncated merchant fields (`TST WETZEL S PRETZELS -`). */

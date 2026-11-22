@@ -57,6 +57,16 @@ export function findForwardedBlock(text: string): ForwardedBlock | undefined {
   return block;
 }
 
+/**
+ * Forwarded date lines are read as written, assuming New York. Gmail writes no zone; Apple Mail names one
+ * (`… at 9:15:32 PM PST`). An explicit zone other than Eastern makes the calendar date unreliable near midnight,
+ * so such a line is treated as unreadable.
+ */
+export function hasNonEasternZone(dateLine: string): boolean {
+  const zones = dateLine.match(/\b(?:[A-Z]{2,4}T|UTC|GMT)\b|[+-]\d{2}:?\d{2}\b/g) ?? [];
+  return zones.some((z) => !/^(?:E[SD]?T|-0[45]:?00)$/.test(z));
+}
+
 function toLocalDate(d: { year: number; month: number; day: number } | undefined): LocalDate | undefined {
   if (!d) return undefined;
   const s = `${String(d.year).padStart(4, '0')}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`;
@@ -83,7 +93,8 @@ export function unwrapForwarded(msg: DecodedMessage): MessageView {
   const inner = block?.from ? parseMailbox(block.from) : undefined;
   if (!block || !inner) return base;
 
-  const originalDate = toLocalDate(block.date ? monthNameDate(block.date) : undefined);
+  const originalDate =
+    block.date && !hasNonEasternZone(block.date) ? toLocalDate(monthNameDate(block.date)) : undefined;
   return {
     id: msg.id,
     internalDate: msg.internalDate,

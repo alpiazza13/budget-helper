@@ -25,19 +25,31 @@ const BODY_AMOUNT = /^\$\s*\n\s*(\d[\d,]*)\s*\n\s*\.\s*\n?\s*(\d{2})\s*$/m;
 /** Lines that end the note. */
 const NOTE_END = /^(?:See transaction|See Request|Money credited|Transaction details)/i;
 
-/** The note: the non-empty lines after the amount block up to "See transaction", joined with spaces. */
-export function venmoNote(text: string): { bodyCents?: number; note: string } {
+/** Venmo notes are short; anything longer means we've run past the note into the footer. */
+const MAX_NOTE_LENGTH = 300;
+
+/**
+ * The note: the non-empty lines after the amount block up to "See transaction", joined with spaces.
+ * `note` is `undefined` when the amount block is there but no end marker follows, or the "note" is implausibly long:
+ * the layout changed, and the rest of the email must never become the note (it goes to the AI and the sheet).
+ */
+export function venmoNote(text: string): { bodyCents?: number; note: string | undefined } {
   const m = BODY_AMOUNT.exec(text);
   if (!m) return { note: '' };
   const bodyCents = amountCents(`$${m[1] ?? ''}.${m[2] ?? ''}`);
   const lines: string[] = [];
+  let ended = false;
   for (const raw of text.slice(m.index + m[0].length).split('\n')) {
     const line = raw.trim();
-    if (NOTE_END.test(line)) break;
+    if (NOTE_END.test(line)) {
+      ended = true;
+      break;
+    }
     if (/^\[image:/i.test(line)) continue;
     if (line !== '') lines.push(line);
   }
-  const note = lines.join(' ');
+  const joined = lines.join(' ');
+  const note = ended && joined.length <= MAX_NOTE_LENGTH ? joined : undefined;
   return bodyCents === undefined ? { note } : { bodyCents, note };
 }
 
@@ -50,8 +62,11 @@ function payment(v: MessageView, direction: 'paid' | 'received', name: string, a
   const { bodyCents, note } = venmoNote(v.text);
   // The subject and the body disagreeing means a layout we don't understand: never pick one.
   if (bodyCents !== undefined && bodyCents !== cents) return { kind: 'unparsed', reason: 'invalid_amount' };
+  if (note === undefined) return { kind: 'unparsed', reason: 'unrecognized_format' };
   const counterpartyName = name.replace(/\s+/g, ' ').trim();
   if (counterpartyName === '') return { kind: 'unparsed', reason: 'unrecognized_format' };
+  const date = sentDate(v);
+  if (!date) return { kind: 'unparsed', reason: 'invalid_date' };
   return {
     kind: 'events',
     events: [
@@ -61,7 +76,7 @@ function payment(v: MessageView, direction: 'paid' | 'received', name: string, a
         counterpartyName,
         amountCents: cents,
         note,
-        date: sentDate(v),
+        date,
         envelope: envelopeOf(v),
       },
     ],

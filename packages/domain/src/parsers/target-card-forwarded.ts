@@ -18,6 +18,8 @@ export const targetCardParser: EmailParser = {
     if (cents === undefined) return { kind: 'unparsed', reason: 'invalid_amount' };
     const merchantRaw = trimMerchant(m[2]);
     if (merchantRaw === '') return { kind: 'unparsed', reason: 'unrecognized_format' };
+    const date = sentDate(v);
+    if (!date) return { kind: 'unparsed', reason: 'invalid_date' };
     const last4 = /\bending in (\d{4})\b/i.exec(flat)?.[1];
     return {
       kind: 'events',
@@ -28,7 +30,7 @@ export const targetCardParser: EmailParser = {
           ...(last4 ? { last4 } : {}),
           amountCents: cents,
           merchantRaw,
-          date: sentDate(v),
+          date,
         },
       ],
     };

@@ -102,8 +102,13 @@ describe('target-card-forwarded', () => {
       events: [{ issuer: 'target', last4: '9999', amountCents: 1234, merchantRaw: 'TARGET 0001', date: '2026-11-02' }],
     });
   });
-  it('falls back to the New York receive date, not the UTC date', () => {
-    expect(target()).toMatchObject({ events: [{ date: '2026-11-20' }] });
+  it('never falls back to the forward date when the original date is missing or unreadable', () => {
+    const invalid = { kind: 'unparsed', parserId: 'target-card-forwarded', reason: 'invalid_date' };
+    expect(target()).toEqual(invalid);
+    expect(target('24.10.2026, 00:24')).toEqual(invalid);
+    // An explicit non-Eastern zone makes the calendar date unreliable near midnight.
+    expect(target('November 2, 2026 at 9:15:32 PM PST')).toEqual(invalid);
+    expect(target('November 2, 2026 at 9:15:32 PM EST')).toMatchObject({ events: [{ date: '2026-11-02' }] });
   });
 });
 
@@ -164,5 +169,19 @@ describe('venmo', () => {
       note: 'line one line two',
     });
     expect(venmoNote('no amount block')).toEqual({ note: '' });
+  });
+  it('refuses when the note has no end marker or is implausibly long (never reads the footer as the note)', () => {
+    const footer = 'X paid you $5.00\n$\n5\n.00\nPizza\nView payment\nLegal footer line\nCall 1-855-000-0000';
+    expect(venmoNote(footer)).toEqual({ bodyCents: 500, note: undefined });
+    expect(direct('Pal paid you $5.00', footer)).toMatchObject({ kind: 'unparsed', reason: 'unrecognized_format' });
+    expect(venmoNote(`$\n5\n.00\n${'word '.repeat(80)}\nSee transaction`).note).toBeUndefined();
+  });
+  it('returns invalid_date for a forward whose original date is unreadable', () => {
+    const fwd = parse({
+      from: 'First Last <you@example.com>',
+      subject: 'Fwd: Pal paid you $5.00',
+      text: '---------- Forwarded message ---------\nFrom: Venmo <venmo@venmo.com>\nDate: 24.10.2026, 00:24\nSubject: Pal paid you $5.00\n\nhi',
+    });
+    expect(fwd).toEqual({ kind: 'unparsed', parserId: 'venmo', reason: 'invalid_date' });
   });
 });
