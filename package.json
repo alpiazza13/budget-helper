@@ -17,7 +17,10 @@
     "test:watch": "vitest",
     "config:check": "tsx scripts/config-check.ts",
     "secrets:gitleaks": "tsx scripts/gen-private-gitleaks.ts",
-    "hooks:install": "lefthook install"
+    "hooks:install": "lefthook install",
+    "gmail:authorize": "tsx scripts/gmail-authorize.ts",
+    "fixtures:capture": "tsx scripts/fixtures-capture.ts",
+    "fixtures:scrub": "tsx scripts/fixtures-scrub.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
