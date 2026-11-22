@@ -11,18 +11,27 @@ export interface DynamoOptions {
   region: string;
   /** DynamoDB Local URL; unset on AWS. */
   endpoint?: string;
+  /**
+   * Named AWS profile for CLIs run from a laptop against AWS. Config comes from an env file, not `process.env`, so the
+   * SDK wouldn't see `AWS_PROFILE` on its own. Unset in Lambda (its role provides credentials).
+   */
+  profile?: string;
 }
 
-export function dynamoOptions(config: Pick<DataConfig, 'AWS_REGION' | 'DYNAMODB_ENDPOINT'>): DynamoOptions {
-  return config.DYNAMODB_ENDPOINT === undefined
+export function dynamoOptions(
+  config: Pick<DataConfig, 'AWS_REGION' | 'DYNAMODB_ENDPOINT' | 'AWS_PROFILE'>,
+): DynamoOptions {
+  if (config.DYNAMODB_ENDPOINT !== undefined) return { region: config.AWS_REGION, endpoint: config.DYNAMODB_ENDPOINT };
+  return config.AWS_PROFILE === undefined
     ? { region: config.AWS_REGION }
-    : { region: config.AWS_REGION, endpoint: config.DYNAMODB_ENDPOINT };
+    : { region: config.AWS_REGION, profile: config.AWS_PROFILE };
 }
 
 export function createDynamoClient(options: DynamoOptions): DynamoDBClient {
   return new DynamoDBClient({
     region: options.region,
     ...(options.endpoint !== undefined && { endpoint: options.endpoint, credentials: LOCAL_CREDENTIALS }),
+    ...(options.endpoint === undefined && options.profile !== undefined && { profile: options.profile }),
   });
 }
 
@@ -31,8 +40,8 @@ export function createDocClient(client: DynamoDBClient): DynamoDBDocumentClient 
   return DynamoDBDocumentClient.from(client, { marshallOptions: { removeUndefinedValues: true } });
 }
 
-export function createS3Client(region: string): S3Client {
-  return new S3Client({ region });
+export function createS3Client(region: string, profile?: string): S3Client {
+  return new S3Client({ region, ...(profile !== undefined && { profile }) });
 }
 
 /** True for an endpoint on this machine. Destructive and table-creating CLIs refuse anything else. */

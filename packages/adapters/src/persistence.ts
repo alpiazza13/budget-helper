@@ -70,5 +70,5 @@ export function createBlobStore(config: DataConfig): BlobPort {
     return new FsBlobStore(config.BLOB_FS_DIR);
   }
   if (config.BLOB_S3_BUCKET === undefined) throw new Error('BLOB_S3_BUCKET is required when BLOB_STORE=s3');
-  return new S3BlobStore(createS3Client(config.AWS_REGION), config.BLOB_S3_BUCKET);
+  return new S3BlobStore(createS3Client(config.AWS_REGION, config.AWS_PROFILE), config.BLOB_S3_BUCKET);
 }
