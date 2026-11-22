@@ -131,7 +131,12 @@ export const VocabCache = z.strictObject({
 });
 export type VocabCache = z.infer<typeof VocabCache>;
 
-/** A data migration recorded as applied (`Meta` item `migration#<id>`). */
+/**
+ * A data migration recorded as applied (`Meta` item `migration#<id>`).
+ * FROZEN (ADR-0015): `pnpm migrate` must read these records before any migration can run, so neither this shape nor
+ * the primitives it uses (`IsoDateTime`) may change in a way that rejects records already stored. If a primitive must
+ * change, give `appliedAt` its own inline schema first.
+ */
 export const AppliedMigration = z.strictObject({
   id: z.string().regex(/^\d{4}-[a-z0-9-]+$/, 'must be NNNN-kebab-name'),
   appliedAt: IsoDateTime,

@@ -74,7 +74,11 @@ export class DynamoEmailsRepo implements EmailsRepo {
         ExpressionAttributeValues: { ':d': EmailDisposition.parse(disposition) },
         ScanIndexForward: false,
         Limit: pageSize(page.limit),
-        ExclusiveStartKey: decodeCursor(page.cursor, ByDispositionCursor),
+        // A cursor from another disposition's listing is refused rather than passed to DynamoDB.
+        ExclusiveStartKey: decodeCursor(
+          page.cursor,
+          ByDispositionCursor.refine((c) => c.disposition === disposition),
+        ),
       }),
     );
     const cursor = encodeCursor(out.LastEvaluatedKey);

@@ -73,6 +73,10 @@ describe.skipIf(!available)('DynamoDB repositories (DynamoDB Local)', () => {
       await expect(repos.emails.listByDisposition('unparsed', { cursor: tampered })).rejects.toBeInstanceOf(
         InvalidCursorError,
       );
+      // A valid cursor from another disposition's listing is refused too.
+      await expect(repos.emails.listByDisposition('ignored', { cursor: first.cursor })).rejects.toBeInstanceOf(
+        InvalidCursorError,
+      );
     });
   });
 
@@ -119,6 +123,9 @@ describe.skipIf(!available)('DynamoDB repositories (DynamoDB Local)', () => {
       const p2 = await repos.suggestions.listByStatus('publish_failed', { limit: 2, cursor: p1.cursor });
       expect(p2.items.map((s) => s.id)).toEqual([old.id]);
       expect(p2.cursor).toBeUndefined();
+      await expect(repos.suggestions.listByStatus('pending', { cursor: p1.cursor })).rejects.toBeInstanceOf(
+        InvalidCursorError,
+      );
     });
 
     it('finds by dedupe key; suggestions without a key stay out of the index', async () => {

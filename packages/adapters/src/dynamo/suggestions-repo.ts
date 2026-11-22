@@ -1,4 +1,4 @@
-import { Suggestion, SuggestionStatus } from '@budget-helper/contracts';
+import { IsoDateTime, Suggestion, SuggestionStatus } from '@budget-helper/contracts';
 import { AlreadyExistsError, type Page, type PageRequest, type SuggestionsRepo } from '@budget-helper/app-services';
 import { GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { z } from 'zod';
@@ -9,7 +9,7 @@ import { versionedPut } from './versioned-put.js';
 export const SUGGESTIONS_SCHEMA_VERSION = 1;
 
 /** `LastEvaluatedKey` of the byStatus index: table key + index key. */
-const ByStatusCursor = z.strictObject({ id: z.string().min(1), status: SuggestionStatus, createdAt: z.string() });
+const ByStatusCursor = z.strictObject({ id: z.string().min(1), status: SuggestionStatus, createdAt: IsoDateTime });
 
 const from = (item: Item) => fromItem('Suggestions', Suggestion, SUGGESTIONS_SCHEMA_VERSION, item);
 const to = (s: Suggestion) => toItem('Suggestions', Suggestion, SUGGESTIONS_SCHEMA_VERSION, s);
@@ -57,7 +57,11 @@ export class DynamoSuggestionsRepo implements SuggestionsRepo {
         ExpressionAttributeValues: { ':s': SuggestionStatus.parse(status) },
         ScanIndexForward: false,
         Limit: pageSize(page.limit),
-        ExclusiveStartKey: decodeCursor(page.cursor, ByStatusCursor),
+        // A cursor from another status's listing is refused rather than passed to DynamoDB.
+        ExclusiveStartKey: decodeCursor(
+          page.cursor,
+          ByStatusCursor.refine((c) => c.status === status),
+        ),
       }),
     );
     const cursor = encodeCursor(out.LastEvaluatedKey);
