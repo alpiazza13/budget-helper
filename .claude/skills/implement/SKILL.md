@@ -1,0 +1,91 @@
+---
+name: implement
+description: End-to-end workflow for implementing an implementation-plan stage, a feature, or a bug fix in this repo — read the instructions, check prerequisites, propose a plan (or reproduce the bug) and wait for approval, implement on a branch, run checks and the reviewer agent, open a PR, give the owner verification steps, and offer a commit-by-commit walkthrough. Use when the owner says /implement, or asks to implement/build/start a stage, a feature, or fix a bug (e.g. "let's do stage 2", "implement the zelle feature", "fix the venmo date bug").
+argument-hint: "<stage N | path or name of a feature doc | fix: bug description>"
+---
+
+# /implement — stage, feature or bug, end to end
+
+The owner's request is in the arguments (free text). Follow the phases below **in order**. Phases marked **STOP** end your turn: wait for the owner before continuing. Never skip a STOP because the work "looks obvious".
+
+Throughout: CLAUDE.md's hard rules apply (privacy, never touch the real spreadsheet or trash real email, no secrets in output). Refer to the partner only as "partner".
+
+## Writing for the owner
+- Every question or decision you put to the owner includes **background** (where the thing is used), a **concrete example** (e.g. a realistic sheet row or email), the **options with trade-offs**, and your **recommendation**. Explain jargon (schema, zod, render option…) in plain words. A terse one-line question is not acceptable.
+- Keep status updates short; put detail where a decision needs it.
+
+## Phase 0 — Work out what to do
+1. Classify the request: **stage** (a section of `docs/IMPLEMENTATION_PLAN.md`), **feature** (a doc the owner names or wrote, usually under `docs/`), or **bug** (a description, error, failing behavior, or issue).
+2. Resolve the instructions source:
+   - "stage N" with no file → `docs/IMPLEMENTATION_PLAN.md`, heading `## Stage N`.
+   - A path, with or without a section → that file/section.
+   - A loose name ("the zelle doc") → search `docs/` (file names and headings).
+   - Several matches or none → ask the owner which one. Don't guess.
+3. Read: `CLAUDE.md`, the instructions source, `docs/DESIGN.md`, `docs/ARCHITECTURE.md`, plus every doc the instructions reference (e.g. `docs/PARSERS.md` for parser work, `docs/SETUP.md` for Google/AWS setup) and the relevant ADRs. For a bug, also read the code and tests around the reported behavior.
+4. `git fetch` and confirm the starting point: on `main`, clean working tree, up to date with `origin/main`. For a stage, confirm the previous stage is merged (its CHANGELOG "Stage N done" line is on `main`). If anything is off, report it and include it in the Phase 1 STOP.
+
+## Phase 1 — Prerequisites
+Work out what this task needs from the owner's machine or accounts **before** writing code, and check what you can:
+- Toolchain: `node -v` matches `.nvmrc`; `pnpm -v`; `pnpm install` succeeds; `gitleaks version` (hooks need it).
+- Config: run `pnpm config:check` (prints key status only, never values). Note which of the **missing/invalid** keys this task actually needs. Never print `.env` values; never open `secrets/`.
+- Services the task needs: Docker / DynamoDB Local (`docker compose ps`), Google credentials (Gmail refresh token, service-account key file present — check existence only), Bedrock access, AWS profile, a dev spreadsheet.
+- Data the task needs from the owner, e.g. captured email samples for parsers, parsing-rules text.
+- For a bug: only what's needed to reproduce it.
+
+If something is missing, give the owner a checklist: what's missing, why this task needs it, and the exact commands or doc steps to fix it (cite `docs/SETUP.md` / `docs/LOCAL_DEV.md` sections). Steps that need their own login or browser: suggest they run them with the `!` prefix (e.g. `! <the authorize script from SETUP.md>`). If a prerequisite is only needed for a later phase (e.g. live tests), say so and continue.
+
+## Phase 2 — Plan (stage/feature) or reproduce (bug) — **STOP**
+**Stage / feature**: propose a plan:
+- What gets built, package by package and file by file, mapped to each bullet of the instructions.
+- Tests you'll write, especially edge cases the docs call out.
+- Docs that will change (DESIGN/ARCHITECTURE sections, LOCAL_DEV/SETUP/RUNBOOK/PARSERS, CHANGELOG) and whether an ADR is warranted.
+- Deviations from or gaps in the docs, and any additions you think are needed (say why).
+- Points where you'll need the owner mid-implementation (e.g. reviewing scrubbed fixtures before they're committed).
+- Decision questions, in the format under "Writing for the owner".
+
+**Bug**:
+1. Reproduce it first: write a failing test (or the smallest command) that shows the bug, run it and show it failing.
+2. Explain the root cause, with file:line references.
+3. Propose the fix, and say whether docs were wrong too.
+
+Then **STOP** and wait for approval. If the owner answers questions without explicitly approving, confirm the final plan before starting.
+
+## Phase 3 — Implement
+- Branch from up-to-date `main`: `stage-<n>-<short-name>`, `feature-<n>-<short-name>` (n = next unused feature number; check `git branch -a` and merged PR titles), or `fix-<short-name>`.
+- Follow CLAUDE.md conventions (zod at boundaries, integer cents, New York dates, dependency rule, tests next to code).
+- Small conventional commits that each pass the checks where practical. Never commit to `main`, never force-push.
+- Update docs **in the same change** (CLAUDE.md "Every change"). If routes changed, `pnpm gen:openapi` and commit the generated types.
+- **STOP mid-way** when the plan said the owner must act, e.g. **before committing fixtures**: show the owner the scrubbed files' paths, ask them to open each one and confirm no names, digits, or addresses survived. Never commit anything from `fixtures-raw/`.
+- If you find the plan was wrong or the docs contradict each other, stop and ask; don't silently pick.
+
+## Phase 4 — Verify and review
+1. `pnpm typecheck && pnpm lint && pnpm test`, all green. Then `gitleaks git --no-banner --log-opts="main..HEAD"` (add `-c .gitleaks.private.toml` if that file exists).
+2. Run the **reviewer agent** (`Agent` with `subagent_type: "reviewer"`). In its prompt, give it: the stage/feature/bug, the owner's decisions from Phase 2, your own design choices that deserve scrutiny, and the assumptions you couldn't verify.
+3. Fix every finding you agree with, each as its own `fix:` commit (or a small group of related fixes). If you disagree with one, don't fix it; explain why in the PR and to the owner. Re-run the checks.
+4. Re-run the reviewer if the fixes were substantial (beyond nits or localized changes). Otherwise say you didn't.
+
+## Phase 5 — Pull request
+`git push -u origin <branch>` and `gh pr create` with a body containing:
+- **What was built** (by package/area).
+- **Deviations / additions vs. the docs**, and owner decisions.
+- **Review**: the verdict, what was fixed, and anything not fixed with the reason.
+- **Unverified assumptions** and where they'll be checked (e.g. a later stage's live tests; add them to that stage in IMPLEMENTATION_PLAN).
+- **Checks**: commands and results.
+- End with the PR attribution line from the system reminder.
+
+## Phase 6 — Hand-off — **STOP**
+Tell the owner, concisely:
+1. The PR link and a short summary (lead with what they asked for; flag anything surprising).
+2. **How to verify locally**: the exact commands (e.g. `git switch <branch> && pnpm install && pnpm typecheck && pnpm lint && pnpm test`, what output to expect), plus manual checks specific to this task (e.g. "run `pnpm sync` against the dev sheet and confirm no duplicates on a second run"). Mention CI status (`gh pr checks`).
+3. Offer the **commit-by-commit walkthrough**.
+4. Remind them nothing is merged; merging is theirs.
+
+## Walkthrough (when the owner accepts)
+1. List the commits oldest-first in a table: #, short hash, message, size (`git log --reverse --format='%h %s' main..HEAD` + `git show --stat`). Group them, e.g. "1–6 build, 7–10 review fixes". Mention which files change more than once.
+2. On each "next", show **one** commit: read its actual diff first (never describe it from memory). Then explain what it does and why, with concrete examples, then "Changed later in this PR" if a later commit revises it. End with "Any questions, or "next"?".
+3. Answer questions before moving on. If you notice you said something wrong earlier, correct it explicitly.
+4. After the last commit, list any small gaps you noticed and offer to fix them.
+
+## After merge (when the owner says it's merged)
+- Confirm with `gh pr view <n> --json state`. Then **offer** (and do it only with the owner's yes): switch to `main` and pull, `git branch -d <branch>`, delete the remote branch if it still exists (the repo auto-deletes merged branches), `git fetch --prune`.
+- Suggest what's next (the next stage, or open follow-ups from this one), and whether a fresh session is better (usually yes, after a long one).
