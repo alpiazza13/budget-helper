@@ -17,7 +17,7 @@ Throughout: CLAUDE.md's hard rules apply (privacy, never touch the real spreadsh
 ## Phase 0 — Work out what to do
 1. Classify the request: **stage** (a section of `docs/IMPLEMENTATION_PLAN.md`), **feature** (a doc the owner names or wrote, usually under `docs/`), or **bug** (a description, error, failing behavior, or issue).
 2. Resolve the instructions source:
-   - "stage N" with no file → `docs/IMPLEMENTATION_PLAN.md`, heading `## Stage N`.
+   - "stage N" with no file → `docs/IMPLEMENTATION_PLAN.md`, heading `## Stage N`. N may be a sub-stage (`5a`). If the stage is split into sub-stages and the owner named the parent ("stage 5"), ask which sub-stage; don't build several in one PR.
    - A path, with or without a section → that file/section.
    - A loose name ("the zelle doc") → search `docs/` (file names and headings).
    - Several matches or none → ask the owner which one. Don't guess.
@@ -27,7 +27,7 @@ Throughout: CLAUDE.md's hard rules apply (privacy, never touch the real spreadsh
    - **Stage / feature:** `docs/DESIGN.md` and `docs/ARCHITECTURE.md` **in full**. The cross-cutting rules (privacy, New York dates, sheet-write safety, trashing) are spread across them and not repeated in stage sections. If the two together grow past about 1,500 lines, read their headings instead, then every section that touches the areas this task changes (plus §13 Security and privacy), and say in the plan which sections you read.
    - **Bug:** don't read the design docs in full. Find the sections that describe the affected behavior (by headings or `grep`) and read those, plus the code and tests around the reported behavior.
    - **Other docs and ADRs:** only those the instructions or the sections you read point to (e.g. `docs/PARSERS.md` for parser work, `docs/SETUP.md` for Google/AWS setup, an ADR cited for a decision you're touching). Not all of them.
-4. `git fetch` and confirm the starting point: on `main`, clean working tree, up to date with `origin/main`. For a stage, confirm the previous stage is merged (its CHANGELOG "Stage N done" line is on `main`). If anything is off, report it and include it in the Phase 1 STOP.
+4. `git fetch` and confirm the starting point: on `main`, clean working tree, up to date with `origin/main`. For a stage, confirm the previous stage or sub-stage in the plan is merged (its CHANGELOG "Stage N done" / "Stage 5a done" line is on `main`). If anything is off, report it and include it in the Phase 1 STOP.
 
 ## Phase 1 — Prerequisites
 Work out what this task needs from the owner's machine or accounts **before** writing code, and check what you can:

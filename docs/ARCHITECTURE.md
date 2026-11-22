@@ -257,7 +257,7 @@ Each message is processed independently. A failure on one is recorded (`disposit
 
 ## 7. Frontend
 
-- **Stack**: Vite, React, TypeScript (strict), React Router, TanStack Query, openapi-fetch, a small component kit (shadcn/ui + Tailwind, or plain CSS modules; pick one in Stage 7 and record an ADR).
+- **Stack**: Vite, React, TypeScript (strict), React Router, TanStack Query, openapi-fetch, a small component kit (shadcn/ui + Tailwind, or plain CSS modules; pick one in Stage 7a and record an ADR).
 - **Screens**:
   - **Inbox**: pending suggestions as cards (tab badge, date, description, amount, method, warnings, confidence). Keyboard shortcuts: `a` approve, `e` edit, `r` reject, `j/k` move.
   - **Suggestion editor**: form generated from the tab schema (category/method as combo boxes from vocab), operations list for reimbursements with a candidate-row picker.

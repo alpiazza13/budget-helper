@@ -1,7 +1,7 @@
 # Email parsing
 
 ## How a message is handled
-1. **Ingest filter** (sync, Stage 5): only messages whose `From` is in `INGEST_SENDERS`, or that come from `SELF_EMAILS` and are either a forward of an allowlisted sender or match `CALCIO_SUBJECT_REGEX`. Everything else in the inbox is never stored. Target alerts only arrive forwarded, so their sender (`TargetCard.Services@mycirclecard.target.com`) must be in `INGEST_SENDERS` for the forward check.
+1. **Ingest filter** (sync, Stage 5a): only messages whose `From` is in `INGEST_SENDERS`, or that come from `SELF_EMAILS` and are either a forward of an allowlisted sender or match `CALCIO_SUBJECT_REGEX`. Everything else in the inbox is never stored. Target alerts only arrive forwarded, so their sender (`TargetCard.Services@mycirclecard.target.com`) must be in `INGEST_SENDERS` for the forward check.
 2. **Unwrap forwards** (`unwrapForwarded`, `packages/domain/src/parsers/forwarded.ts`): if the body contains a Gmail (`---------- Forwarded message ---------`) or Apple Mail (`Begin forwarded message:`) block, the inner `From`, `Subject`, `Date` and the body after the block are extracted. Header values wrapped onto the next line (long Venmo subjects) are joined. The envelope sender is kept separately, because it decides Venmo account ownership. The result is a `MessageView`.
 3. **Parser selection**: the first parser in the registry (`buildParserRegistry`) whose `matches(view)` is true.
 4. **Parse** → a `ParseResult` (`packages/contracts/src/events.ts`):
