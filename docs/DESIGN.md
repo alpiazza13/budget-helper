@@ -85,7 +85,7 @@ Only messages from allowlisted senders are ingested (`INGEST_SENDERS` + calcio r
 |---|---|---|
 | Wells Fargo card alert | sender `alerts@notify.wellsfargo.com`, subject "You made a purchase…" | Purchase → tab and Method from `CARD_ROUTES` by last 4 |
 | Bank of America card alert | sender `onlinebanking@ealerts.bankofamerica.com` | Purchase → `partner_spending` (via `CARD_ROUTES`) |
-| Target Circle card alert | forwarded by the owner; inner sender `TargetCard.Services@…target.com` | Purchase → `spending` (via `CARD_ROUTES`) |
+| Target Circle card alert | forwarded by the owner; inner sender `TargetCard.Services@mycirclecard.target.com` | Purchase → `spending` (via `CARD_ROUTES`) |
 | Venmo "You paid X" | sender `venmo@venmo.com` (direct or forwarded) | Payment → new row for the payer's tab, Method `Venmo` |
 | Venmo "X paid you" / "X paid $N to your Venmo account" | same | Reimbursement → adjust the payee's original row (see §8) |
 | Venmo "X requests $N" | same | **Ignored** |
@@ -93,12 +93,12 @@ Only messages from allowlisted senders are ingested (`INGEST_SENDERS` + calcio r
 | Calcio update | from owner's address, subject matches `/^\s*calcio update\s*$/i` | Calcio row (see §9) |
 | Anything else from an allowlisted sender | — | `unparsed`: AI fallback extraction, flagged **needs review** |
 
-BofA and Target exact formats are captured as fixtures in Implementation Stage 2 (they aren't inspected yet).
+Exact formats (from captured, scrubbed samples) are in [PARSERS.md](PARSERS.md).
 
 ## 5. Key concepts
 
 - **SourceEmail**: one Gmail **message** (not thread), keyed by Gmail message ID. Raw content is stored by the app because Gmail permanently deletes trashed messages after 30 days. Has a `disposition`: `suggested`, `ignored` or `unparsed`.
-- **ParsedEvent**: deterministic output of a sender-specific parser, e.g. `CardPurchase{issuer, last4, amountCents, merchantRaw, date}` or `VenmoPayment{accountOwner, direction, counterparty, amountCents, note, date}`.
+- **ParsedEvent**: deterministic output of a sender-specific parser, e.g. `card_purchase{issuer, last4?, amountCents, merchantRaw, date}` or `venmo_payment{direction, counterpartyName, amountCents, note, date, envelope}`. The account owner and counterparty class are derived from `envelope` and the name by routing (§7), not by the parser. A parser can also return `ignored` (Venmo requests, statements) or `unparsed` with a reason code.
 - **Suggestion**: a proposed change to the budget, made of one or more **operations**. It links to one or more source messages (one Venmo transfer can arrive as two emails).
 - **Operation**:
   - `append{tabKey, row}`: add a row.
@@ -148,7 +148,11 @@ The budget inbox receives Venmo notifications for two accounts. Owner is decided
 - Forwarded by an address in `SELF_EMAILS` → owner = **self**.
 - Sent directly by `venmo@venmo.com` → owner = `VENMO_DIRECT_OWNER` (expected: `partner`; see open question Q1).
 
-Counterparty class: names in `SELF_NAMES` → self; names in `PARTNER_NAMES` → partner; anyone else → friend.
+Forwarded by anyone else → owner unknown, and the suggestion is flagged `needs_review`.
+
+Counterparty class: names in `SELF_NAMES` → self; names in `PARTNER_NAMES` → partner; anyone else → friend. Whole-name match, ignoring case, accents and punctuation.
+
+**Venmo dates** are the New York date the notification was sent (for a forward, the original's, from the forwarded header). Venmo's own "Date" line isn't used: it can be a day behind New York for late-evening payments.
 
 ## 8. Reimbursements and transfers
 
@@ -270,4 +274,4 @@ pending ──approve──▶ publishing ──ok──▶ published
 ## 16. Decisions
 
 See [docs/adr](adr/). Summary:
-0002 serverless (no containers in prod) · 0003 DynamoDB · 0004 Zod + OpenAPI with Hono · 0005 poll Gmail history · 0006 deterministic parsers, then the AI · 0007 tab schemas in code · 0008 Google OIDC + allowlist + session cookie · 0009 private values outside git · 0010 message is the unit of processing · 0011 Vite SPA, not Next.js · 0012 Docker only for local dependencies · 0013 toolchain (Node 24, pnpm 12, TypeScript 6, lefthook, pinned gitleaks).
+0002 serverless (no containers in prod) · 0003 DynamoDB · 0004 Zod + OpenAPI with Hono · 0005 poll Gmail history · 0006 deterministic parsers, then the AI · 0007 tab schemas in code · 0008 Google OIDC + allowlist + session cookie · 0009 private values outside git · 0010 message is the unit of processing · 0011 Vite SPA, not Next.js · 0012 Docker only for local dependencies · 0013 toolchain (Node 24, pnpm 12, TypeScript 6, lefthook, pinned gitleaks) · 0014 decoded, scrubbed parser fixtures.

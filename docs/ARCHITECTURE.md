@@ -60,8 +60,9 @@ budget-helper/
 │     └─ e2e/              # Playwright
 ├─ packages/
 │  ├─ contracts/           # zod schemas shared by api, web, domain (DTOs, enums, Operation)
-│  ├─ domain/              # PURE logic, no I/O: parsers, routing, dedupe, tab registry,
-│  │                       #   suggestion builder, candidate ranking, money/date utils
+│  ├─ domain/              # PURE logic, no I/O: parsers/ (forward unwrap, registry, one file per parser),
+│  │                       #   routing, dedupe, tab registry, suggestion builder, candidate ranking, money/date utils
+│  │  └─ test/fixtures/    #   scrubbed email fixtures per parser (ADR-0014)
 │  ├─ app-services/        # orchestration with ports: SyncService, PublishService, ReviewService
 │  ├─ adapters/            # implementations of ports: gmail, sheets, dynamo repos,
 │  │                       #   blob (fs/s3), bedrock suggester, fake suggester, clock, config
@@ -69,6 +70,7 @@ budget-helper/
 ├─ infra/                  # AWS CDK (TypeScript)
 ├─ scripts/                # gmail-authorize, users, create-local-tables, migrations,
 │                          #   fixtures-capture, fixtures-scrub, gen-private-gitleaks, eval
+│  ├─ lib/                 #   shared helpers: env file, Google OAuth + read-only Gmail (fetch), scrubber
 │  └─ hooks/               #   gitleaks.sh (shared by the lefthook pre-commit and commit-msg hooks)
 ├─ docs/
 ├─ .github/workflows/      # ci.yml: typecheck, lint, test, build, gitleaks (default + private rules)
@@ -281,7 +283,7 @@ All config is read once by `packages/adapters/src/config.ts`, validated with zod
 
 | Layer | Tooling | What |
 |---|---|---|
-| Domain | Vitest, run twice with host `TZ=Pacific/Kiritimati` (UTC+14) and `TZ=Australia/Lord_Howe` (half-hour DST), so any use of host-local time fails | parsers (golden tests on synthetic/scrubbed fixtures), routing, dedupe keys, candidate ranking, money/date utils, tab row formatting |
+| Domain | Vitest, run twice with host `TZ=Pacific/Kiritimati` (UTC+14) and `TZ=Australia/Lord_Howe` (half-hour DST), so any use of host-local time fails | parsers (golden tests on scrubbed fixtures, loaded with `import.meta.glob` since the domain does no file I/O; edge cases on synthetic messages), routing, dedupe keys, candidate ranking, money/date utils, tab row formatting |
 | App services | Vitest + in-memory fakes of all ports | sync idempotency, cursor fallback, publish resume, trash rules, version conflicts |
 | Adapters | Vitest + DynamoDB Local; Sheets/Gmail with recorded responses; optional live tests against the dev sheet behind `LIVE_TESTS=1` | repo behavior, sheet header/next-row/append/adjust |
 | API | Vitest calling `app.request()` (Hono) | authz matrix, CSRF, validation, error codes |
