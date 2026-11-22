@@ -10,9 +10,13 @@ import { fromItem, isConditionFailure, toItem, type Item } from './item.js';
  *   vocab#<tabKey>    category vocabulary cache
  *   migration#<id>    applied data migrations
  *   lock#<name>       leases (lease-lock.ts)
- * Each kind has its own schema and schemaVersion.
+ * Each kind has its own schema and its own schemaVersion, so changing one kind's shape never makes the others
+ * unreadable. In particular, the applied-migration record must stay readable by every future `pnpm migrate`: its
+ * shape is frozen (ADR-0015), and APPLIED_MIGRATION_SCHEMA_VERSION must never change.
  */
-export const META_SCHEMA_VERSION = 1;
+export const SYNC_CURSOR_SCHEMA_VERSION = 1;
+export const VOCAB_SCHEMA_VERSION = 1;
+export const APPLIED_MIGRATION_SCHEMA_VERSION = 1;
 
 const SYNC_PK = 'sync#gmail';
 const MIGRATION_PREFIX = 'migration#';
@@ -31,21 +35,21 @@ export class DynamoMetaRepo implements MetaRepo {
 
   async getSyncCursor(): Promise<SyncCursor | undefined> {
     const item = await this.getItem(SYNC_PK);
-    return item ? fromItem('Meta', SyncCursor, META_SCHEMA_VERSION, item, ['pk']) : undefined;
+    return item ? fromItem('Meta', SyncCursor, SYNC_CURSOR_SCHEMA_VERSION, item, ['pk']) : undefined;
   }
 
   async putSyncCursor(cursor: SyncCursor): Promise<void> {
-    const item = toItem('Meta', SyncCursor, META_SCHEMA_VERSION, cursor, { pk: SYNC_PK });
+    const item = toItem('Meta', SyncCursor, SYNC_CURSOR_SCHEMA_VERSION, cursor, { pk: SYNC_PK });
     await this.ctx.doc.send(new PutCommand({ TableName: this.table, Item: item }));
   }
 
   async getVocab(tabKey: TabKey): Promise<VocabCache | undefined> {
     const item = await this.getItem(`vocab#${TabKey.parse(tabKey)}`);
-    return item ? fromItem('Meta', VocabCache, META_SCHEMA_VERSION, item, ['pk']) : undefined;
+    return item ? fromItem('Meta', VocabCache, VOCAB_SCHEMA_VERSION, item, ['pk']) : undefined;
   }
 
   async putVocab(vocab: VocabCache): Promise<void> {
-    const item = toItem('Meta', VocabCache, META_SCHEMA_VERSION, vocab, { pk: `vocab#${vocab.tabKey}` });
+    const item = toItem('Meta', VocabCache, VOCAB_SCHEMA_VERSION, vocab, { pk: `vocab#${vocab.tabKey}` });
     await this.ctx.doc.send(new PutCommand({ TableName: this.table, Item: item }));
   }
 
@@ -67,12 +71,12 @@ export class DynamoMetaRepo implements MetaRepo {
       start = out.LastEvaluatedKey;
     } while (start);
     return items
-      .map((i) => fromItem('Meta', AppliedMigration, META_SCHEMA_VERSION, i, ['pk']))
+      .map((i) => fromItem('Meta', AppliedMigration, APPLIED_MIGRATION_SCHEMA_VERSION, i, ['pk']))
       .sort((a, b) => a.id.localeCompare(b.id));
   }
 
   async recordMigration(migration: AppliedMigration): Promise<void> {
-    const item = toItem('Meta', AppliedMigration, META_SCHEMA_VERSION, migration, {
+    const item = toItem('Meta', AppliedMigration, APPLIED_MIGRATION_SCHEMA_VERSION, migration, {
       pk: `${MIGRATION_PREFIX}${migration.id}`,
     });
     try {

@@ -4,7 +4,9 @@ import { z } from 'zod';
 import { newId } from '../ids.js';
 import type { DynamoContext } from './context.js';
 import { isConditionFailure, toItem } from './item.js';
-import { META_SCHEMA_VERSION } from './meta-repo.js';
+
+/** Lease items are written, never read back through `fromItem`: conditions compare `owner`/`expiresAt` directly. */
+export const LEASE_SCHEMA_VERSION = 1;
 
 /** `sync`, `migrate`, `sheet:spending`, … */
 export const LockName = z.string().regex(/^[a-z0-9][a-z0-9:_-]{0,99}$/, 'must be a lowercase lock name');
@@ -42,7 +44,7 @@ export class DynamoLeaseLock implements LockPort {
     const item = toItem(
       'Meta',
       LeaseItem,
-      META_SCHEMA_VERSION,
+      LEASE_SCHEMA_VERSION,
       { owner: lease.owner, expiresAt: lease.expiresAt },
       {
         pk: pkOf(name),

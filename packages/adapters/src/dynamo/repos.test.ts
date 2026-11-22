@@ -210,5 +210,14 @@ describe.skipIf(!available)('DynamoDB repositories (DynamoDB Local)', () => {
       expect((await repos.meta.listMigrations()).map((m) => m.id)).toEqual(['0001-a', '0002-b']);
       if (lease) await repos.lock.release(lease);
     });
+
+    it('versions each Meta kind separately: a newer sync cursor never blocks reading migration records', async () => {
+      const { ctx } = tables();
+      await ctx.doc.send(
+        new PutCommand({ TableName: ctx.tables.meta, Item: { pk: 'sync#gmail', historyId: '1', schemaVersion: 2 } }),
+      );
+      await expect(repos.meta.getSyncCursor()).rejects.toBeInstanceOf(SchemaVersionError);
+      expect((await repos.meta.listMigrations()).map((m) => m.id)).toEqual(['0001-a', '0002-b']);
+    });
   });
 });
