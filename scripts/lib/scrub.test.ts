@@ -72,6 +72,24 @@ describe('scrubText', () => {
     expect(scrubText('$1,234.56 STORE 1234', cfg)).toBe('$1,234.56 STORE 1234');
   });
 
+  it('masks unknown cards in other wordings too', () => {
+    expect(scrubText('Card ending 7766, card #5544, acct x7766, card - 3344, account number 1212', cfg)).toBe(
+      'Card ending 9999, card #9999, acct x9999, card - 9999, account number 9999',
+    );
+  });
+
+  it('replaces links without a scheme', () => {
+    expect(scrubText('see venmo.com/u/Some-Person-7 or www.example.org/~someone.', cfg)).toBe(
+      'see https://scrubbed.example/ or https://scrubbed.example/',
+    );
+  });
+
+  it('never keeps webmail domains, even if a sender there is allowlisted', () => {
+    const webmail = scrubConfigFromEnv({ ...env, INGEST_SENDERS: 'alerts@gmail.com,venmo@venmo.com' });
+    expect(webmail.keepDomains).not.toContain('gmail.com');
+    expect(scrubText('pal@gmail.com', webmail)).toBe('someone@example.com');
+  });
+
   it('replaces literal private values and extra terms', () => {
     expect(scrubText('tab Sentinel Tab Title id SentinelSheetId_0123456789abcdef', cfg)).toBe(
       'tab scrubbed id scrubbed',
@@ -83,6 +101,8 @@ describe('scrubText', () => {
     expect(scrubText('Hello BARTHOLOMEW,\nHi Zeb!', cfg)).toBe('Hello Customer,\nHi Customer!');
     expect(scrubText('Hi Ximena,', cfg)).toBe('Hi Partner,');
     expect(scrubText('Hello there how are you', cfg)).toBe('Hello there how are you');
+    expect(scrubText('Hello Jonathan Q. Smith, your card', cfg)).toBe('Hello Customer, your card');
+    expect(scrubText('Dear Partner Name, and Hi Pal!', cfg)).toBe('Dear Partner Name, and Hi Pal!');
   });
 
   it('replaces payment-app usernames but not CSS at-rules or addresses', () => {
@@ -116,6 +136,7 @@ describe('findSurvivors', () => {
     expect(findSurvivors('Hi Xim&eacute;na V&aacute;lquez', cfg)).toEqual(['partner-name']);
     expect(findSurvivors('Hi Zebulon, card 4821, budget.box@sentinel-mail.test', cfg)).toEqual([
       'card-last4',
+      'card-number',
       'private-email',
       'self-name',
     ]);
@@ -125,5 +146,8 @@ describe('findSurvivors', () => {
     expect(findSurvivors('Sent to @someone', cfg)).toEqual(['handle']);
     expect(findSurvivors('Transaction ID 1MH65387RH294221A', cfg)).toEqual(['transaction-id']);
     expect(findSurvivors('Sent to @venmo-user, Transaction ID 00000000000', cfg)).toEqual([]);
+    expect(findSurvivors('acct x5544', cfg)).toEqual(['card-number']);
+    expect(findSurvivors('card ending in 9999 and ...1111', cfg)).toEqual([]);
+    expect(findSurvivors('venmo.com/u/Some-Person', cfg)).toEqual(['url']);
   });
 });

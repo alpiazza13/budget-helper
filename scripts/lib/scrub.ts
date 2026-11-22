@@ -51,6 +51,21 @@ export function cardPlaceholder(index: number): string {
 /** Domains always kept besides those of INGEST_SENDERS: Target alerts arrive forwarded (DESIGN §4.2). */
 const EXTRA_KEEP_DOMAINS = ['target.com', 'example.com'];
 
+const WEBMAIL_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'yahoo.com',
+  'outlook.com',
+  'hotmail.com',
+  'live.com',
+  'icloud.com',
+  'me.com',
+  'mac.com',
+  'aol.com',
+  'proton.me',
+  'protonmail.com',
+]);
+
 const splitList = (value: string | undefined) =>
   (value ?? '')
     .split(',')
@@ -89,9 +104,10 @@ export function scrubConfigFromEnv(
       }
     }
   }
+  // A webmail domain is never kept, even if a sender there is allowlisted: it would keep every personal address there.
   const senderDomains = splitList(env.INGEST_SENDERS)
     .map((a) => a.split('@')[1]?.toLowerCase() ?? '')
-    .filter((d) => d.length > 0);
+    .filter((d) => d.length > 0 && !WEBMAIL_DOMAINS.has(d));
   const literalKeys = Object.keys(env).filter(
     (k) =>
       k.startsWith('BUDGET_SPREADSHEET_ID') ||
@@ -153,9 +169,16 @@ function last4Regex(digits: string): RegExp {
   return new RegExp(`(?<![\\d$/])(?<!\\d[.,])${digits}(?!\\d|[.,/]\\d)`, 'g');
 }
 
-/** Masked card numbers in common alert wording, for cards not in CARD_ROUTES. */
-const MASKED_CARD = /((?:\.{2,}|…|\bending in\s*|\bx{2,}|\*{2,})\s?)(\d{4})(?!\d)/gi;
+/**
+ * Masked card numbers in common alert wording, for cards whose digits the scrubber doesn't know (wildcard routes such
+ * as `bofa:*`): `...1234`, `…1234`, `ending 1234`, `ending in 1234`, `xx1234`, `**1234`, `card 1234`, `card #1234`,
+ * `acct x1234`, `account number 1234`, `card - 1234`.
+ */
+const MASKED_CARD =
+  /((?:\.{2,}|…|\bending(?:\s+in)?\s*|\bx{2,}|\*{2,}|\b(?:card|acct|account)\s*(?:no\.?|number|#|x|-)?\s*)\s?)(\d{4})(?!\d)/gi;
 const URL_RE = /\bhttps?:\/\/[^\s"'<>()]+/gi;
+/** Links written without a scheme: `www.…`, and Venmo profile paths (`venmo.com/u/Some-Name`), which carry names. */
+const BARE_URL = /\b(?:www\.[^\s"'<>()]+|venmo\.com\/[^\s"'<>()]+)/gi;
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 const LONG_DIGITS = /(?<!\d)\d{8,}(?!\d)/g;
 /** UUID-shaped tracking IDs (e.g. alert footers). */
@@ -163,19 +186,29 @@ const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\
 /** Alphanumeric transaction IDs after a "Transaction ID" label (possibly with tags in between). */
 const TRANSACTION_ID = /(\btransaction id\b(?:\s|<[^>]*>|&nbsp;)*)([a-z0-9]{8,})\b/gi;
 /**
- * Greeting names the config may not know (a bank can use a longer legal form of a first name): `Hello NAME,`.
- * Capitalized word right after the greeting, followed by `,` or `!`.
+ * Greeting names the config may not know (a bank can use a longer legal form of a first name): `Hello NAME,`,
+ * `Dear Jane Q Smith,`. One to three capitalized words on the same line, followed by `,` or `!`.
  */
-const GREETING = /\b(Hello|Hi|Hey|Dear)(\s+)([\p{Lu}][\p{L}'’-]*)(?=\s*[,!])/gu;
+const GREETING =
+  /\b(Hello|Hi|Hey|Dear)([ \t]+)([\p{Lu}][\p{L}'’.-]*(?:[ \t]+[\p{Lu}][\p{L}'’.-]*){0,2})(?=[ \t]*[,!])/gu;
 /** Payment-app usernames (`@someone`): not CSS at-rules, not the domain part of an address. */
 const CSS_AT_RULES =
   'media|font-face|import|supports|keyframes|-webkit-keyframes|page|charset|namespace|layer|container';
 const HANDLE = new RegExp(`(?<![\\w.@-])@(?!(?:${CSS_AT_RULES})\\b)(?=[\\w-]*[a-z])[\\w-]{3,}`, 'gi');
-const PLACEHOLDER_WORDS = new Set(
-  [PLACEHOLDER.selfFirst, PLACEHOLDER.partnerFirst, PLACEHOLDER.extraTerm, PLACEHOLDER.greeting].map((w) =>
-    w.toLowerCase(),
-  ),
-);
+/** Names that are already placeholders (built-in, or replacements from scrub-terms.txt): left alone in greetings. */
+function placeholderNames(cfg: ScrubConfig): Set<string> {
+  return new Set(
+    [
+      PLACEHOLDER.selfFull,
+      PLACEHOLDER.selfFirst,
+      PLACEHOLDER.partnerFull,
+      PLACEHOLDER.partnerFirst,
+      PLACEHOLDER.extraTerm,
+      PLACEHOLDER.greeting,
+      ...cfg.extraTerms.map((t) => t.replacement),
+    ].map((w) => w.toLowerCase()),
+  );
+}
 
 interface NameRule {
   term: string;
@@ -224,6 +257,7 @@ export function scrubText(text: string, cfg: ScrubConfig): string {
     out = out.replace(wordRegex(t.term), t.replacement);
   }
   out = out.replace(URL_RE, PLACEHOLDER.url);
+  out = out.replace(BARE_URL, PLACEHOLDER.url);
   out = out.replace(EMAIL_RE, (address) => {
     const lower = address.toLowerCase();
     if (cfg.selfEmails.includes(lower)) return PLACEHOLDER.selfEmail;
@@ -234,8 +268,9 @@ export function scrubText(text: string, cfg: ScrubConfig): string {
     out = out.replace(new RegExp(escapeRegex(literal), 'gi'), PLACEHOLDER.literal);
   }
   for (const rule of nameRules(cfg)) out = out.replace(wordRegex(rule.term), rule.replacement);
+  const known = placeholderNames(cfg);
   out = out.replace(GREETING, (m, hello: string, space: string, name: string) =>
-    PLACEHOLDER_WORDS.has(name.toLowerCase()) ? m : `${hello}${space}${PLACEHOLDER.greeting}`,
+    known.has(name.replace(/\s+/g, ' ').toLowerCase()) ? m : `${hello}${space}${PLACEHOLDER.greeting}`,
   );
   out = out.replace(HANDLE, (h) => (h.toLowerCase() === PLACEHOLDER.handle ? h : PLACEHOLDER.handle));
   out = out.replace(UUID_RE, (u) => u.replace(/[0-9a-f]/gi, '0'));
@@ -285,6 +320,9 @@ export function findSurvivors(text: string, cfg: ScrubConfig): string[] {
   const handles = (t.match(HANDLE) ?? []).filter((h) => h !== PLACEHOLDER.handle);
   if (handles.length > 0) found.add('handle');
   if ([...t.matchAll(TRANSACTION_ID)].some((m) => /[1-9a-z]/.test(m[2] ?? ''))) found.add('transaction-id');
+  const allowedCards = new Set([...cfg.last4s.map((_, i) => cardPlaceholder(i)), PLACEHOLDER.unknownCard]);
+  if ([...t.matchAll(MASKED_CARD)].some((m) => !allowedCards.has(m[2] ?? ''))) found.add('card-number');
+  if (new RegExp(BARE_URL.source, 'i').test(t)) found.add('url');
   // Runs the scrubber zeroed out are fine; any other run of 8+ digits is not.
   if ((t.match(LONG_DIGITS) ?? []).some((run) => /[1-9]/.test(run))) found.add('long-digit-run');
   return [...found].sort();
