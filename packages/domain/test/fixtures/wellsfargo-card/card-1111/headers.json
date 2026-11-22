@@ -1,0 +1,8 @@
+{
+  "id": "wellsfargo-card-card-1111",
+  "internalDate": 1795277888000,
+  "from": "Wells Fargo <alerts@notify.wellsfargo.com>",
+  "subject": "You made a purchase over $1.00",
+  "to": "budget-inbox@example.com",
+  "date": "Sat, 21 Nov 2026 08:18:08 -0800 (PST)"
+}

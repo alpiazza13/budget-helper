@@ -156,7 +156,14 @@ describe('Suggestion', () => {
     confidence: 0.8,
     rulesVersion: 3,
     modelId: 'fake',
-    parsedEvent: { kind: 'card_purchase' },
+    parsedEvent: {
+      type: 'card_purchase',
+      issuer: 'wellsfargo',
+      last4: '1111',
+      amountCents: 2345,
+      merchantRaw: 'JOES PIZZA',
+      date: '2026-11-20',
+    },
     createdAt: '2026-11-21T03:30:00.000Z',
     updatedAt: '2026-11-21T03:30:00.000Z',
   };
@@ -167,6 +174,10 @@ describe('Suggestion', () => {
   it('allows no operations (nothing preselected) but requires a source message', () => {
     expect(Suggestion.safeParse({ ...suggestion, aiOperations: [], operations: [], opStatus: [] }).success).toBe(true);
     expect(Suggestion.safeParse({ ...suggestion, sourceMessageIds: [] }).success).toBe(false);
+  });
+  it('types parsedEvent and allows it to be absent (fallback suggestions)', () => {
+    expect(Suggestion.safeParse({ ...suggestion, kind: 'fallback', parsedEvent: undefined }).success).toBe(true);
+    expect(Suggestion.safeParse({ ...suggestion, parsedEvent: { kind: 'card_purchase' } }).success).toBe(false);
   });
   it('rejects unknown statuses, warning codes and out-of-range confidence', () => {
     expect(Suggestion.safeParse({ ...suggestion, status: 'approved' }).success).toBe(false);

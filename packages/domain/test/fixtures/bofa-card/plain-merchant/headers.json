@@ -1,0 +1,8 @@
+{
+  "id": "bofa-card-plain-merchant",
+  "internalDate": 1795017495000,
+  "from": "Bank of America <onlinebanking@ealerts.bankofamerica.com>",
+  "subject": "Credit card transaction exceeds alert limit you set",
+  "to": "budget-inbox@example.com",
+  "date": "Wed, 18 Nov 2026 09:58:15 -0600"
+}

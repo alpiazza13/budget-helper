@@ -85,7 +85,7 @@ Only messages from allowlisted senders are ingested (`INGEST_SENDERS` + calcio r
 |---|---|---|
 | Wells Fargo card alert | sender `alerts@notify.wellsfargo.com`, subject "You made a purchase…" | Purchase → tab and Method from `CARD_ROUTES` by last 4 |
 | Bank of America card alert | sender `onlinebanking@ealerts.bankofamerica.com` | Purchase → `partner_spending` (via `CARD_ROUTES`) |
-| Target Circle card alert | forwarded by the owner; inner sender `TargetCard.Services@…target.com` | Purchase → `spending` (via `CARD_ROUTES`) |
+| Target Circle card alert | forwarded by the owner; inner sender `TargetCard.Services@mycirclecard.target.com` | Purchase → `spending` (via `CARD_ROUTES`) |
 | Venmo "You paid X" | sender `venmo@venmo.com` (direct or forwarded) | Payment → new row for the payer's tab, Method `Venmo` |
 | Venmo "X paid you" / "X paid $N to your Venmo account" | same | Reimbursement → adjust the payee's original row (see §8) |
 | Venmo "X requests $N" | same | **Ignored** |
@@ -93,12 +93,12 @@ Only messages from allowlisted senders are ingested (`INGEST_SENDERS` + calcio r
 | Calcio update | from owner's address, subject matches `/^\s*calcio update\s*$/i` | Calcio row (see §9) |
 | Anything else from an allowlisted sender | — | `unparsed`: AI fallback extraction, flagged **needs review** |
 
-BofA and Target exact formats are captured as fixtures in Implementation Stage 2 (they aren't inspected yet).
+Exact formats (from captured, scrubbed samples) are in [PARSERS.md](PARSERS.md).
 
 ## 5. Key concepts
 
 - **SourceEmail**: one Gmail **message** (not thread), keyed by Gmail message ID. Raw content is stored by the app because Gmail permanently deletes trashed messages after 30 days. Has a `disposition`: `suggested`, `ignored` or `unparsed`.
-- **ParsedEvent**: deterministic output of a sender-specific parser, e.g. `CardPurchase{issuer, last4, amountCents, merchantRaw, date}` or `VenmoPayment{accountOwner, direction, counterparty, amountCents, note, date}`.
+- **ParsedEvent**: deterministic output of a sender-specific parser, e.g. `card_purchase{issuer, last4?, amountCents, merchantRaw, date}` or `venmo_payment{direction, counterpartyName, amountCents, note, date, envelope}`. The account owner and counterparty class are derived from `envelope` and the name by routing (§7), not by the parser. A parser can also return `ignored` (Venmo requests, statements) or `unparsed` with a reason code.
 - **Suggestion**: a proposed change to the budget, made of one or more **operations**. It links to one or more source messages (one Venmo transfer can arrive as two emails).
 - **Operation**:
   - `append{tabKey, row}`: add a row.
@@ -148,7 +148,11 @@ The budget inbox receives Venmo notifications for two accounts. Owner is decided
 - Forwarded by an address in `SELF_EMAILS` → owner = **self**.
 - Sent directly by `venmo@venmo.com` → owner = `VENMO_DIRECT_OWNER` (expected: `partner`; see open question Q1).
 
-Counterparty class: names in `SELF_NAMES` → self; names in `PARTNER_NAMES` → partner; anyone else → friend.
+Forwarded by anyone else → owner unknown, and the suggestion is flagged `needs_review`.
+
+Counterparty class: names in `SELF_NAMES` → self; names in `PARTNER_NAMES` → partner; anyone else → friend. Whole-name match, ignoring case, accents and punctuation, so **every display-name variant Venmo uses** (middle name, nickname, changed surname) must be listed; an unlisted variant is treated as a friend.
+
+**Venmo dates** are the New York date the notification was sent (for a forward, the original's, from the forwarded header). Venmo's own "Date" line isn't used: it can be a day behind New York for late-evening payments. A forward whose original date can't be read (or names a non-Eastern time zone) is `unparsed: invalid_date`; it never falls back to the forward's date.
 
 ## 8. Reimbursements and transfers
 
@@ -162,7 +166,7 @@ Rows are **net of reimbursement**: if someone pays the owner back for part of a 
 | Owner pays partner $N | mirror image: `adjust` partner's original row by −N **and** `append` to `spending` (assumption; see Q2) |
 | Friend pays partner | `adjust` partner's original row by −N (assumption; see Q2) |
 
-**Dedupe**: a self↔partner transfer usually arrives twice (once from each Venmo account). Key: `venmo:{payer}:{payee}:{amountCents}:{localDate}`. The second email is linked to the existing suggestion instead of creating a new one, even if that suggestion is already published.
+**Dedupe**: a self↔partner transfer usually arrives twice (once from each Venmo account). Key: `venmo:{payer}:{payee}:{amountCents}:{localDate}`. The second email is linked to the existing suggestion instead of creating a new one, even if that suggestion is already published. The two copies' dates come from different places (the forward header vs. the direct copy's receive time), so near midnight, or with a delivery delay, they can differ by a day: the lookup also tries the key with the date ±1 day. Linking only proposes; the user still reviews it, and same-amount transfers between the two on adjacent days are rare.
 
 **Finding the original row** happens when the suggestion is viewed, not frozen when it's created, because the original may be approved later:
 - Candidates are **published rows** in the target tab: the last ~200 rows from the sheet, filtered to dates from (payment date − 21 days) to the payment date, with price ≥ N.
@@ -270,4 +274,4 @@ pending ──approve──▶ publishing ──ok──▶ published
 ## 16. Decisions
 
 See [docs/adr](adr/). Summary:
-0002 serverless (no containers in prod) · 0003 DynamoDB · 0004 Zod + OpenAPI with Hono · 0005 poll Gmail history · 0006 deterministic parsers, then the AI · 0007 tab schemas in code · 0008 Google OIDC + allowlist + session cookie · 0009 private values outside git · 0010 message is the unit of processing · 0011 Vite SPA, not Next.js · 0012 Docker only for local dependencies · 0013 toolchain (Node 24, pnpm 12, TypeScript 6, lefthook, pinned gitleaks).
+0002 serverless (no containers in prod) · 0003 DynamoDB · 0004 Zod + OpenAPI with Hono · 0005 poll Gmail history · 0006 deterministic parsers, then the AI · 0007 tab schemas in code · 0008 Google OIDC + allowlist + session cookie · 0009 private values outside git · 0010 message is the unit of processing · 0011 Vite SPA, not Next.js · 0012 Docker only for local dependencies · 0013 toolchain (Node 24, pnpm 12, TypeScript 6, lefthook, pinned gitleaks) · 0014 decoded, scrubbed parser fixtures.

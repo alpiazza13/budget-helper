@@ -1,0 +1,17 @@
+{
+  "kind": "events",
+  "parserId": "venmo",
+  "events": [
+    {
+      "type": "venmo_payment",
+      "direction": "received",
+      "counterpartyName": "Friend Five",
+      "amountCents": 5000,
+      "note": "Subway",
+      "date": "2026-11-20",
+      "envelope": {
+        "kind": "direct"
+      }
+    }
+  ]
+}

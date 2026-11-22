@@ -1,0 +1,17 @@
+{
+  "kind": "events",
+  "parserId": "venmo",
+  "events": [
+    {
+      "type": "venmo_payment",
+      "direction": "paid",
+      "counterpartyName": "Friend Four",
+      "amountCents": 2090,
+      "note": "Taco Spot!!!!!!!!!!!!!",
+      "date": "2026-11-13",
+      "envelope": {
+        "kind": "direct"
+      }
+    }
+  ]
+}

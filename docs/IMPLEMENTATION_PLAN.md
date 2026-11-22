@@ -40,6 +40,8 @@ Stages 0–8 run **entirely locally**. AWS starts in Stage 9.
 
 **Done when**: every fixture parses to the expected events, and unknown formats produce an `unparsed` result instead of throwing.
 
+*Done; notes for later stages:* `gmail:authorize` was pulled forward from Stage 4. Fixtures are decoded folders, not `.eml` ([ADR-0014](adr/0014-decoded-fixture-format.md)). Stage 5's ingest filter must accept Target alerts forwarded by the owner (their sender is now in `.env.example`'s `INGEST_SENDERS`).
+
 ## Stage 3 — Persistence
 - Table definitions module (shared with CDK later), `scripts/create-local-tables.ts`.
 - Repositories with zod validation and `schemaVersion`: Users, SourceEmails, Suggestions (conditional `version` updates), Interactions, Memory, ParsingRules, Meta (cursor, leases, migrations, vocab cache).
@@ -50,13 +52,15 @@ Stages 0–8 run **entirely locally**. AWS starts in Stage 9.
 - Integration tests against DynamoDB Local.
 
 ## Stage 4 — Google adapters
-- `scripts/gmail-authorize.ts`: loopback OAuth (Desktop client) for the budget inbox with scope `gmail.modify` → prints the refresh token to put in `.env` / SSM. See [SETUP.md](SETUP.md).
+- ~~`scripts/gmail-authorize.ts`~~: done in Stage 2 (needed to capture fixtures); writes the refresh token into `.env`. Before sync relies on it, move the OAuth app to *In production* (SETUP §2) so the token stops expiring after ~7 days, and re-authorize.
 - Gmail adapter: `history.list` paging, 404 fallback to `messages.list(q, after:)`, `messages.get(full)` → MIME decode (HTML, text, headers), `trash` guarded by `GMAIL_TRASH_ENABLED`.
 - Sheets adapter (service account): `readHeader`, `readRows(range)`, `findNextEmptyRow` (column A), `writeRow(A:F)` with `USER_ENTERED`, `writeCell`, category vocab reader (distinct C from the last 500 rows).
 - Unit tests with recorded responses; live tests against the **dev spreadsheet** behind `LIVE_TESTS=1`.
 - Live-test assertions for Stage 1 assumptions: text written with a leading apostrophe (`'=1+1`, `'3/4`, `''Tis`) reads back as exactly `=1+1`, `3/4`, `'Tis`; a hand-typed `11/17` period reads back as `11/17` via the `FORMATTED_VALUE` render (ARCHITECTURE §3).
 
 ## Stage 5 — Suggestion engine and sync (CLI end-to-end)
+- Ingest filter (PARSERS.md step 1): `INGEST_SENDERS`, plus messages from `SELF_EMAILS` that are a forward of an allowlisted sender (Target, Venmo) or match `CALCIO_SUBJECT_REGEX`. Use `unwrapForwarded` to read the inner sender.
+- Venmo dedupe lookup tries the key's date ±1 day (DESIGN §8). Consider using the direct copies' `To:` address as stronger evidence of the account owner than "direct ⇒ `VENMO_DIRECT_OWNER`" (open question Q1); `MessageView` doesn't expose `to` yet.
 - `SuggesterPort` + `BedrockSuggester` (Converse API, forced tool use, zod-validated, one retry) + `FakeSuggester` (deterministic, for tests and offline dev).
 - Prompt builder: active rules + tab schema + vocab + ~50 recent rows + memory hits + event JSON. Prompts live in `packages/adapters/src/bedrock/prompts/` as versioned templates.
 - Redaction for the fallback path; the amount-appears-in-text check; the calcio notes-overlap check.

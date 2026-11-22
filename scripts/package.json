@@ -6,6 +6,7 @@
   "type": "module",
   "dependencies": {
     "@budget-helper/adapters": "workspace:*",
+    "postal-mime": "4.1.1",
     "zod": "catalog:"
   }
 }

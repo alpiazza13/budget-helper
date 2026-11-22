@@ -1,0 +1,8 @@
+{
+  "id": "venmo-fwd-partner-paid-to-account",
+  "internalDate": 1793673927000,
+  "from": "First Last <you@example.com>",
+  "subject": "Fwd: Partner Name paid $36.45 to your Venmo account. Leave it in Venmo or transfer it to your bank account.",
+  "to": "Budget Inbox <budget-inbox@example.com>",
+  "date": "Mon, 2 Nov 2026 21:45:27 -0500"
+}

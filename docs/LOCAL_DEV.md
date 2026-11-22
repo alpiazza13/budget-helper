@@ -38,8 +38,9 @@ pnpm sync:watch             # sync every 15 min in the foreground
 | `pnpm users:add/list/remove`                              | manage the allowlist                                                                                                    |
 | `pnpm rules:set <file>` / `pnpm rules:show`               | manage parsing rules                                                                                                    |
 | `pnpm sync:init --from-now`                               | set the Gmail cursor to "now" (skip existing mail)                                                                      |
-| `pnpm fixtures:capture --query "<gmail query>" --limit 5` | pull raw samples into gitignored `fixtures-raw/`                                                                        |
-| `pnpm fixtures:scrub`                                     | scrub `fixtures-raw/` → committed fixtures (review the diff!)                                                           |
+| `pnpm gmail:authorize`                                    | loopback OAuth for the budget inbox; writes `GMAIL_REFRESH_TOKEN` into `.env` (SETUP §3)                                |
+| `pnpm fixtures:capture --into <parser-id> --query "<gmail query>" --limit 5` | pull raw samples (incl. Trash, read-only) into gitignored `fixtures-raw/<parser-id>/`; a query starting with `-` needs `--query="-…"` |
+| `pnpm fixtures:scrub`                                     | scrub `fixtures-raw/` → `packages/domain/test/fixtures/` (review every file! see PARSERS.md)                            |
 | `pnpm gen:openapi`                                        | regenerate `openapi.json` + client types                                                                                |
 | `pnpm eval`                                               | run the AI suggester over fixtures/history and report agreement (costs Bedrock tokens)                                  |
 | `pnpm secrets:gitleaks`                                   | regenerate private gitleaks rules after changing `.env`                                                                 |

@@ -6,3 +6,6 @@ coverage/
 packages/api-client/src/generated/
 # Docs are formatted by hand (tables are kept readable in raw form).
 *.md
+
+# Scrubbed email fixtures must stay byte-for-byte as written by `pnpm fixtures:scrub`.
+packages/domain/test/fixtures/

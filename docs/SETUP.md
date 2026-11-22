@@ -10,17 +10,18 @@ Everything here is done once per environment. Record anything non-obvious you di
 1. Create a project (e.g. `budget-helper`) at console.cloud.google.com.
 2. **Enable APIs**: Gmail API, Google Sheets API.
 3. **OAuth consent screen**: External, app name "Budget Helper", your email as support/developer contact. Scopes: `openid`, `email`, `profile`, `https://www.googleapis.com/auth/gmail.modify`.
-4. **Publishing status**: Google OAuth apps left in *Testing* issue refresh tokens that expire after about 7 days, which would break sync weekly. For a personal app, move it to *In production* and accept the "unverified app" warning when you authorize. `gmail.modify` is a restricted scope; check Google's current policy for personal/unverified use at setup time and record what you found here.
-5. **OAuth clients**:
+4. **Test users** (while the app is in *Testing*): Audience → Test users → add the **budget inbox** address. Only listed accounts can approve the app, and the inbox is the account that grants Gmail access (it gives the inbox no access to the app or the Cloud project).
+5. **Publishing status**: Google OAuth apps left in *Testing* issue refresh tokens that expire after about 7 days, which would break sync weekly. For a personal app, move it to *In production* and accept the "unverified app" warning when you authorize. `gmail.modify` is a restricted scope; check Google's current policy for personal/unverified use at setup time and record what you found here.
+6. **OAuth clients**:
    - `budget-helper-login`: type *Web application*. Authorized redirect URIs: `http://localhost:5173/api/auth/google/callback` (plus the production URL in Stage 9). → `LOGIN_OAUTH_CLIENT_ID/SECRET`.
    - `budget-helper-gmail`: type *Desktop app* (used only by the loopback authorize script). → `GMAIL_OAUTH_CLIENT_ID/SECRET`.
-6. **Service account** for Sheets: IAM → Service accounts → create `budget-sheets`. Create a JSON key → save as `secrets/sheets-sa.json` (gitignored). Share **only** `Budget (dev)` (and later the real Budget) with the service account's email as **Editor**.
+7. **Service account** for Sheets: IAM → Service accounts → create `budget-sheets`. Create a JSON key → save as `secrets/sheets-sa.json` (gitignored). Share **only** `Budget (dev)` (and later the real Budget) with the service account's email as **Editor**.
 
 ## 3. Gmail refresh token (budget inbox)
 ```bash
 pnpm gmail:authorize
 ```
-A browser opens. Sign in **as the budget inbox account** (not your personal one) and approve `gmail.modify`. The script prints a refresh token → `GMAIL_REFRESH_TOKEN` in `.env`. Redo this if you see `invalid_grant` (see RUNBOOK).
+Needs `GMAIL_OAUTH_CLIENT_ID`, `GMAIL_OAUTH_CLIENT_SECRET` and `GMAIL_ACCOUNT` in `.env`. A browser opens. Sign in **as the budget inbox account** (not your personal one); Google warns "Google hasn't verified this app" → **Continue**, then approve `gmail.modify`. The script writes the refresh token straight into `.env` as `GMAIL_REFRESH_TOKEN` (it is never printed) and refuses, and revokes, a token for any account other than `GMAIL_ACCOUNT`. Then run `pnpm config:check` and `pnpm secrets:gitleaks`. While the app is in *Testing* the token expires after about 7 days: fine for capturing fixtures, not for sync. Redo this if you see `invalid_grant` (see RUNBOOK).
 
 ## 4. AWS account
 1. Create an AWS account (or reuse one). Turn on MFA for root; create an admin IAM Identity Center user for yourself.

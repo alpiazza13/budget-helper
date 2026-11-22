@@ -1,0 +1,12 @@
+{
+  "kind": "events",
+  "parserId": "calcio-update",
+  "events": [
+    {
+      "type": "calcio_log",
+      "text": "Yesterday 11/10, 45 minutes, rangers match, tied 1-1 against the pdogs, I\nplayed decent not great, they scored an absolute screamer to tie the game,\nwe were getting peppered all game, they also hit the crossbar on like the\nlast play of the game",
+      "sentAt": "2026-11-11T05:45:32.000Z",
+      "sentDate": "2026-11-11"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "kind": "events",
+  "parserId": "venmo",
+  "events": [
+    {
+      "type": "venmo_payment",
+      "direction": "received",
+      "counterpartyName": "Partner Name",
+      "amountCents": 30000,
+      "note": "🎉",
+      "date": "2026-10-24",
+      "envelope": {
+        "kind": "forwarded",
+        "by": "you@example.com"
+      }
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "kind": "events",
+  "parserId": "target-card-forwarded",
+  "events": [
+    {
+      "type": "card_purchase",
+      "issuer": "target",
+      "last4": "9999",
+      "amountCents": 7388,
+      "merchantRaw": "TARGET 3385 176 7103",
+      "date": "2026-11-19"
+    }
+  ]
+}

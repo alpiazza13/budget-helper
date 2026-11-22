@@ -300,6 +300,9 @@ importers:
       '@budget-helper/adapters':
         specifier: workspace:*
         version: link:../packages/adapters
+      postal-mime:
+        specifier: 4.1.1
+        version: 4.1.1
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -1166,6 +1169,10 @@ packages:
   picomatch@4.0.7:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
     engines: {node: '>=12'}
+
+  postal-mime@4.1.1:
+    resolution: {integrity: sha512-VqREo+eloOg4K7JPWQZIlJUzV8YX++LQLRIrtmBqIqoauCQjUkn79TMVk+qT20tIGeyoI7X2Aj/z2Ln0chnlGg==}
+    engines: {node: '>=20'}
 
   postcss@8.5.33:
     resolution: {integrity: sha512-RVHEU9/Pp1Fnjr/MpAJsZoADukCKhfIi15OunEYiGktIkYLkPVvC1sioWolGDS7XByMTx9m/IGbro0Js13zhnQ==}
@@ -2113,6 +2120,8 @@ snapshots:
   picocolors@1.1.1: {}
 
   picomatch@4.0.7: {}
+
+  postal-mime@4.1.1: {}
 
   postcss@8.5.33:
     dependencies:
