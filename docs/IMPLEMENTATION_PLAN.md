@@ -60,6 +60,7 @@ Stages 0–8 run **entirely locally**. AWS starts in Stage 9.
 
 ## Stage 5 — Suggestion engine and sync (CLI end-to-end)
 - Ingest filter (PARSERS.md step 1): `INGEST_SENDERS`, plus messages from `SELF_EMAILS` that are a forward of an allowlisted sender (Target, Venmo) or match `CALCIO_SUBJECT_REGEX`. Use `unwrapForwarded` to read the inner sender.
+- Venmo dedupe lookup tries the key's date ±1 day (DESIGN §8). Consider using the direct copies' `To:` address as stronger evidence of the account owner than "direct ⇒ `VENMO_DIRECT_OWNER`" (open question Q1); `MessageView` doesn't expose `to` yet.
 - `SuggesterPort` + `BedrockSuggester` (Converse API, forced tool use, zod-validated, one retry) + `FakeSuggester` (deterministic, for tests and offline dev).
 - Prompt builder: active rules + tab schema + vocab + ~50 recent rows + memory hits + event JSON. Prompts live in `packages/adapters/src/bedrock/prompts/` as versioned templates.
 - Redaction for the fallback path; the amount-appears-in-text check; the calcio notes-overlap check.

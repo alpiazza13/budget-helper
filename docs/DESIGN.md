@@ -150,9 +150,9 @@ The budget inbox receives Venmo notifications for two accounts. Owner is decided
 
 Forwarded by anyone else → owner unknown, and the suggestion is flagged `needs_review`.
 
-Counterparty class: names in `SELF_NAMES` → self; names in `PARTNER_NAMES` → partner; anyone else → friend. Whole-name match, ignoring case, accents and punctuation.
+Counterparty class: names in `SELF_NAMES` → self; names in `PARTNER_NAMES` → partner; anyone else → friend. Whole-name match, ignoring case, accents and punctuation, so **every display-name variant Venmo uses** (middle name, nickname, changed surname) must be listed; an unlisted variant is treated as a friend.
 
-**Venmo dates** are the New York date the notification was sent (for a forward, the original's, from the forwarded header). Venmo's own "Date" line isn't used: it can be a day behind New York for late-evening payments.
+**Venmo dates** are the New York date the notification was sent (for a forward, the original's, from the forwarded header). Venmo's own "Date" line isn't used: it can be a day behind New York for late-evening payments. A forward whose original date can't be read (or names a non-Eastern time zone) is `unparsed: invalid_date`; it never falls back to the forward's date.
 
 ## 8. Reimbursements and transfers
 
@@ -166,7 +166,7 @@ Rows are **net of reimbursement**: if someone pays the owner back for part of a 
 | Owner pays partner $N | mirror image: `adjust` partner's original row by −N **and** `append` to `spending` (assumption; see Q2) |
 | Friend pays partner | `adjust` partner's original row by −N (assumption; see Q2) |
 
-**Dedupe**: a self↔partner transfer usually arrives twice (once from each Venmo account). Key: `venmo:{payer}:{payee}:{amountCents}:{localDate}`. The second email is linked to the existing suggestion instead of creating a new one, even if that suggestion is already published.
+**Dedupe**: a self↔partner transfer usually arrives twice (once from each Venmo account). Key: `venmo:{payer}:{payee}:{amountCents}:{localDate}`. The second email is linked to the existing suggestion instead of creating a new one, even if that suggestion is already published. The two copies' dates come from different places (the forward header vs. the direct copy's receive time), so near midnight, or with a delivery delay, they can differ by a day: the lookup also tries the key with the date ±1 day. Linking only proposes; the user still reviews it, and same-amount transfers between the two on adjacent days are rare.
 
 **Finding the original row** happens when the suggestion is viewed, not frozen when it's created, because the original may be approved later:
 - Candidates are **published rows** in the target tab: the last ~200 rows from the sheet, filtered to dates from (payment date − 21 days) to the payment date, with price ≥ N.
