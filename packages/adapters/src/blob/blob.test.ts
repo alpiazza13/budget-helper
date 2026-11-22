@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NoSuchKey, PutObjectCommand, type GetObjectCommand } from '@aws-sdk/client-s3';
@@ -42,8 +42,18 @@ describe('FsBlobStore', () => {
     await store.put('emails/m1/body.html', new Uint8Array([1, 2, 3]));
     expect(await store.get('emails/m1/body.html')).toEqual(new Uint8Array([1, 2, 3]));
     expect(await store.get('emails/m2/body.html')).toBeUndefined();
-    // No temp files left behind.
+    // No temp files left behind; owner-only permissions.
     expect(await readdir(join(dir, 'emails', 'm1'))).toEqual(['body.html']);
+    expect((await stat(join(dir, 'emails', 'm1', 'body.html'))).mode & 0o777).toBe(0o600);
+    expect((await stat(join(dir, 'emails', 'm1'))).mode & 0o777).toBe(0o700);
+  });
+
+  it('removes the temp file when the final rename fails', async () => {
+    const store = new FsBlobStore(dir);
+    // A directory where the blob should go makes rename fail.
+    await mkdir(join(dir, 'emails', 'm3', 'body.html'), { recursive: true });
+    await expect(store.put('emails/m3/body.html', 'x')).rejects.toThrow();
+    expect(await readdir(join(dir, 'emails', 'm3'))).toEqual(['body.html']);
   });
 
   it('refuses keys that would escape its directory', async () => {

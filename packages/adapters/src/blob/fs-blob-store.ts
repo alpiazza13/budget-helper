@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import type { BlobPort } from '@budget-helper/app-services';
 import { newId } from '../ids.js';
@@ -19,11 +19,17 @@ export class FsBlobStore implements BlobPort {
 
   async put(key: string, body: Uint8Array | string): Promise<void> {
     const path = this.path(key);
-    await mkdir(dirname(path), { recursive: true });
+    // Raw emails are sensitive (DESIGN §13): owner-only directories and files.
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
     // Write then rename, so a reader never sees a half-written file.
     const tmp = `${path}.${newId()}.tmp`;
-    await writeFile(tmp, body, { mode: 0o600 });
-    await rename(tmp, path);
+    try {
+      await writeFile(tmp, body, { mode: 0o600 });
+      await rename(tmp, path);
+    } catch (e) {
+      await rm(tmp, { force: true });
+      throw e;
+    }
   }
 
   async get(key: string): Promise<Uint8Array | undefined> {
