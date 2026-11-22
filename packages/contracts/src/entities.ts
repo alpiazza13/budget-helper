@@ -89,11 +89,16 @@ export const MemoryEntry = z.strictObject({
 });
 export type MemoryEntry = z.infer<typeof MemoryEntry>;
 
+export const MAX_RULES_BYTES = 200_000;
+
 /** One version of the owner's plain-English parsing rules (F11). Version 0 means "no rules yet". */
 export const ParsingRules = z.strictObject({
   ruleset: z.literal('default'),
   version: z.number().int().min(1),
-  text: z.string().max(100_000),
+  /** Capped in UTF-8 bytes, well under DynamoDB's 400 KB item limit. */
+  text: z
+    .string()
+    .refine((s) => new TextEncoder().encode(s).length <= MAX_RULES_BYTES, `must be at most ${MAX_RULES_BYTES} bytes`),
   createdBy: z.string().min(1),
   createdAt: IsoDateTime,
   active: z.boolean(),

@@ -43,8 +43,26 @@ export class DynamoRulesRepo implements RulesRepo {
     return items.map(from);
   }
 
+  /** Newest first, a few at a time, stopping at the first active version (normally the newest). */
   async getActive(): Promise<ParsingRules | undefined> {
-    return (await this.list()).find((r) => r.active);
+    let start: Item | undefined;
+    do {
+      const out = await this.ctx.doc.send(
+        new QueryCommand({
+          TableName: this.table,
+          KeyConditionExpression: 'ruleset = :r',
+          ExpressionAttributeValues: { ':r': RULESET },
+          ScanIndexForward: false,
+          ConsistentRead: true,
+          Limit: 5,
+          ExclusiveStartKey: start,
+        }),
+      );
+      const active = (out.Items ?? []).map(from).find((r) => r.active);
+      if (active) return active;
+      start = out.LastEvaluatedKey;
+    } while (start);
+    return undefined;
   }
 
   async getVersion(version: number): Promise<ParsingRules | undefined> {

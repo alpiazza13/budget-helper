@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AppliedMigration, MemoryEntry, MemoryKey, User } from './entities.js';
+import { AppliedMigration, MAX_RULES_BYTES, MemoryEntry, MemoryKey, ParsingRules, User } from './entities.js';
 
 const AT = '2026-11-22T15:00:00.000Z';
 
@@ -39,6 +39,15 @@ describe('timestamps', () => {
     expect(User.safeParse({ ...base, createdAt: '2026-11-22T10:00:00.000Z' }).success).toBe(true);
     expect(User.safeParse({ ...base, createdAt: '2026-11-22T10:00:00Z' }).success).toBe(false);
     expect(User.safeParse({ ...base, createdAt: '2026-11-22T10:00:00.5Z' }).success).toBe(false);
+  });
+});
+
+describe('ParsingRules', () => {
+  it('caps the text in UTF-8 bytes, not characters', () => {
+    const base = { ruleset: 'default', version: 1, createdBy: 'cli', createdAt: AT, active: true };
+    expect(ParsingRules.safeParse({ ...base, text: 'a'.repeat(MAX_RULES_BYTES) }).success).toBe(true);
+    // 4-byte characters: under the limit in characters, over it in bytes.
+    expect(ParsingRules.safeParse({ ...base, text: '😀'.repeat(MAX_RULES_BYTES / 2) }).success).toBe(false);
   });
 });
 
