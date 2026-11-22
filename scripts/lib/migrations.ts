@@ -1,0 +1,127 @@
+/**
+ * Data migrations (ADR-0015). A migration is `scripts/migrations/NNNN-kebab-name.ts` whose default export is
+ * `{ description, up(context) }`. `pnpm migrate` runs, in id order, every migration not yet recorded as
+ * `migration#<id>` in Meta, recording each one right after it succeeds, and stops at the first failure.
+ *
+ * Migrations must be idempotent: a crash between `up()` finishing and the record being written re-runs it.
+ */
+import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { Clock, Lease, LockPort, MetaRepo } from '@budget-helper/app-services';
+import type { DynamoContext, Repos } from '@budget-helper/adapters';
+
+export interface MigrationContext {
+  /** Raw document client + table names, for scans and bulk rewrites. */
+  ctx: DynamoContext;
+  repos: Repos;
+  /** Progress output. Never log item contents (CLAUDE.md rule 8): counts and ids only. */
+  log: (message: string) => void;
+}
+
+export interface Migration {
+  description: string;
+  up(context: MigrationContext): Promise<void>;
+}
+
+export interface MigrationFile {
+  id: string;
+  path: string;
+}
+
+const FILE = /^(\d{4})-([a-z0-9]+(?:-[a-z0-9]+)*)\.ts$/;
+
+/** Migration files in `dir`, sorted by id. Rejects misnamed `.ts` files and duplicate numbers. */
+export async function discoverMigrations(dir: string): Promise<MigrationFile[]> {
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw e;
+  }
+  const files: MigrationFile[] = [];
+  const numbers = new Map<string, string>();
+  for (const name of names.sort()) {
+    if (!name.endsWith('.ts') || name.endsWith('.test.ts')) continue;
+    const m = FILE.exec(name);
+    if (!m?.[1]) throw new Error(`${name}: migration files must be named NNNN-kebab-name.ts`);
+    const other = numbers.get(m[1]);
+    if (other) throw new Error(`${name} and ${other} share the number ${m[1]}`);
+    numbers.set(m[1], name);
+    files.push({ id: name.slice(0, -'.ts'.length), path: join(dir, name) });
+  }
+  return files;
+}
+
+export async function loadMigration(file: MigrationFile): Promise<Migration> {
+  const mod = (await import(pathToFileURL(file.path).href)) as { default?: Partial<Migration> };
+  const m = mod.default;
+  if (typeof m?.description !== 'string' || typeof m.up !== 'function') {
+    throw new Error(`${file.id}: default export must be { description: string, up(context) }`);
+  }
+  return m as Migration;
+}
+
+export interface RunOptions {
+  files: MigrationFile[];
+  load: (file: MigrationFile) => Promise<Migration>;
+  meta: Pick<MetaRepo, 'listMigrations' | 'recordMigration'>;
+  lock: LockPort;
+  clock: Clock;
+  context: Omit<MigrationContext, 'log'>;
+  log: (message: string) => void;
+  dryRun?: boolean;
+}
+
+export interface RunResult {
+  applied: string[];
+  pending: string[];
+  /** Recorded in Meta but with no file: probably a branch mismatch. Reported, not fatal. */
+  unknownRecorded: string[];
+}
+
+/** A migration can run for a while (bulk rewrites); the lease is renewed before each one. */
+export const MIGRATE_LOCK_TTL_MS = 15 * 60 * 1000;
+
+export class MigrationLockedError extends Error {
+  override readonly name = 'MigrationLockedError';
+  constructor() {
+    super('another `pnpm migrate` is running (lock#migrate is held); retry later or `pnpm meta:unlock migrate`');
+  }
+}
+
+export async function runMigrations(opts: RunOptions): Promise<RunResult> {
+  let lease: Lease | undefined = await opts.lock.acquire('migrate', MIGRATE_LOCK_TTL_MS);
+  if (!lease) throw new MigrationLockedError();
+  try {
+    const recorded = new Set((await opts.meta.listMigrations()).map((m) => m.id));
+    const fileIds = new Set(opts.files.map((f) => f.id));
+    const pendingFiles = opts.files.filter((f) => !recorded.has(f.id));
+    const result: RunResult = {
+      applied: [],
+      pending: pendingFiles.map((f) => f.id),
+      unknownRecorded: [...recorded].filter((id) => !fileIds.has(id)).sort(),
+    };
+    if (opts.dryRun) return result;
+
+    for (const file of pendingFiles) {
+      lease = await opts.lock.renew(lease, MIGRATE_LOCK_TTL_MS);
+      if (!lease) throw new Error('lost lock#migrate (expired and taken); stopping');
+      const migration = await opts.load(file);
+      opts.log(`→ ${file.id}: ${migration.description}`);
+      await migration.up({
+        ...opts.context,
+        log: (m) => {
+          opts.log(`  ${m}`);
+        },
+      });
+      await opts.meta.recordMigration({ id: file.id, appliedAt: opts.clock.now().toISOString() });
+      result.applied.push(file.id);
+    }
+    result.pending = result.pending.filter((id) => !result.applied.includes(id));
+    return result;
+  } finally {
+    if (lease) await opts.lock.release(lease);
+  }
+}

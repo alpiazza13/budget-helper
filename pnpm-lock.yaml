@@ -312,6 +312,12 @@ importers:
       '@budget-helper/adapters':
         specifier: workspace:*
         version: link:../packages/adapters
+      '@budget-helper/app-services':
+        specifier: workspace:*
+        version: link:../packages/app-services
+      '@budget-helper/contracts':
+        specifier: workspace:*
+        version: link:../packages/contracts
       postal-mime:
         specifier: 4.1.1
         version: 4.1.1

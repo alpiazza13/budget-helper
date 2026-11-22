@@ -20,7 +20,14 @@
     "hooks:install": "lefthook install",
     "gmail:authorize": "tsx scripts/gmail-authorize.ts",
     "fixtures:capture": "tsx scripts/fixtures-capture.ts",
-    "fixtures:scrub": "tsx scripts/fixtures-scrub.ts"
+    "fixtures:scrub": "tsx scripts/fixtures-scrub.ts",
+    "db:create-tables": "tsx scripts/create-local-tables.ts",
+    "db:reset": "tsx scripts/db-reset.ts",
+    "migrate": "tsx scripts/migrate.ts",
+    "meta:unlock": "tsx scripts/meta-unlock.ts",
+    "users:add": "tsx scripts/users.ts add",
+    "users:list": "tsx scripts/users.ts list",
+    "users:remove": "tsx scripts/users.ts remove"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
