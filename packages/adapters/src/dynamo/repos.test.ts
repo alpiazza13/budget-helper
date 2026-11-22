@@ -1,5 +1,5 @@
 // Integration tests against DynamoDB Local (see testing.ts for skip/required behavior).
-import { AlreadyExistsError, VersionConflictError } from '@budget-helper/app-services';
+import { AlreadyExistsError, NotFoundError, VersionConflictError } from '@budget-helper/app-services';
 import { PutCommand } from '@aws-sdk/lib-dynamodb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { newId } from '../ids.js';
@@ -53,9 +53,14 @@ describe.skipIf(!available)('DynamoDB repositories (DynamoDB Local)', () => {
       expect(await repos.emails.exists('missing')).toBe(false);
       expect(await repos.emails.get(e2.messageId)).toEqual(e2);
 
-      await repos.emails.update({ ...e1, dismissedAt: '2026-11-22T10:00:00.000Z' });
-      expect((await repos.emails.get(e1.messageId))?.dismissedAt).toBe('2026-11-22T10:00:00.000Z');
-      await expect(repos.emails.update(makeEmail())).rejects.toBeInstanceOf(VersionConflictError);
+      const dismissed = await repos.emails.update({ ...e1, dismissedAt: '2026-11-22T10:00:00.000Z' }, 0);
+      expect(dismissed.version).toBe(1);
+      expect(await repos.emails.get(e1.messageId)).toEqual(dismissed);
+      // A writer that read version 0 (e.g. trash racing dismiss) loses instead of overwriting dismissedAt.
+      await expect(repos.emails.update({ ...e1, trashedAt: '2026-11-22T10:00:01.000Z' }, 0)).rejects.toBeInstanceOf(
+        VersionConflictError,
+      );
+      await expect(repos.emails.update(makeEmail(), 0)).rejects.toBeInstanceOf(NotFoundError);
 
       const first = await repos.emails.listByDisposition('unparsed', { limit: 2 });
       expect(first.items.map((e) => e.internalDate)).toEqual([3000, 2000]);
@@ -93,7 +98,7 @@ describe.skipIf(!available)('DynamoDB repositories (DynamoDB Local)', () => {
 
       // A stale version, and an update of a suggestion that was never created.
       await expect(repos.suggestions.update(stored, 1)).rejects.toBeInstanceOf(VersionConflictError);
-      await expect(repos.suggestions.update(makeSuggestion(), 0)).rejects.toBeInstanceOf(VersionConflictError);
+      await expect(repos.suggestions.update(makeSuggestion(), 0)).rejects.toBeInstanceOf(NotFoundError);
     });
 
     it('lists by status newest first, with paging', async () => {

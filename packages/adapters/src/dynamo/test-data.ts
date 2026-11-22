@@ -37,6 +37,7 @@ export function makeEmail(overrides: Partial<SourceEmail> = {}): SourceEmail {
     internalDate: 1_763_650_800_000,
     disposition: 'suggested',
     suggestionIds: [],
+    version: 0,
     ingestedAt: '2026-11-20T15:00:00.000Z',
     ...overrides,
   };

@@ -40,6 +40,14 @@ export class VersionConflictError extends Error {
   }
 }
 
+/** An update targeted an item that isn't stored. */
+export class NotFoundError extends Error {
+  override readonly name = 'NotFoundError';
+  constructor(readonly entity: string) {
+    super(`${entity} not found`);
+  }
+}
+
 /** A create found an item with the same key already stored. */
 export class AlreadyExistsError extends Error {
   override readonly name = 'AlreadyExistsError';
@@ -62,8 +70,12 @@ export interface EmailsRepo {
   exists(messageId: string): Promise<boolean>;
   /** @throws AlreadyExistsError if the message is already stored (idempotent ingest relies on this). */
   create(email: SourceEmail): Promise<void>;
-  /** Replace an existing email. @throws VersionConflictError if it isn't stored. */
-  update(email: SourceEmail): Promise<void>;
+  /**
+   * Store `next` only if the stored `version` still equals `expectedVersion`; the stored version becomes
+   * `expectedVersion + 1` and the stored email is returned.
+   * @throws VersionConflictError if it changed, NotFoundError if it isn't stored.
+   */
+  update(next: SourceEmail, expectedVersion: number): Promise<SourceEmail>;
   /** Newest `internalDate` first. */
   listByDisposition(disposition: EmailDisposition, page?: PageRequest): Promise<Page<SourceEmail>>;
 }
@@ -75,7 +87,7 @@ export interface SuggestionsRepo {
   /**
    * Store `next` only if the stored `version` still equals `expectedVersion`. The stored version becomes
    * `expectedVersion + 1` (whatever `next.version` says); the stored suggestion is returned.
-   * @throws VersionConflictError
+   * @throws VersionConflictError if it changed, NotFoundError if it isn't stored.
    */
   update(next: Suggestion, expectedVersion: number): Promise<Suggestion>;
   /** Newest `createdAt` first. */

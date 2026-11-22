@@ -1,14 +1,9 @@
 import { EmailDisposition, SourceEmail } from '@budget-helper/contracts';
-import {
-  AlreadyExistsError,
-  VersionConflictError,
-  type EmailsRepo,
-  type Page,
-  type PageRequest,
-} from '@budget-helper/app-services';
+import { AlreadyExistsError, type EmailsRepo, type Page, type PageRequest } from '@budget-helper/app-services';
 import { GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoContext } from './context.js';
 import { decodeCursor, encodeCursor, fromItem, isConditionFailure, pageSize, toItem } from './item.js';
+import { versionedPut } from './versioned-put.js';
 
 export const EMAILS_SCHEMA_VERSION = 1;
 
@@ -56,19 +51,10 @@ export class DynamoEmailsRepo implements EmailsRepo {
     }
   }
 
-  async update(email: SourceEmail): Promise<void> {
-    try {
-      await this.ctx.doc.send(
-        new PutCommand({
-          TableName: this.table,
-          Item: to(email),
-          ConditionExpression: 'attribute_exists(messageId)',
-        }),
-      );
-    } catch (e) {
-      if (isConditionFailure(e)) throw new VersionConflictError('SourceEmail');
-      throw e;
-    }
+  async update(next: SourceEmail, expectedVersion: number): Promise<SourceEmail> {
+    const stored: SourceEmail = { ...next, version: expectedVersion + 1 };
+    await versionedPut(this.ctx, this.table, 'SourceEmail', 'messageId', to(stored), expectedVersion);
+    return stored;
   }
 
   async listByDisposition(disposition: EmailDisposition, page: PageRequest = {}): Promise<Page<SourceEmail>> {

@@ -50,6 +50,8 @@ export const SourceEmail = z.strictObject({
   parserId: z.string().min(1).optional(),
   disposition: EmailDisposition,
   suggestionIds: z.array(Ulid),
+  /** Optimistic-concurrency version: sync, dismiss and trash may all update one email. Starts at 0. */
+  version: z.number().int().min(0),
   trashedAt: IsoDateTime.optional(),
   dismissedAt: IsoDateTime.optional(),
   ingestedAt: IsoDateTime,
