@@ -1,8 +1,11 @@
 // Vitest `globalSetup` (vitest.config.ts): runs once per run. Prints the notice for skipped DynamoDB integration tests,
 // because Vitest hides console output from skipped files, so packages/adapters/src/dynamo/testing.ts can't print it.
 // `DYNAMODB_TESTS=required` (CI) makes those files fail instead; that check lives in testing.ts.
+import { testDynamoEndpoint } from '@budget-helper/adapters';
+
 export default async function setup(): Promise<void> {
-  const endpoint = process.env.DYNAMODB_TEST_ENDPOINT ?? 'http://localhost:8000';
+  // Same localhost-only check as the tests: never probe a remote URL.
+  const endpoint = testDynamoEndpoint();
   try {
     await fetch(endpoint, { signal: AbortSignal.timeout(1500) });
   } catch {

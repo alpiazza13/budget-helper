@@ -13,21 +13,32 @@ import { createTables, deleteTables } from './admin.js';
 import type { DynamoContext } from './context.js';
 import { tableNames } from './tables.js';
 
-const ENDPOINT = process.env.DYNAMODB_TEST_ENDPOINT ?? 'http://localhost:8000';
+/*
+ * Exported from the package root so scripts' tests can use it (deep workspace imports are banned by lint). It has no
+ * side effects at import time: the env is read only when a function is called, so importing it from app code is
+ * harmless.
+ */
+
+/** The test endpoint; throws unless it is on this machine. */
+export function testDynamoEndpoint(): string {
+  const endpoint = process.env.DYNAMODB_TEST_ENDPOINT ?? 'http://localhost:8000';
+  if (!isLocalEndpoint(endpoint)) throw new Error('DYNAMODB_TEST_ENDPOINT must be a localhost URL');
+  return endpoint;
+}
 
 /** True if DynamoDB Local answers. Throws if it doesn't and `DYNAMODB_TESTS=required`. */
 export async function localDynamoAvailable(): Promise<boolean> {
-  if (!isLocalEndpoint(ENDPOINT)) throw new Error('DYNAMODB_TEST_ENDPOINT must be a localhost URL');
+  const endpoint = testDynamoEndpoint();
   let up: boolean;
   try {
     // Any HTTP response means the server is up (DynamoDB Local answers a bare GET with 400).
-    await fetch(ENDPOINT, { signal: AbortSignal.timeout(1500) });
+    await fetch(endpoint, { signal: AbortSignal.timeout(1500) });
     up = true;
   } catch {
     up = false;
   }
   if (!up && process.env.DYNAMODB_TESTS === 'required') {
-    throw new Error(`DynamoDB Local is not reachable at ${ENDPOINT} and DYNAMODB_TESTS=required`);
+    throw new Error(`DynamoDB Local is not reachable at ${endpoint} and DYNAMODB_TESTS=required`);
   }
   // The "skipped" notice is printed once per run by scripts/vitest-global-setup.ts.
   return up;
@@ -41,7 +52,7 @@ export interface TestTables {
 
 /** Create a fresh set of the app's tables under a random prefix. Call `drop()` in `afterAll`. */
 export async function createTestTables(): Promise<TestTables> {
-  const client = createDynamoClient({ region: 'us-east-1', endpoint: ENDPOINT });
+  const client = createDynamoClient({ region: 'us-east-1', endpoint: testDynamoEndpoint() });
   const prefix = `bhtest-${newId().toLowerCase()}-`;
   await createTables(client, prefix);
   return {
@@ -53,5 +64,3 @@ export async function createTestTables(): Promise<TestTables> {
     },
   };
 }
-
-export const testDynamoEndpoint = ENDPOINT;
