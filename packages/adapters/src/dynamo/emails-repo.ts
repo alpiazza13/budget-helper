@@ -1,11 +1,19 @@
 import { EmailDisposition, SourceEmail } from '@budget-helper/contracts';
 import { AlreadyExistsError, type EmailsRepo, type Page, type PageRequest } from '@budget-helper/app-services';
 import { GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { z } from 'zod';
 import type { DynamoContext } from './context.js';
 import { decodeCursor, encodeCursor, fromItem, isConditionFailure, pageSize, toItem } from './item.js';
 import { versionedPut } from './versioned-put.js';
 
 export const EMAILS_SCHEMA_VERSION = 1;
+
+/** `LastEvaluatedKey` of the byDisposition index: table key + index key. */
+const ByDispositionCursor = z.strictObject({
+  messageId: z.string().min(1),
+  disposition: EmailDisposition,
+  internalDate: z.number().int(),
+});
 
 const from = (item: Record<string, unknown>) => fromItem('SourceEmails', SourceEmail, EMAILS_SCHEMA_VERSION, item);
 const to = (email: SourceEmail) => toItem('SourceEmails', SourceEmail, EMAILS_SCHEMA_VERSION, email);
@@ -66,7 +74,7 @@ export class DynamoEmailsRepo implements EmailsRepo {
         ExpressionAttributeValues: { ':d': EmailDisposition.parse(disposition) },
         ScanIndexForward: false,
         Limit: pageSize(page.limit),
-        ExclusiveStartKey: decodeCursor(page.cursor),
+        ExclusiveStartKey: decodeCursor(page.cursor, ByDispositionCursor),
       }),
     );
     const cursor = encodeCursor(out.LastEvaluatedKey);

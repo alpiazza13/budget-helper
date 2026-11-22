@@ -71,15 +71,21 @@ export function encodeCursor(key: Item | undefined): string | undefined {
   return key ? Buffer.from(JSON.stringify(key)).toString('base64url') : undefined;
 }
 
-export function decodeCursor(cursor: string | undefined): Item | undefined {
+/**
+ * Decode a cursor and check it against the index's key shape (`shape`), so a tampered cursor from an API client is
+ * an `InvalidCursorError` (a 400) rather than a DynamoDB `ValidationException`.
+ */
+export function decodeCursor(cursor: string | undefined, shape: z.ZodType<Item>): Item | undefined {
   if (cursor === undefined) return undefined;
+  let value: unknown;
   try {
-    const value: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
-    if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value as Item;
+    value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
   } catch {
-    // fall through
+    throw new InvalidCursorError();
   }
-  throw new InvalidCursorError();
+  const result = shape.safeParse(value);
+  if (!result.success) throw new InvalidCursorError();
+  return result.data;
 }
 
 export class InvalidCursorError extends Error {

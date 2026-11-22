@@ -43,12 +43,17 @@ describe('toItem / fromItem', () => {
 });
 
 describe('cursors and paging', () => {
-  it('round-trips a cursor and rejects garbage', () => {
+  it('round-trips a cursor and rejects garbage or the wrong key shape', () => {
+    const Shape = z.strictObject({ id: z.string(), status: z.string(), createdAt: z.string() });
     const key = { id: 'x', status: 'pending', createdAt: '2026-01-01T00:00:00.000Z' };
-    expect(decodeCursor(encodeCursor(key))).toEqual(key);
+    const encode = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
+    expect(decodeCursor(encodeCursor(key), Shape)).toEqual(key);
+    expect(decodeCursor(undefined, Shape)).toBeUndefined();
     expect(encodeCursor(undefined)).toBeUndefined();
-    expect(() => decodeCursor('not json')).toThrow(InvalidCursorError);
-    expect(() => decodeCursor(Buffer.from('[1]').toString('base64url'))).toThrow(InvalidCursorError);
+    expect(() => decodeCursor('not json', Shape)).toThrow(InvalidCursorError);
+    expect(() => decodeCursor(encode([1]), Shape)).toThrow(InvalidCursorError);
+    expect(() => decodeCursor(encode({ id: 'x' }), Shape)).toThrow(InvalidCursorError);
+    expect(() => decodeCursor(encode({ ...key, extra: { S: 'x' } }), Shape)).toThrow(InvalidCursorError);
   });
 
   it('clamps page sizes', () => {

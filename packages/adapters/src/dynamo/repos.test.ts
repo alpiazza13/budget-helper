@@ -4,7 +4,7 @@ import { PutCommand } from '@aws-sdk/lib-dynamodb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { newId } from '../ids.js';
 import { createRepos, type Repos } from '../persistence.js';
-import { SchemaVersionError } from './item.js';
+import { InvalidCursorError, SchemaVersionError } from './item.js';
 import { makeEmail, makeSuggestion } from './test-data.js';
 import { createTestTables, localDynamoAvailable, type TestTables } from './testing.js';
 
@@ -67,6 +67,12 @@ describe.skipIf(!available)('DynamoDB repositories (DynamoDB Local)', () => {
       expect(first.cursor).toBeDefined();
       const second = await repos.emails.listByDisposition('unparsed', { limit: 2, cursor: first.cursor });
       expect(second.items.map((e) => e.internalDate)).toEqual([1000]);
+
+      // A suggestions cursor (or a tampered one) is refused before reaching DynamoDB.
+      const tampered = Buffer.from(JSON.stringify({ messageId: 'x' })).toString('base64url');
+      await expect(repos.emails.listByDisposition('unparsed', { cursor: tampered })).rejects.toBeInstanceOf(
+        InvalidCursorError,
+      );
     });
   });
 

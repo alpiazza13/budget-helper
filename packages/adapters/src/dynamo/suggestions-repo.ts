@@ -1,11 +1,15 @@
 import { Suggestion, SuggestionStatus } from '@budget-helper/contracts';
 import { AlreadyExistsError, type Page, type PageRequest, type SuggestionsRepo } from '@budget-helper/app-services';
 import { GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { z } from 'zod';
 import type { DynamoContext } from './context.js';
 import { decodeCursor, encodeCursor, fromItem, isConditionFailure, pageSize, toItem, type Item } from './item.js';
 import { versionedPut } from './versioned-put.js';
 
 export const SUGGESTIONS_SCHEMA_VERSION = 1;
+
+/** `LastEvaluatedKey` of the byStatus index: table key + index key. */
+const ByStatusCursor = z.strictObject({ id: z.string().min(1), status: SuggestionStatus, createdAt: z.string() });
 
 const from = (item: Item) => fromItem('Suggestions', Suggestion, SUGGESTIONS_SCHEMA_VERSION, item);
 const to = (s: Suggestion) => toItem('Suggestions', Suggestion, SUGGESTIONS_SCHEMA_VERSION, s);
@@ -53,7 +57,7 @@ export class DynamoSuggestionsRepo implements SuggestionsRepo {
         ExpressionAttributeValues: { ':s': SuggestionStatus.parse(status) },
         ScanIndexForward: false,
         Limit: pageSize(page.limit),
-        ExclusiveStartKey: decodeCursor(page.cursor),
+        ExclusiveStartKey: decodeCursor(page.cursor, ByStatusCursor),
       }),
     );
     const cursor = encodeCursor(out.LastEvaluatedKey);

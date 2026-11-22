@@ -15,7 +15,10 @@ export class DynamoUsersRepo implements UsersRepo {
 
   async get(email: string): Promise<User | undefined> {
     const key = UserEmail.parse(email);
-    const out = await this.ctx.doc.send(new GetCommand({ TableName: this.table, Key: { email: key } }));
+    // Consistent: the per-request allowlist check must see a removal immediately (DESIGN §13).
+    const out = await this.ctx.doc.send(
+      new GetCommand({ TableName: this.table, Key: { email: key }, ConsistentRead: true }),
+    );
     return out.Item ? fromItem('Users', User, USERS_SCHEMA_VERSION, out.Item) : undefined;
   }
 
