@@ -17,6 +17,11 @@ export interface MigrationContext {
   repos: Repos;
   /** Progress output. Never log item contents (CLAUDE.md rule 8): counts and ids only. */
   log: (message: string) => void;
+  /**
+   * Extend `lock#migrate` by another MIGRATE_LOCK_TTL_MS. A migration that may run longer than that (e.g. a big scan)
+   * calls it every few minutes. Throws if the lock was lost, so the migration stops instead of overlapping a new run.
+   */
+  renewLock: () => Promise<void>;
 }
 
 export interface Migration {
@@ -69,7 +74,7 @@ export interface RunOptions {
   meta: Pick<MetaRepo, 'listMigrations' | 'recordMigration'>;
   lock: LockPort;
   clock: Clock;
-  context: Omit<MigrationContext, 'log'>;
+  context: Omit<MigrationContext, 'log' | 'renewLock'>;
   log: (message: string) => void;
   dryRun?: boolean;
 }
@@ -91,9 +96,22 @@ export class MigrationLockedError extends Error {
   }
 }
 
+export class MigrationLockLostError extends Error {
+  override readonly name = 'MigrationLockLostError';
+  constructor() {
+    super('lost lock#migrate (expired and taken by another run); stopping');
+  }
+}
+
 export async function runMigrations(opts: RunOptions): Promise<RunResult> {
-  let lease: Lease | undefined = await opts.lock.acquire('migrate', MIGRATE_LOCK_TTL_MS);
-  if (!lease) throw new MigrationLockedError();
+  const acquired = await opts.lock.acquire('migrate', MIGRATE_LOCK_TTL_MS);
+  if (!acquired) throw new MigrationLockedError();
+  // Held in an object: renewLock (also called from inside migrations) clears it when the lease is lost.
+  const held: { lease: Lease | undefined } = { lease: acquired };
+  const renewLock = async () => {
+    held.lease = held.lease && (await opts.lock.renew(held.lease, MIGRATE_LOCK_TTL_MS));
+    if (!held.lease) throw new MigrationLockLostError();
+  };
   try {
     const recorded = new Set((await opts.meta.listMigrations()).map((m) => m.id));
     const fileIds = new Set(opts.files.map((f) => f.id));
@@ -106,8 +124,7 @@ export async function runMigrations(opts: RunOptions): Promise<RunResult> {
     if (opts.dryRun) return result;
 
     for (const file of pendingFiles) {
-      lease = await opts.lock.renew(lease, MIGRATE_LOCK_TTL_MS);
-      if (!lease) throw new Error('lost lock#migrate (expired and taken); stopping');
+      await renewLock();
       const migration = await opts.load(file);
       opts.log(`→ ${file.id}: ${migration.description}`);
       await migration.up({
@@ -115,13 +132,16 @@ export async function runMigrations(opts: RunOptions): Promise<RunResult> {
         log: (m) => {
           opts.log(`  ${m}`);
         },
+        renewLock,
       });
+      // Don't record a migration whose run may have overlapped another.
+      await renewLock();
       await opts.meta.recordMigration({ id: file.id, appliedAt: opts.clock.now().toISOString() });
       result.applied.push(file.id);
     }
     result.pending = result.pending.filter((id) => !result.applied.includes(id));
     return result;
   } finally {
-    if (lease) await opts.lock.release(lease);
+    if (held.lease) await opts.lock.release(held.lease);
   }
 }

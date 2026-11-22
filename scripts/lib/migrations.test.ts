@@ -5,6 +5,7 @@ import { createRepos, createTestTables, localDynamoAvailable, type TestTables } 
 import type { Clock } from '@budget-helper/app-services';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  MigrationLockLostError,
   MigrationLockedError,
   discoverMigrations,
   loadMigration,
@@ -136,6 +137,26 @@ describe.skipIf(!available)('runMigrations (DynamoDB Local)', () => {
     expect(ids).not.toContain('0003-fails');
     // 0002-b was recorded by the previous test and has no file in this set.
     expect((await s.run(true)).unknownRecorded).toEqual(['0002-b']);
+  });
+
+  it('stops without recording when the lock is lost mid-migration', async () => {
+    const s = setup({
+      '0010-long': {
+        description: 'long',
+        up: async ({ renewLock }) => {
+          await renewLock(); // still ours: fine
+          // Simulate expiry + another run taking over.
+          await s.repos.lock.forceRelease('migrate');
+          await s.repos.lock.acquire('migrate', 60_000);
+          await renewLock();
+        },
+      },
+    });
+    await expect(s.run()).rejects.toBeInstanceOf(MigrationLockLostError);
+    expect((await s.repos.meta.listMigrations()).map((m) => m.id)).not.toContain('0010-long');
+    // The other run's lease is left alone.
+    expect(await s.repos.lock.acquire('migrate', 1000)).toBeUndefined();
+    await s.repos.lock.forceRelease('migrate');
   });
 
   it('refuses to run while another run holds the lock', async () => {
