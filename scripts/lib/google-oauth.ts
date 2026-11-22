@@ -8,6 +8,7 @@ import { createHash, randomBytes } from 'node:crypto';
 export const GMAIL_MODIFY_SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -94,6 +95,16 @@ export async function exchangeCode(
     throw new GoogleOAuthError('token response is missing the access or refresh token');
   }
   return { accessToken: obj.access_token, refreshToken: obj.refresh_token };
+}
+
+/** Revoke a token (and the grant behind it). Throws `GoogleOAuthError` with the HTTP status on failure. */
+export async function revokeToken(token: string, fetchFn: FetchLike = fetch): Promise<void> {
+  const res = await fetchFn(REVOKE_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ token }).toString(),
+  });
+  if (!res.ok) throw new GoogleOAuthError(`revoke failed: http_${res.status}`);
 }
 
 /** Get a short-lived access token from a refresh token. */

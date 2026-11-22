@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { setEnvValue } from './env-file.js';
 import { getRawMessage, listMessageIds } from './gmail-read.js';
-import { buildAuthUrl, exchangeCode, pkcePair, refreshAccessToken, type FetchLike } from './google-oauth.js';
+import {
+  buildAuthUrl,
+  exchangeCode,
+  pkcePair,
+  refreshAccessToken,
+  revokeToken,
+  type FetchLike,
+} from './google-oauth.js';
 
 interface Call {
   url: string;
@@ -47,6 +54,14 @@ describe('google-oauth', () => {
     ).resolves.toEqual({ accessToken: 'at1', refreshToken: 'rt1' });
     await expect(refreshAccessToken(client, 'rt1', fetchFn)).resolves.toBe('at2');
     expect(new URLSearchParams(calls[1]?.init?.body as string).get('grant_type')).toBe('refresh_token');
+  });
+
+  it('revokes a token, reporting only the status on failure', async () => {
+    const { fetchFn, calls } = fakeFetch([{ body: {} }, { status: 400, body: { error: 'invalid_token' } }]);
+    await expect(revokeToken('rt1', fetchFn)).resolves.toBeUndefined();
+    expect(calls[0]?.url).toBe('https://oauth2.googleapis.com/revoke');
+    expect(new URLSearchParams(calls[0]?.init?.body as string).get('token')).toBe('rt1');
+    await expect(revokeToken('rt1', fetchFn)).rejects.toThrow(/^revoke failed: http_400$/);
   });
 
   it('reports only the error code, never the response body', async () => {
