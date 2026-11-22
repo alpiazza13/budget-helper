@@ -56,6 +56,10 @@ Commands for later stages (DB, sync, users, fixtures, e2e, eval) appear as those
 - **Not scanned**: the private config extends gitleaks' default config, so its global path allowlist (lockfiles, images such as `.svg`, …) also applies to the private rules. Don't put private values in those files.
 - CI runs the same scan over the full history, building the private rules from the `PRIVATE_TERMS` repo secret (see SETUP §5), and prints only rule/file/line/commit.
 
+## Working with Claude Code
+- `/implement <what>` runs the whole workflow for a stage, feature or bug fix (`.claude/skills/implement/SKILL.md`). `<what>` is free text, e.g. `/implement stage 2`, `/implement the feature in docs/features/zelle.md`, `/implement fix: venmo dates are off by a day`. It reads the docs, checks prerequisites, and proposes a plan (for a bug: reproduces it with a failing test first), then waits for your approval. After that it implements on a branch, runs the checks and the `reviewer` agent, opens a PR, lists how to verify, and offers a commit-by-commit walkthrough. Saying "let's do stage 2" without the slash also triggers it.
+- The `reviewer` agent (`.claude/agents/reviewer.md`) can also be run on its own on any branch.
+
 ## Signing in locally
 Use the real Google login (the web OAuth client has the localhost redirect URI). Your email must be in the Users table (`pnpm users:add`). Swagger UI for the API is at http://localhost:5173/api/docs.
 

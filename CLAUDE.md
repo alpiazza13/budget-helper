@@ -21,7 +21,8 @@ Read [docs/DESIGN.md](docs/DESIGN.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTU
 - Add a line to `CHANGELOG.md`.
 
 ## Git workflow
-- One branch per stage or feature: `stage_or_feature-<n>-<short-name>` (e.g. `stage-0-scaffold`), created from an up-to-date `main`.
+- One branch per stage, feature or bug fix, created from an up-to-date `main`: `stage-<n>-<short-name>` (e.g. `stage-0-scaffold`), `feature-<n>-<short-name>`, or `fix-<short-name>`.
+- Use the `/implement` skill (`.claude/skills/implement/SKILL.md`) for stages, features and bug fixes: it encodes this workflow, including plan approval and the reviewer agent.
 - Small commits with conventional messages; never commit directly to `main`.
 - At the end of a stage: all checks green, docs + CHANGELOG updated, then open a PR (`gh pr create`) summarizing what was built and any deviations from the docs.
 - Never force-push, rewrite history, or merge without the owner's approval.
