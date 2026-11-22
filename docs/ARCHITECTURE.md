@@ -123,7 +123,7 @@ export const TABS = {
 } as const;
 ```
 
-**Two row schemas per tab.** Rows the app writes use the strict schema (an approval needs every field the app fills). Rows read back from the sheet may have been typed by hand with blank cells, so reads use the lenient schema: a dinner row with no Category must still show up as a reimbursement candidate. Date, Description (spending), Duration (calcio) and Price are required in both. Schemas live in `packages/contracts/src/rows.ts`.
+**Two row schemas per tab.** Rows the app writes use the strict schema (an approval needs every field the app fills). Rows read back from the sheet may have been typed by hand with blank cells, so reads use the lenient schema: a dinner row with no Category must still show up as a reimbursement candidate. Date, Description (spending), Duration (calcio) and Price are required in both. Text written by the app is capped at 500 characters per cell; text read from the sheet has no cap, so a long hand-typed description isn't silently dropped from the candidates. Schemas live in `packages/contracts/src/rows.ts`.
 
 **Conversions** (`packages/domain/src/tabs.ts`, pure; the Sheets adapter is the only caller):
 - `rowToSheetValues(tabKey, row)` → exactly six A–F values. The date is tab-formatted text (Sheets parses it as a real date; this relies on the spreadsheet's locale being US). Price and duration are real numbers (`centsToSheetNumber`), so `SUM` totals include them. Text cells get a leading apostrophe, which Sheets stores as "plain text" rather than as part of the value, so `USER_ENTERED` never turns a description into a formula (`=…` from an email) or reinterprets `3/4`, `Mar 5` or `1-1`. A blank period is an empty cell.
