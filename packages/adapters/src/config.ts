@@ -295,3 +295,38 @@ export function loadConfig(env: RawEnv): Config {
   if (!result.success) throw new ConfigError(checkConfig(env));
   return result.data;
 }
+
+/**
+ * The keys the data CLIs (`db:*`, `migrate`, `users:*`, `meta:unlock`) need. They validate only these, so they work
+ * before Google login, Sheets or Bedrock are set up.
+ */
+export const DATA_CONFIG_KEYS = [
+  'AWS_REGION',
+  'AWS_PROFILE',
+  'DYNAMODB_ENDPOINT',
+  'TABLE_PREFIX',
+  'BLOB_STORE',
+  'BLOB_FS_DIR',
+  'BLOB_S3_BUCKET',
+] as const satisfies readonly ConfigKey[];
+type DataConfigKey = (typeof DATA_CONFIG_KEYS)[number];
+
+const dataKeySet = new Set<string>(DATA_CONFIG_KEYS);
+
+export const DataConfigSchema = z
+  .object(Object.fromEntries(DATA_CONFIG_KEYS.map((k) => [k, fields[k]])) as Pick<typeof fields, DataConfigKey>)
+  .superRefine((c, ctx) => {
+    for (const rule of conditional) {
+      if (dataKeySet.has(rule.key) && rule.when(c) && c[rule.key as DataConfigKey] === undefined) {
+        ctx.addIssue({ code: 'custom', path: [rule.key], message: rule.reason });
+      }
+    }
+  });
+export type DataConfig = z.infer<typeof DataConfigSchema>;
+
+/** Like `loadConfig`, for `DATA_CONFIG_KEYS` only. The error lists only those keys, never values. */
+export function loadDataConfig(env: RawEnv): DataConfig {
+  const result = DataConfigSchema.safeParse(normalize(env));
+  if (!result.success) throw new ConfigError(checkConfig(env).filter((s) => dataKeySet.has(s.key)));
+  return result.data;
+}

@@ -1,0 +1,214 @@
+// Integration tests against DynamoDB Local (see testing.ts for skip/required behavior).
+import { AlreadyExistsError, VersionConflictError } from '@budget-helper/app-services';
+import { PutCommand } from '@aws-sdk/lib-dynamodb';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { newId } from '../ids.js';
+import { createRepos, type Repos } from '../persistence.js';
+import { SchemaVersionError } from './item.js';
+import { makeEmail, makeSuggestion } from './test-data.js';
+import { createTestTables, localDynamoAvailable, type TestTables } from './testing.js';
+
+const available = await localDynamoAvailable();
+
+describe.skipIf(!available)('DynamoDB repositories (DynamoDB Local)', () => {
+  let t: TestTables | undefined;
+  let repos: Repos;
+
+  beforeAll(async () => {
+    t = await createTestTables();
+    repos = createRepos(t.ctx);
+  }, 60_000);
+
+  const tables = () => {
+    if (!t) throw new Error('tables not created');
+    return t;
+  };
+
+  afterAll(async () => {
+    await t?.drop();
+  }, 60_000);
+
+  describe('Users', () => {
+    it('puts, gets case-insensitively, lists and removes', async () => {
+      const createdAt = '2026-11-22T10:00:00.000Z';
+      await repos.users.put({ email: 'B@Example.com', permissions: ['read'], createdAt, addedBy: 'cli' });
+      await repos.users.put({ email: 'a@example.com', permissions: ['read', 'write'], createdAt, addedBy: 'cli' });
+      expect((await repos.users.get('b@EXAMPLE.com'))?.email).toBe('b@example.com');
+      expect((await repos.users.list()).map((u) => u.email)).toEqual(['a@example.com', 'b@example.com']);
+      expect(await repos.users.remove('A@example.com')).toBe(true);
+      expect(await repos.users.remove('a@example.com')).toBe(false);
+      expect(await repos.users.get('a@example.com')).toBeUndefined();
+    });
+  });
+
+  describe('SourceEmails', () => {
+    it('creates once, updates only existing emails, and pages by disposition newest first', async () => {
+      const e1 = makeEmail({ disposition: 'unparsed', internalDate: 1000 });
+      const e2 = makeEmail({ disposition: 'unparsed', internalDate: 3000, to: 'inbox@example.com' });
+      const e3 = makeEmail({ disposition: 'unparsed', internalDate: 2000 });
+      for (const e of [e1, e2, e3]) await repos.emails.create(e);
+
+      await expect(repos.emails.create(e1)).rejects.toBeInstanceOf(AlreadyExistsError);
+      expect(await repos.emails.exists(e1.messageId)).toBe(true);
+      expect(await repos.emails.exists('missing')).toBe(false);
+      expect(await repos.emails.get(e2.messageId)).toEqual(e2);
+
+      await repos.emails.update({ ...e1, dismissedAt: '2026-11-22T10:00:00.000Z' });
+      expect((await repos.emails.get(e1.messageId))?.dismissedAt).toBe('2026-11-22T10:00:00.000Z');
+      await expect(repos.emails.update(makeEmail())).rejects.toBeInstanceOf(VersionConflictError);
+
+      const first = await repos.emails.listByDisposition('unparsed', { limit: 2 });
+      expect(first.items.map((e) => e.internalDate)).toEqual([3000, 2000]);
+      expect(first.cursor).toBeDefined();
+      const second = await repos.emails.listByDisposition('unparsed', { limit: 2, cursor: first.cursor });
+      expect(second.items.map((e) => e.internalDate)).toEqual([1000]);
+    });
+  });
+
+  describe('Suggestions', () => {
+    it('creates once and round-trips the full record', async () => {
+      const s = makeSuggestion({ dedupeKey: undefined, warnings: [{ code: 'needs_review', opIndex: 0 }] });
+      await repos.suggestions.create(s);
+      await expect(repos.suggestions.create(s)).rejects.toBeInstanceOf(AlreadyExistsError);
+      expect(await repos.suggestions.get(s.id)).toEqual(s);
+    });
+
+    it('applies conditional version updates: one of two concurrent writers wins', async () => {
+      const s = makeSuggestion();
+      await repos.suggestions.create(s);
+
+      const stored = await repos.suggestions.update({ ...s, confidence: 0.5 }, 0);
+      expect(stored.version).toBe(1);
+      expect((await repos.suggestions.get(s.id))?.version).toBe(1);
+
+      // Two users both loaded version 1.
+      const results = await Promise.allSettled([
+        repos.suggestions.update({ ...stored, confidence: 0.1 }, 1),
+        repos.suggestions.update({ ...stored, confidence: 0.2 }, 1),
+      ]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      const rejected = results.find((r) => r.status === 'rejected');
+      expect(rejected?.reason).toBeInstanceOf(VersionConflictError);
+      expect((await repos.suggestions.get(s.id))?.version).toBe(2);
+
+      // A stale version, and an update of a suggestion that was never created.
+      await expect(repos.suggestions.update(stored, 1)).rejects.toBeInstanceOf(VersionConflictError);
+      await expect(repos.suggestions.update(makeSuggestion(), 0)).rejects.toBeInstanceOf(VersionConflictError);
+    });
+
+    it('lists by status newest first, with paging', async () => {
+      const mk = (createdAt: string) => makeSuggestion({ status: 'publish_failed', createdAt, updatedAt: createdAt });
+      const old = mk('2026-11-01T00:00:00.000Z');
+      const mid = mk('2026-11-02T00:00:00.000Z');
+      const recent = mk('2026-11-03T00:00:00.000Z');
+      for (const s of [mid, old, recent]) await repos.suggestions.create(s);
+
+      const p1 = await repos.suggestions.listByStatus('publish_failed', { limit: 2 });
+      expect(p1.items.map((s) => s.id)).toEqual([recent.id, mid.id]);
+      const p2 = await repos.suggestions.listByStatus('publish_failed', { limit: 2, cursor: p1.cursor });
+      expect(p2.items.map((s) => s.id)).toEqual([old.id]);
+      expect(p2.cursor).toBeUndefined();
+    });
+
+    it('finds by dedupe key; suggestions without a key stay out of the index', async () => {
+      const key = `venmo:self:partner:1250:2026-11-20:${newId()}`;
+      const withKey = makeSuggestion({ kind: 'reimbursement', dedupeKey: key });
+      const withoutKey = makeSuggestion();
+      await repos.suggestions.create(withKey);
+      await repos.suggestions.create(withoutKey);
+      // The GSI is eventually consistent (instant on DynamoDB Local); see SuggestionsRepo.findByDedupeKey.
+      expect((await repos.suggestions.findByDedupeKey(key)).map((s) => s.id)).toEqual([withKey.id]);
+      expect(await repos.suggestions.findByDedupeKey('venmo:none')).toEqual([]);
+    });
+
+    it('refuses an item stored with another schemaVersion', async () => {
+      const s = makeSuggestion();
+      const { ctx } = tables();
+      await ctx.doc.send(new PutCommand({ TableName: ctx.tables.suggestions, Item: { ...s, schemaVersion: 99 } }));
+      await expect(repos.suggestions.get(s.id)).rejects.toBeInstanceOf(SchemaVersionError);
+    });
+  });
+
+  describe('Interactions', () => {
+    it('appends and lists oldest first, keeping same-millisecond actions apart', async () => {
+      const suggestionId = newId();
+      const at = '2026-11-22T10:00:00.000Z';
+      const base = { suggestionId, userEmail: 'you@example.com' };
+      const edit = { ...base, id: newId(), at, action: 'edit' as const, before: { a: 1 }, after: { a: 2 } };
+      const approve = { ...base, id: newId(), at, action: 'approve' as const };
+      const reject = { ...base, id: newId(), at: '2026-11-22T09:00:00.000Z', action: 'reject' as const, note: 'dup' };
+      for (const i of [approve, edit, reject]) await repos.interactions.append(i);
+      await expect(repos.interactions.append(edit)).rejects.toBeInstanceOf(AlreadyExistsError);
+      expect((await repos.interactions.listForSuggestion(suggestionId)).map((i) => i.action)).toEqual([
+        'reject',
+        'edit',
+        'approve',
+      ]);
+    });
+  });
+
+  describe('Memory', () => {
+    it('returns the latest entries for a key, newest first', async () => {
+      const key = `merchant#cafe ${newId()}`;
+      const row = { date: '2026-11-20', description: 'Coffee', category: 'Food', method: 'Card A', priceCents: 450 };
+      const at = (d: string) => `2026-11-${d}T10:00:00.000Z`;
+      for (const d of ['18', '20', '19']) {
+        await repos.memory.put({ key, at: at(d), tabKey: 'spending', row, suggestionId: newId() });
+      }
+      // Same millisecond, different suggestion: both kept.
+      await repos.memory.put({ key, at: at('20'), tabKey: 'spending', row, suggestionId: newId() });
+      const latest = await repos.memory.latest(key, 3);
+      expect(latest.map((m) => m.at)).toEqual([at('20'), at('20'), at('19')]);
+      expect(await repos.memory.latest('calcio-team#nobody')).toEqual([]);
+    });
+  });
+
+  describe('ParsingRules', () => {
+    it('versions rules with exactly one active version', async () => {
+      expect(await repos.rules.getActive()).toBeUndefined();
+      const createdAt = '2026-11-22T10:00:00.000Z';
+      const v1 = await repos.rules.createVersion({ text: 'rules one', createdBy: 'cli', createdAt });
+      const v2 = await repos.rules.createVersion({ text: 'rules two', createdBy: 'cli', createdAt });
+      expect([v1.version, v2.version]).toEqual([1, 2]);
+      expect((await repos.rules.getActive())?.text).toBe('rules two');
+      expect((await repos.rules.getVersion(1))?.active).toBe(false);
+      expect((await repos.rules.list()).map((r) => [r.version, r.active])).toEqual([
+        [2, true],
+        [1, false],
+      ]);
+
+      // Two concurrent new versions: one wins, and still only one version is active.
+      const results = await Promise.allSettled([
+        repos.rules.createVersion({ text: 'a', createdBy: 'cli', createdAt }),
+        repos.rules.createVersion({ text: 'b', createdBy: 'cli', createdAt }),
+      ]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(results.find((r) => r.status === 'rejected')?.reason).toBeInstanceOf(VersionConflictError);
+      expect((await repos.rules.list()).filter((r) => r.active).map((r) => r.version)).toEqual([3]);
+    });
+  });
+
+  describe('Meta', () => {
+    it('stores the sync cursor, vocab cache and applied migrations', async () => {
+      expect(await repos.meta.getSyncCursor()).toBeUndefined();
+      const cursor = { historyId: '12345', lastRunAt: '2026-11-22T10:00:00.000Z' };
+      await repos.meta.putSyncCursor(cursor);
+      expect(await repos.meta.getSyncCursor()).toEqual(cursor);
+
+      const vocab = { tabKey: 'calcio' as const, categories: ['A', 'B'], fetchedAt: '2026-11-22T10:00:00.000Z' };
+      await repos.meta.putVocab(vocab);
+      expect(await repos.meta.getVocab('calcio')).toEqual(vocab);
+      expect(await repos.meta.getVocab('spending')).toBeUndefined();
+
+      await repos.meta.recordMigration({ id: '0002-b', appliedAt: '2026-11-22T10:00:00.000Z' });
+      await repos.meta.recordMigration({ id: '0001-a', appliedAt: '2026-11-22T10:00:00.000Z' });
+      await expect(
+        repos.meta.recordMigration({ id: '0001-a', appliedAt: '2026-11-22T11:00:00.000Z' }),
+      ).rejects.toBeInstanceOf(AlreadyExistsError);
+      // Lock items share the table and must not show up as migrations.
+      const lease = await repos.lock.acquire('migrate', 1000);
+      expect((await repos.meta.listMigrations()).map((m) => m.id)).toEqual(['0001-a', '0002-b']);
+      if (lease) await repos.lock.release(lease);
+    });
+  });
+});

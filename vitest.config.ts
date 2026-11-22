@@ -20,6 +20,7 @@ const HOST_TIME_ZONES: Partial<Record<string, string[]>> = {
 
 export default defineConfig({
   test: {
+    globalSetup: ['./scripts/vitest-global-setup.ts'],
     projects: [...dirs('packages'), ...dirs('apps'), 'infra', 'scripts'].flatMap((root) => {
       const zones = HOST_TIME_ZONES[root];
       if (!zones) return [{ extends: true, test: { ...base, root, name: root } }];

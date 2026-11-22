@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG_KEYS, ConfigError, checkConfig, formatStatus, isConfigOk, loadConfig, type RawEnv } from './config.js';
+import {
+  CONFIG_KEYS,
+  ConfigError,
+  DATA_CONFIG_KEYS,
+  checkConfig,
+  formatStatus,
+  isConfigOk,
+  loadConfig,
+  loadDataConfig,
+  type RawEnv,
+} from './config.js';
 
 // Entirely synthetic values. Sentinel strings let us assert that nothing from the input leaks into reports.
 const validEnv = (): Record<string, string> => ({
@@ -148,5 +158,33 @@ describe('config', () => {
     }
     expect(output).not.toContain('leak');
     expect(output).not.toContain(probeLast4);
+  });
+});
+
+describe('loadDataConfig', () => {
+  const dataOnly = (): Record<string, string> =>
+    Object.fromEntries(Object.entries(validEnv()).filter(([k]) => (DATA_CONFIG_KEYS as readonly string[]).includes(k)));
+
+  it('needs only the data keys', () => {
+    expect(() => loadConfig(dataOnly())).toThrow(ConfigError);
+    const c = loadDataConfig(dataOnly());
+    expect(c.TABLE_PREFIX).toBe('bh-test-');
+    expect(c.DYNAMODB_ENDPOINT).toBe('http://localhost:8000');
+  });
+
+  it('applies the blob-store conditional and reports only data keys, without values', () => {
+    const env = { ...dataOnly(), BLOB_STORE: 's3', TABLE_PREFIX: 'bad prefix sentinel' };
+    let err: unknown;
+    try {
+      loadDataConfig(env);
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(ConfigError);
+    const message = (err as ConfigError).message;
+    expect(message).toContain('BLOB_S3_BUCKET');
+    expect(message).toContain('TABLE_PREFIX');
+    expect(message).not.toContain('GMAIL_ACCOUNT');
+    expect(message).not.toContain('sentinel');
   });
 });

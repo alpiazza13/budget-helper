@@ -1,0 +1,47 @@
+import { User, UserEmail } from '@budget-helper/contracts';
+import type { UsersRepo } from '@budget-helper/app-services';
+import { DeleteCommand, GetCommand, PutCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
+import type { DynamoContext } from './context.js';
+import { fromItem, toItem, type Item } from './item.js';
+
+export const USERS_SCHEMA_VERSION = 1;
+
+export class DynamoUsersRepo implements UsersRepo {
+  constructor(private readonly ctx: DynamoContext) {}
+
+  private get table() {
+    return this.ctx.tables.users;
+  }
+
+  async get(email: string): Promise<User | undefined> {
+    const key = UserEmail.parse(email);
+    const out = await this.ctx.doc.send(new GetCommand({ TableName: this.table, Key: { email: key } }));
+    return out.Item ? fromItem('Users', User, USERS_SCHEMA_VERSION, out.Item) : undefined;
+  }
+
+  async put(user: User): Promise<void> {
+    const item = toItem('Users', User, USERS_SCHEMA_VERSION, user);
+    await this.ctx.doc.send(new PutCommand({ TableName: this.table, Item: item }));
+  }
+
+  async remove(email: string): Promise<boolean> {
+    const out = await this.ctx.doc.send(
+      new DeleteCommand({ TableName: this.table, Key: { email: UserEmail.parse(email) }, ReturnValues: 'ALL_OLD' }),
+    );
+    return out.Attributes !== undefined;
+  }
+
+  /** The allowlist is a handful of people, so a scan is fine. Sorted by email. */
+  async list(): Promise<User[]> {
+    const items: Item[] = [];
+    let start: Item | undefined;
+    do {
+      const out = await this.ctx.doc.send(new ScanCommand({ TableName: this.table, ExclusiveStartKey: start }));
+      items.push(...(out.Items ?? []));
+      start = out.LastEvaluatedKey;
+    } while (start);
+    return items
+      .map((i) => fromItem('Users', User, USERS_SCHEMA_VERSION, i))
+      .sort((a, b) => a.email.localeCompare(b.email));
+  }
+}
