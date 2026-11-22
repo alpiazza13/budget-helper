@@ -47,7 +47,10 @@ export const VenmoPaymentEvent = z.strictObject({
   amountCents: PositiveCents,
   /** The payment note; may be empty. */
   note: z.string(),
-  /** Transaction date in New York (for a late forward: the original message's date, not the forward's). */
+  /**
+   * The New York date Venmo sent the notification (for a forward: the original's date from the forwarded header, not
+   * the forward's). Not Venmo's own "Date" line, which can be a day behind New York for late-evening payments.
+   */
   date: LocalDate,
   envelope: Envelope,
 });
