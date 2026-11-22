@@ -34,5 +34,6 @@ interface EmailParser {
 
 ## Things parsers must never do
 - Call the LLM or the network.
-- Guess an amount: if the amount pattern doesn't match exactly, return `unparsed`.
+- Guess an amount: if the amount pattern doesn't match exactly, return `unparsed`. Convert amounts with `parseMoneyToCents` from `@budget-helper/domain` (it returns `undefined` for anything ambiguous); never use `parseFloat` × 100.
+- Take a date from the UTC send time: use `localDateOf(internalDate)` for the New York date.
 - Log message content.

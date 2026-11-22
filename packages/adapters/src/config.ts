@@ -5,6 +5,7 @@
  * has an entry in `CONFIG_KEYS`. Reports produced here contain key names and generic reasons
  * only, NEVER values: several keys are private (ADR-0009) or secret.
  */
+import { SpendingTabKey } from '@budget-helper/contracts';
 import { z } from 'zod';
 
 /** Raw env input: empty strings are treated as "not set". */
@@ -27,8 +28,8 @@ const bool = z.enum(['true', 'false']).transform((v) => v === 'true');
 
 const email = z.email();
 
-// Card-routed purchases only ever land on the spending-style tabs. Stage 1 moves TabKey into contracts.
-const CardRouteTab = z.enum(['spending', 'partner_spending']);
+// Card-routed purchases only ever land on the spending-style tabs.
+const CardRouteTab = SpendingTabKey;
 const CardRouteKey = z.string().regex(/^[a-z][a-z0-9-]*:(\d{4}|\*)$/, 'keys must be issuer:last4 or issuer:*');
 const CardRoutes = z.record(CardRouteKey, z.object({ tab: CardRouteTab, method: nonEmpty }));
 

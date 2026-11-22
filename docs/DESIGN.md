@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Draft v1 — approved for implementation |
-| Last updated | 2026-11-20 |
+| Last updated | 2026-11-21 |
 | Related | [ARCHITECTURE.md](ARCHITECTURE.md) · [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) · [ADRs](adr/) |
 
 > **Privacy rule for this repo:** the owner's partner is only ever called "partner" in code, docs, tests, commit messages and logs. Her name, the real partner tab title, card digits, email addresses and the spreadsheet ID live only in `.env` (locally) and SSM Parameter Store (in AWS). See [ADR-0009](adr/0009-private-values-outside-git.md).
@@ -74,6 +74,8 @@ Tab titles are configured in env; code only knows the **tab keys**.
 | `calcio` | `TAB_CALCIO_TITLE` | A Date · B Duration (minutes) · C Location · D Price · E Notes · F period | `M/D/YY` |
 
 Columns G onward are never written. Some tabs keep summary formulas to the right of the data, and Parent Category (H) is formula-driven.
+
+Dates are written without zero padding (`1/5/2026`, `1/5/26`). Two-digit calcio years always mean 20YY. When reading existing rows, either format (or a Sheets date serial) is accepted, because rows may have been typed by hand. Category and Method (spending tabs) and Location (calcio) may be blank in rows read from the sheet, but the app never writes a row with them blank (see ARCHITECTURE §3).
 
 ### 4.2 Email types handled
 
@@ -199,7 +201,7 @@ pending ──approve──▶ publishing ──ok──▶ published
 - **No double appends**: an append marks itself `writing` with its intended row before calling Sheets. On retry, an op in `writing` first checks the last rows of the tab for that exact content. If it's found, the op is marked `done` without writing again.
 - **Per-tab lock** (a DynamoDB lease item) serializes appends so two approvals can't claim the same "next row".
 - **Header check** before every write: row 1, columns A–F must exactly equal the tab registry's headers, or the publish fails with `schema_mismatch`.
-- Values are written with `valueInputOption=USER_ENTERED` as real numbers and dates. A text price would be skipped by the sheet's `SUM` total.
+- Values are written with `valueInputOption=USER_ENTERED` as real numbers and dates. A text price would be skipped by the sheet's `SUM` total. Text cells (description, category, method, location, notes, period) are written with a leading apostrophe so Sheets keeps them as plain text: a merchant name from an email can never become a formula, and values like `3/4` aren't turned into dates.
 - The "next row" is found from the last non-empty cell in column A, never with `values.append`, because summary formulas sit to the right of the data.
 
 ## 11. Email trashing

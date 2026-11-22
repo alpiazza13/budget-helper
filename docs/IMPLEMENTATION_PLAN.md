@@ -54,6 +54,7 @@ Stages 0–8 run **entirely locally**. AWS starts in Stage 9.
 - Gmail adapter: `history.list` paging, 404 fallback to `messages.list(q, after:)`, `messages.get(full)` → MIME decode (HTML, text, headers), `trash` guarded by `GMAIL_TRASH_ENABLED`.
 - Sheets adapter (service account): `readHeader`, `readRows(range)`, `findNextEmptyRow` (column A), `writeRow(A:F)` with `USER_ENTERED`, `writeCell`, category vocab reader (distinct C from the last 500 rows).
 - Unit tests with recorded responses; live tests against the **dev spreadsheet** behind `LIVE_TESTS=1`.
+- Live-test assertions for Stage 1 assumptions: text written with a leading apostrophe (`'=1+1`, `'3/4`, `''Tis`) reads back as exactly `=1+1`, `3/4`, `'Tis`; a hand-typed `11/17` period reads back as `11/17` via the `FORMATTED_VALUE` render (ARCHITECTURE §3).
 
 ## Stage 5 — Suggestion engine and sync (CLI end-to-end)
 - `SuggesterPort` + `BedrockSuggester` (Converse API, forced tool use, zod-validated, one retry) + `FakeSuggester` (deterministic, for tests and offline dev).

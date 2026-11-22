@@ -1,2 +1,6 @@
-// Zod schemas shared by api, web and domain. Populated in Stage 1 (TabKey, SpendingRow, CalcioRow, Operation, ...).
-export {};
+// Zod schemas shared by api, web and domain. Schemas only: no I/O, no business logic.
+export * from './primitives.js';
+export * from './rows.js';
+export * from './operations.js';
+export * from './suggestion.js';
+export * from './errors.js';
