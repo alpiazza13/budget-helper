@@ -29,6 +29,10 @@ export type Cents = z.infer<typeof Cents>;
 export const Ulid = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/, 'must be a ULID');
 export type Ulid = z.infer<typeof Ulid>;
 
-/** An instant as an ISO 8601 UTC timestamp (`...Z`). Used for audit fields, never for budget dates. */
-export const IsoDateTime = z.iso.datetime();
+/**
+ * An instant as an ISO 8601 UTC timestamp with exactly millisecond precision (`2026-11-22T10:00:00.000Z`, what
+ * `Date.toISOString()` produces). Fixed precision makes string order equal time order, which sort keys and the
+ * `byStatus` index rely on. Used for audit fields, never for budget dates.
+ */
+export const IsoDateTime = z.iso.datetime({ precision: 3 });
 export type IsoDateTime = z.infer<typeof IsoDateTime>;

@@ -33,6 +33,15 @@ describe('MemoryKey / MemoryEntry', () => {
   });
 });
 
+describe('timestamps', () => {
+  it('require millisecond precision so string order is time order', () => {
+    const base = { email: 'you@example.com', permissions: ['read'], addedBy: 'cli' };
+    expect(User.safeParse({ ...base, createdAt: '2026-11-22T10:00:00.000Z' }).success).toBe(true);
+    expect(User.safeParse({ ...base, createdAt: '2026-11-22T10:00:00Z' }).success).toBe(false);
+    expect(User.safeParse({ ...base, createdAt: '2026-11-22T10:00:00.5Z' }).success).toBe(false);
+  });
+});
+
 describe('AppliedMigration', () => {
   it('requires NNNN-kebab ids', () => {
     expect(AppliedMigration.safeParse({ id: '0001-backfill-to', appliedAt: AT }).success).toBe(true);
