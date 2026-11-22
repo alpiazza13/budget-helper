@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ParsedEvent } from './events.js';
 import { OpStatus, Operation } from './operations.js';
 import { IsoDateTime, Ulid } from './primitives.js';
 
@@ -44,8 +45,8 @@ export const Suggestion = z.strictObject({
   confidence: z.number().min(0).max(1),
   rulesVersion: z.number().int().min(0),
   modelId: z.string().min(1),
-  /** The deterministic parser output. Typed as `ParsedEvent` once Stage 2 defines it. */
-  parsedEvent: z.unknown(),
+  /** The deterministic parser output. Absent for `fallback` suggestions (unparsed emails). */
+  parsedEvent: ParsedEvent.optional(),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   publishedAt: IsoDateTime.optional(),

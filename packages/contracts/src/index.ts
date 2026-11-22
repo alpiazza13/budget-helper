@@ -2,5 +2,7 @@
 export * from './primitives.js';
 export * from './rows.js';
 export * from './operations.js';
+export * from './email.js';
+export * from './events.js';
 export * from './suggestion.js';
 export * from './errors.js';
