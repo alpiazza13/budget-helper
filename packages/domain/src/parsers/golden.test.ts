@@ -7,13 +7,13 @@ import { DecodedMessage, ParseResult } from '@budget-helper/contracts';
 import { describe, expect, it } from 'vitest';
 import { buildParserRegistry, parseMessage } from './registry.js';
 
-declare global {
-  interface ImportMeta {
-    glob(pattern: string, options: { query: '?raw'; import: 'default'; eager: true }): Record<string, string>;
-  }
-}
-
-const files = import.meta.glob('../../test/fixtures/*/*/*', { query: '?raw', import: 'default', eager: true });
+// `import.meta.glob` is a Vite/Vitest compile-time API; it must be written literally (Vite rewrites the call). It is
+// deliberately NOT declared globally, so production code in this package can't typecheck against it.
+// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- typed by the annotation below
+const files: Record<string, string> =
+  // @ts-expect-error -- provided by Vite at test time only
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-call -- see above
+  import.meta.glob('../../test/fixtures/*/*/*', { query: '?raw', import: 'default', eager: true });
 
 interface Case {
   parserId: string;
