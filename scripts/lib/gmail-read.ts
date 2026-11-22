@@ -25,7 +25,10 @@ export async function getProfileEmail(accessToken: string, fetchFn: FetchLike = 
   return obj.emailAddress;
 }
 
-/** Up to `limit` message IDs matching a Gmail search query, newest first. Pages as needed. */
+/**
+ * Up to `limit` message IDs matching a Gmail search query, newest first. Pages as needed. Includes Trash (and Spam):
+ * processed alerts are trashed by hand today and stay there for 30 days, and those are the samples we want.
+ */
 export async function listMessageIds(
   accessToken: string,
   query: string,
@@ -35,7 +38,11 @@ export async function listMessageIds(
   const ids: string[] = [];
   let pageToken: string | undefined;
   do {
-    const params = new URLSearchParams({ q: query, maxResults: String(Math.min(limit - ids.length, 100)) });
+    const params = new URLSearchParams({
+      q: query,
+      maxResults: String(Math.min(limit - ids.length, 100)),
+      includeSpamTrash: 'true',
+    });
     if (pageToken) params.set('pageToken', pageToken);
     const obj = await getJson(`${API}/messages?${params.toString()}`, accessToken, fetchFn);
     const messages = Array.isArray(obj.messages) ? (obj.messages as unknown[]) : [];

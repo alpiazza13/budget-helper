@@ -64,6 +64,7 @@ describe('gmail-read', () => {
     await expect(listMessageIds('at', 'from:x', 3, fetchFn)).resolves.toEqual(['a1', 'b2', 'c3']);
     expect(calls.every((c) => c.init?.method === 'GET')).toBe(true);
     expect(new URL(calls[1]!.url).searchParams.get('pageToken')).toBe('p2');
+    expect(new URL(calls[0]!.url).searchParams.get('includeSpamTrash')).toBe('true');
   });
 
   it('decodes a raw message', async () => {

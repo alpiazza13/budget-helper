@@ -73,6 +73,24 @@ describe('unwrapForwarded', () => {
     });
   });
 
+  it('joins header values wrapped onto the next line', () => {
+    const text = [
+      '---------- Forwarded message ---------',
+      'From: Venmo <venmo@venmo.com>',
+      'Date: Mon, Nov 2, 2026 at 9:45 PM',
+      'Subject: Partner Name paid $36.45 to your Venmo account. Leave it in Venmo or',
+      'transfer it to your bank account.',
+      'To: <you@example.com>',
+      '',
+      'Partner Name paid you $36.45',
+    ].join('\n');
+    const view = unwrapForwarded({ ...base, from: 'you@example.com', subject: 'Fwd: x', text });
+    expect(view.subject).toBe(
+      'Partner Name paid $36.45 to your Venmo account. Leave it in Venmo or transfer it to your bank account.',
+    );
+    expect(view.text).toBe('Partner Name paid you $36.45');
+  });
+
   it('treats a marker without a readable From line as not forwarded', () => {
     const text = '---------- Forwarded message ---------\nhello there';
     expect(unwrapForwarded({ ...base, from: 'you@example.com', subject: 'Fwd: x', text }).forwarded).toBe(false);

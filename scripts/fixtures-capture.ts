@@ -3,6 +3,7 @@
  *
  * Saves up to `limit` messages matching a Gmail search from the budget inbox into the gitignored
  * `fixtures-raw/<name>/` as `<id>.eml` (raw RFC 822) + `<id>.json` (`{ internalDate }`). Read-only: only GET calls.
+ * Searches include Trash. A query starting with `-` must be written `--query="-from:…"`.
  * Prints message IDs and counts, never subjects, senders or content. Next step: `pnpm fixtures:scrub`.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';

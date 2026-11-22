@@ -39,6 +39,8 @@ export const PLACEHOLDER = {
   literal: 'scrubbed',
   extraTerm: 'Friend',
   unknownCard: '9999',
+  greeting: 'Customer',
+  handle: '@venmo-user',
 } as const;
 
 /** Placeholder digits for configured cards: 1111, 2222, … 8888 (then 8888 again). */
@@ -156,6 +158,24 @@ const MASKED_CARD = /((?:\.{2,}|…|\bending in\s*|\bx{2,}|\*{2,})\s?)(\d{4})(?!
 const URL_RE = /\bhttps?:\/\/[^\s"'<>()]+/gi;
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 const LONG_DIGITS = /(?<!\d)\d{8,}(?!\d)/g;
+/** UUID-shaped tracking IDs (e.g. alert footers). */
+const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+/** Alphanumeric transaction IDs after a "Transaction ID" label (possibly with tags in between). */
+const TRANSACTION_ID = /(\btransaction id\b(?:\s|<[^>]*>|&nbsp;)*)([a-z0-9]{8,})\b/gi;
+/**
+ * Greeting names the config may not know (a bank can use a longer legal form of a first name): `Hello NAME,`.
+ * Capitalized word right after the greeting, followed by `,` or `!`.
+ */
+const GREETING = /\b(Hello|Hi|Hey|Dear)(\s+)([\p{Lu}][\p{L}'’-]*)(?=\s*[,!])/gu;
+/** Payment-app usernames (`@someone`): not CSS at-rules, not the domain part of an address. */
+const CSS_AT_RULES =
+  'media|font-face|import|supports|keyframes|-webkit-keyframes|page|charset|namespace|layer|container';
+const HANDLE = new RegExp(`(?<![\\w.@-])@(?!(?:${CSS_AT_RULES})\\b)(?=[\\w-]*[a-z])[\\w-]{3,}`, 'gi');
+const PLACEHOLDER_WORDS = new Set(
+  [PLACEHOLDER.selfFirst, PLACEHOLDER.partnerFirst, PLACEHOLDER.extraTerm, PLACEHOLDER.greeting].map((w) =>
+    w.toLowerCase(),
+  ),
+);
 
 interface NameRule {
   term: string;
@@ -214,6 +234,12 @@ export function scrubText(text: string, cfg: ScrubConfig): string {
     out = out.replace(new RegExp(escapeRegex(literal), 'gi'), PLACEHOLDER.literal);
   }
   for (const rule of nameRules(cfg)) out = out.replace(wordRegex(rule.term), rule.replacement);
+  out = out.replace(GREETING, (m, hello: string, space: string, name: string) =>
+    PLACEHOLDER_WORDS.has(name.toLowerCase()) ? m : `${hello}${space}${PLACEHOLDER.greeting}`,
+  );
+  out = out.replace(HANDLE, (h) => (h.toLowerCase() === PLACEHOLDER.handle ? h : PLACEHOLDER.handle));
+  out = out.replace(UUID_RE, (u) => u.replace(/[0-9a-f]/gi, '0'));
+  out = out.replace(TRANSACTION_ID, (_m, label: string, id: string) => `${label}${'0'.repeat(id.length)}`);
   cfg.last4s.forEach((digits, i) => {
     out = out.replace(last4Regex(digits), cardPlaceholder(i));
   });
@@ -256,6 +282,9 @@ export function findSurvivors(text: string, cfg: ScrubConfig): string[] {
   for (const l of cfg.literals) if (t.includes(stripMarks(l).toLowerCase())) found.add('private-value');
   for (const d of cfg.last4s) if (last4Regex(d).test(t)) found.add('card-last4');
   for (const x of cfg.extraTerms) if (hasWord(x.term)) found.add('scrub-terms');
+  const handles = (t.match(HANDLE) ?? []).filter((h) => h !== PLACEHOLDER.handle);
+  if (handles.length > 0) found.add('handle');
+  if ([...t.matchAll(TRANSACTION_ID)].some((m) => /[1-9a-z]/.test(m[2] ?? ''))) found.add('transaction-id');
   // Runs the scrubber zeroed out are fine; any other run of 8+ digits is not.
   if ((t.match(LONG_DIGITS) ?? []).some((run) => /[1-9]/.test(run))) found.add('long-digit-run');
   return [...found].sort();

@@ -31,6 +31,7 @@ export function findForwardedBlock(text: string): ForwardedBlock | undefined {
   let i = 0;
   while (i < lines.length && (lines[i] ?? '').trim() === '') i++;
   let sawHeader = false;
+  let lastKey: 'from' | 'date' | 'subject' | undefined;
   for (; i < lines.length; i++) {
     const line = (lines[i] ?? '').trim();
     if (line === '') {
@@ -38,13 +39,18 @@ export function findForwardedBlock(text: string): ForwardedBlock | undefined {
       continue;
     }
     const h = HEADER_LINE.exec(line);
-    if (!h?.[1]) break;
+    if (!h?.[1]) {
+      // Plain-text forwards wrap long header values (e.g. a Venmo subject) onto the next line.
+      if (!sawHeader) break;
+      if (lastKey) block[lastKey] = `${block[lastKey] ?? ''} ${line}`.trim();
+      continue;
+    }
     sawHeader = true;
     const key = h[1].toLowerCase();
     const value = (h[2] ?? '').trim();
-    if (key === 'from') block.from = value;
-    else if (key === 'date' || key === 'sent') block.date = value;
-    else if (key === 'subject') block.subject = value;
+    lastKey =
+      key === 'from' ? 'from' : key === 'date' || key === 'sent' ? 'date' : key === 'subject' ? 'subject' : undefined;
+    if (lastKey) block[lastKey] = value;
   }
   if (!sawHeader) return undefined;
   block.body = lines.slice(i).join('\n').trim();

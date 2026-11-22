@@ -79,6 +79,26 @@ describe('scrubText', () => {
     expect(scrubText('Montgomery Fakefriend paid you; thanks Orvillia', cfg)).toBe('Friend paid you; thanks Pal');
   });
 
+  it('replaces greeting names the config does not know, but not placeholders', () => {
+    expect(scrubText('Hello BARTHOLOMEW,\nHi Zeb!', cfg)).toBe('Hello Customer,\nHi Customer!');
+    expect(scrubText('Hi Ximena,', cfg)).toBe('Hi Partner,');
+    expect(scrubText('Hello there how are you', cfg)).toBe('Hello there how are you');
+  });
+
+  it('replaces payment-app usernames but not CSS at-rules or addresses', () => {
+    expect(scrubText('Sent to\n@some_handle13 and @Some-Person-2', cfg)).toBe('Sent to\n@venmo-user and @venmo-user');
+    expect(scrubText('@media (max-width: 600px) {} @font-face {}', cfg)).toBe(
+      '@media (max-width: 600px) {} @font-face {}',
+    );
+    expect(scrubText('pal@venmo.com', cfg)).toBe('pal@venmo.com');
+  });
+
+  it('zeroes transaction IDs and UUIDs', () => {
+    expect(scrubText('Transaction ID\n\n1MH65387RH294221A', cfg)).toBe('Transaction ID\n\n00000000000000000');
+    expect(scrubText('Transaction ID</td><td>7M119997AT013543D', cfg)).toBe('Transaction ID</td><td>00000000000000000');
+    expect(scrubText('ref 4577719f-626d-4a54-94ad-0d4d7b0a5bf6', cfg)).toBe('ref 00000000-0000-0000-0000-000000000000');
+  });
+
   it('is idempotent', () => {
     const once = scrubText('Ximena Válquez paid zeb.q@sentinel-mail.test ...4821 4400123456789012', cfg);
     expect(scrubText(once, cfg)).toBe(once);
@@ -102,5 +122,8 @@ describe('findSurvivors', () => {
     expect(findSurvivors('id 12345678', cfg)).toEqual(['long-digit-run']);
     expect(findSurvivors('Montgomery Fakefriend', cfg)).toEqual(['scrub-terms']);
     expect(findSurvivors('Sentinel Tab Title', cfg)).toEqual(['private-value']);
+    expect(findSurvivors('Sent to @someone', cfg)).toEqual(['handle']);
+    expect(findSurvivors('Transaction ID 1MH65387RH294221A', cfg)).toEqual(['transaction-id']);
+    expect(findSurvivors('Sent to @venmo-user, Transaction ID 00000000000', cfg)).toEqual([]);
   });
 });
