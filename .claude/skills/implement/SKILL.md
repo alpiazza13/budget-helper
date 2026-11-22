@@ -23,7 +23,7 @@ Throughout: CLAUDE.md's hard rules apply (privacy, never touch the real spreadsh
    - Several matches or none → ask the owner which one. Don't guess.
 3. Read, depending on the task type:
    - **Always:** `CLAUDE.md` in full.
-   - **Instructions:** the target section (or feature doc) in full. For the other stages in the plan, read **only their headings and one-line summaries**, enough to know what is deliberately deferred to a later stage so you don't build it now.
+   - **Instructions:** the target section (or feature doc) in full. For the other stages in the plan, read **only their headings** (plus the first bullet when a heading alone doesn't say what the stage covers), enough to know what is deliberately deferred to a later stage so you don't build it now.
    - **Stage / feature:** `docs/DESIGN.md` and `docs/ARCHITECTURE.md` **in full**. The cross-cutting rules (privacy, New York dates, sheet-write safety, trashing) are spread across them and not repeated in stage sections. If the two together grow past about 1,500 lines, read their headings instead, then every section that touches the areas this task changes (plus §13 Security and privacy), and say in the plan which sections you read.
    - **Bug:** don't read the design docs in full. Find the sections that describe the affected behavior (by headings or `grep`) and read those, plus the code and tests around the reported behavior.
    - **Other docs and ADRs:** only those the instructions or the sections you read point to (e.g. `docs/PARSERS.md` for parser work, `docs/SETUP.md` for Google/AWS setup, an ADR cited for a decision you're touching). Not all of them.
