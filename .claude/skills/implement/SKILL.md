@@ -21,7 +21,12 @@ Throughout: CLAUDE.md's hard rules apply (privacy, never touch the real spreadsh
    - A path, with or without a section → that file/section.
    - A loose name ("the zelle doc") → search `docs/` (file names and headings).
    - Several matches or none → ask the owner which one. Don't guess.
-3. Read: `CLAUDE.md`, the instructions source, `docs/DESIGN.md`, `docs/ARCHITECTURE.md`, plus every doc the instructions reference (e.g. `docs/PARSERS.md` for parser work, `docs/SETUP.md` for Google/AWS setup) and the relevant ADRs. For a bug, also read the code and tests around the reported behavior.
+3. Read, depending on the task type:
+   - **Always:** `CLAUDE.md` in full.
+   - **Instructions:** the target section (or feature doc) in full. For the other stages in the plan, read **only their headings and one-line summaries**, enough to know what is deliberately deferred to a later stage so you don't build it now.
+   - **Stage / feature:** `docs/DESIGN.md` and `docs/ARCHITECTURE.md` **in full**. The cross-cutting rules (privacy, New York dates, sheet-write safety, trashing) are spread across them and not repeated in stage sections. If the two together grow past about 1,500 lines, read their headings instead, then every section that touches the areas this task changes (plus §13 Security and privacy), and say in the plan which sections you read.
+   - **Bug:** don't read the design docs in full. Find the sections that describe the affected behavior (by headings or `grep`) and read those, plus the code and tests around the reported behavior.
+   - **Other docs and ADRs:** only those the instructions or the sections you read point to (e.g. `docs/PARSERS.md` for parser work, `docs/SETUP.md` for Google/AWS setup, an ADR cited for a decision you're touching). Not all of them.
 4. `git fetch` and confirm the starting point: on `main`, clean working tree, up to date with `origin/main`. For a stage, confirm the previous stage is merged (its CHANGELOG "Stage N done" line is on `main`). If anything is off, report it and include it in the Phase 1 STOP.
 
 ## Phase 1 — Prerequisites
