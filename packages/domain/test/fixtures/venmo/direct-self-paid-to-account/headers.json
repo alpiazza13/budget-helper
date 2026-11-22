@@ -1,0 +1,8 @@
+{
+  "id": "venmo-direct-self-paid-to-account",
+  "internalDate": 1794188034000,
+  "from": "Venmo <venmo@venmo.com>",
+  "subject": "First Last paid $6.26 to your Venmo account. Leave it in Venmo or transfer it to your bank account.",
+  "to": "someone@example.com",
+  "date": "Mon, 9 Nov 2026 01:33:54 +0000"
+}

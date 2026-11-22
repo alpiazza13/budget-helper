@@ -1,0 +1,17 @@
+{
+  "kind": "events",
+  "parserId": "venmo",
+  "events": [
+    {
+      "type": "venmo_payment",
+      "direction": "received",
+      "counterpartyName": "Friend Two",
+      "amountCents": 1800,
+      "note": "🍕🍺🎬",
+      "date": "2026-11-04",
+      "envelope": {
+        "kind": "direct"
+      }
+    }
+  ]
+}

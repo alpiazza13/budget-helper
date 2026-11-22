@@ -1,0 +1,12 @@
+{
+  "kind": "events",
+  "parserId": "calcio-update",
+  "events": [
+    {
+      "type": "calcio_log",
+      "text": "11/8, 45 minutes, elders match, we won 3-1, had some high schooler guest\nplayers, pretty fun, I played rcb and cb, played pretty well bjt not\nincredible or anything",
+      "sentAt": "2026-11-09T00:14:25.000Z",
+      "sentDate": "2026-11-08"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "kind": "events",
+  "parserId": "venmo",
+  "events": [
+    {
+      "type": "venmo_payment",
+      "direction": "received",
+      "counterpartyName": "First Last",
+      "amountCents": 626,
+      "note": "Ice cream",
+      "date": "2026-11-08",
+      "envelope": {
+        "kind": "direct"
+      }
+    }
+  ]
+}

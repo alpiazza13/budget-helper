@@ -1,0 +1,14 @@
+{
+  "kind": "events",
+  "parserId": "wellsfargo-card",
+  "events": [
+    {
+      "type": "card_purchase",
+      "issuer": "wellsfargo",
+      "last4": "2222",
+      "amountCents": 299,
+      "merchantRaw": "APPLE.COM/BILL",
+      "date": "2026-11-20"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "id": "venmo-direct-friend-paid-you",
+  "internalDate": 1793807818000,
+  "from": "Venmo <venmo@venmo.com>",
+  "subject": "Friend Two paid you $18.00",
+  "to": "someone@example.com",
+  "date": "Wed, 4 Nov 2026 15:56:58 +0000"
+}

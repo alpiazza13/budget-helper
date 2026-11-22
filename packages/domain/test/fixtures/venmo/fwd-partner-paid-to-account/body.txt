@@ -1,0 +1,60 @@
+---------- Forwarded message ---------
+From: Venmo <venmo@venmo.com>
+Date: Mon, Nov 2, 2026 at 9:01 PM
+Subject: Partner Name paid $36.45 to your Venmo account. Leave it in Venmo or
+transfer it to your bank account.
+To: <you@example.com>
+
+
+Partner Name paid you $36.45
+[image: Venmo logo]
+
+[image: Partner Name image]
+
+Partner Name paid you
+$
+36
+.
+45
+
+Dinner out
+
+See transaction <https://scrubbed.example/>
+Money credited to your Venmo account.
+Transaction detailsDate
+
+Nov 02, 2026
+Transaction ID
+
+00000000000000000
+Sent to
+
+@venmo-user
+[image: Venmo logo]
+
+For any issues, including the recipient not receiving funds, please contact
+us at Help Center at help.venmo.com or call 1-855-812-4430 <855-812-4430>.
+
+See our disclosures <https://scrubbed.example/> for
+more information.
+
+This payment will be reviewed for compliance with our User Agreement and if
+we determine that there is a violation by either party, it may be reversed
+or your ability to transfer to your bank account may be restricted.
+
+If you don't recognize this payment or want to report it as unauthorized,
+you can file a dispute in the Venmo app or at any time. To file a dispute,
+go to the Venmo app or contact Venmo Customer support at (855) 812-4430
+<855-812-4430>.
+
+Venmo is a service of PayPal, Inc., a licensed provider of money transfer
+services. All money transmission is provided by PayPal, Inc. pursuant to
+PayPal, Inc.'s licenses <https://scrubbed.example/>. (NMLS ID #:
+910457)
+
+PayPal is located at 2211 North First Street, San Jose, CA 95131
+<https://scrubbed.example/>
+
+For security reasons, you cannot unsubscribe from payment emails.
+
+Venmo RT

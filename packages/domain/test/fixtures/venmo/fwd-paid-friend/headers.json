@@ -1,0 +1,8 @@
+{
+  "id": "venmo-fwd-paid-friend",
+  "internalDate": 1792815894000,
+  "from": "First Last <you@example.com>",
+  "subject": "Fwd: You paid Friend One $4,450.00",
+  "to": "Budget Inbox <budget-inbox@example.com>",
+  "date": "Sat, 24 Oct 2026 00:24:54 -0400"
+}

@@ -1,0 +1,14 @@
+{
+  "kind": "events",
+  "parserId": "wellsfargo-card",
+  "events": [
+    {
+      "type": "card_purchase",
+      "issuer": "wellsfargo",
+      "last4": "1111",
+      "amountCents": 3093,
+      "merchantRaw": "LSU Brooklyn Music Kit",
+      "date": "2026-11-20"
+    }
+  ]
+}

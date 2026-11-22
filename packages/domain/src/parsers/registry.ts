@@ -4,12 +4,17 @@
  * an invalid event → `unparsed: parser_error`.
  */
 import { ParseResult, type DecodedMessage } from '@budget-helper/contracts';
+import { bofaCardParser } from './bofa-card.js';
 import { calcioUpdateParser } from './calcio-update.js';
 import { unwrapForwarded } from './forwarded.js';
+import { targetCardParser } from './target-card-forwarded.js';
 import type { EmailParser, MessageView, ParserContext } from './types.js';
+import { venmoParser } from './venmo.js';
+import { wellsFargoCardParser } from './wellsfargo-card.js';
 
 export function buildParserRegistry(ctx: ParserContext): readonly EmailParser[] {
-  return [calcioUpdateParser(ctx)];
+  // Most specific first: each card/Venmo parser matches a fixed sender; calcio is the owner's own address.
+  return [targetCardParser, wellsFargoCardParser, bofaCardParser, venmoParser, calcioUpdateParser(ctx)];
 }
 
 export function parseView(view: MessageView, registry: readonly EmailParser[]): ParseResult {

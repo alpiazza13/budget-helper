@@ -1,0 +1,14 @@
+{
+  "kind": "events",
+  "parserId": "bofa-card",
+  "events": [
+    {
+      "type": "card_purchase",
+      "issuer": "bofa",
+      "last4": "9999",
+      "amountCents": 783,
+      "merchantRaw": "TST WETZEL S PRETZELS",
+      "date": "2026-11-18"
+    }
+  ]
+}

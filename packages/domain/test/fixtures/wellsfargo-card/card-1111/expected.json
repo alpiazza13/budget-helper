@@ -1,0 +1,14 @@
+{
+  "kind": "events",
+  "parserId": "wellsfargo-card",
+  "events": [
+    {
+      "type": "card_purchase",
+      "issuer": "wellsfargo",
+      "last4": "1111",
+      "amountCents": 3321,
+      "merchantRaw": "GREENBERGS* GREENBERGS",
+      "date": "2026-11-21"
+    }
+  ]
+}

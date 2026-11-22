@@ -1,0 +1,17 @@
+{
+  "kind": "events",
+  "parserId": "venmo",
+  "events": [
+    {
+      "type": "venmo_payment",
+      "direction": "received",
+      "counterpartyName": "Friend Three",
+      "amountCents": 7544,
+      "note": "Roommates 🍕🏠 group split",
+      "date": "2026-11-04",
+      "envelope": {
+        "kind": "direct"
+      }
+    }
+  ]
+}
