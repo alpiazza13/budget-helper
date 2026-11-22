@@ -10,6 +10,14 @@
 
 Then `pnpm install && pnpm hooks:install`. `pnpm install` fails on the wrong Node major (`engineStrict`). See [ADR-0013](adr/0013-toolchain.md).
 
+## First run (local database)
+```bash
+docker compose up -d                                       # DynamoDB Local on :8000
+pnpm db:create-tables                                      # creates bh-dev-* tables (safe to re-run)
+pnpm users:add you@example.com --perms read,write,admin   # allowlist yourself
+```
+Local work needs no AWS account: with `DYNAMODB_ENDPOINT` set, the app uses dummy credentials for DynamoDB Local. The data lives in the `dynamodb-data` Docker volume and survives restarts. `pnpm db:reset --yes` starts over.
+
 ## Daily loop
 ```bash
 docker compose up -d        # DynamoDB Local on :8000 (add --profile admin for dynamodb-admin on :8001)
@@ -32,10 +40,12 @@ pnpm sync:watch             # sync every 15 min in the foreground
 | `pnpm config:check [--env <file>]`                        | report which config keys are set / missing / invalid, without printing values. Run this first for any config problem   |
 | `pnpm hooks:install`                                      | install the lefthook git hooks                                                                                          |
 | `pnpm e2e`                                                | Playwright against the local stack with fake Google/Bedrock adapters                                                    |
-| `pnpm db:create-tables`                                   | create DynamoDB Local tables from the shared definitions                                                                |
-| `pnpm db:reset`                                           | drop + recreate local tables (destroys local data)                                                                      |
-| `pnpm migrate`                                            | run pending data migrations                                                                                             |
-| `pnpm users:add/list/remove`                              | manage the allowlist                                                                                                    |
+| `pnpm db:create-tables`                                   | create DynamoDB Local tables from the shared definitions (existing tables are left alone; localhost only)              |
+| `pnpm db:reset --yes`                                     | drop + recreate local tables (destroys local data; localhost only)                                                     |
+| `pnpm migrate [--dry-run]`                                | run pending data migrations (`scripts/migrations/`, ADR-0015)                                                           |
+| `pnpm users:add <email> --perms read,write[,admin]`       | allowlist a user, or change an existing user's permissions                                                              |
+| `pnpm users:list` / `pnpm users:remove <email>`           | show / revoke the allowlist                                                                                             |
+| `pnpm meta:unlock <name>`                                 | force-release a stuck lease (`sync`, `migrate`, `sheet:<tab>`)                                                          |
 | `pnpm rules:set <file>` / `pnpm rules:show`               | manage parsing rules                                                                                                    |
 | `pnpm sync:init --from-now`                               | set the Gmail cursor to "now" (skip existing mail)                                                                      |
 | `pnpm gmail:authorize`                                    | loopback OAuth for the budget inbox; writes `GMAIL_REFRESH_TOKEN` into `.env` (SETUP §3)                                |
@@ -45,7 +55,9 @@ pnpm sync:watch             # sync every 15 min in the foreground
 | `pnpm eval`                                               | run the AI suggester over fixtures/history and report agreement (costs Bedrock tokens)                                  |
 | `pnpm secrets:gitleaks`                                   | regenerate private gitleaks rules after changing `.env`                                                                 |
 
-Commands for later stages (DB, sync, users, fixtures, e2e, eval) appear as those stages land.
+Commands for later stages (sync, rules, e2e, eval, openapi) appear as those stages land. The data commands (`db:*`, `migrate`, `users:*`, `meta:unlock`) take `--env <file>` and need only the AWS/data keys from it, so they work before Google login, Sheets or Bedrock are configured. Each prints the table prefix and endpoint it is about to use.
+
+**Tests and DynamoDB Local**: `pnpm test` runs the DynamoDB integration tests when DynamoDB Local is up (`docker compose up -d`). Otherwise it skips them and prints a notice. They use throwaway `bhtest-*` tables, never your `bh-dev-*` data. CI always runs them.
 
 ## Git hooks and secret scanning
 - **pre-commit**: gitleaks scans the staged changes, then lint-staged runs Prettier on staged files.

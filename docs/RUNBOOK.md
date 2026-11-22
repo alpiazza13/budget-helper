@@ -4,7 +4,9 @@
 |---|---|---|
 | Sync fails with `invalid_grant` | Gmail refresh token revoked or expired (password change, app still in *Testing*, 6+ months unused) | Run `pnpm gmail:authorize` as the budget inbox; update `.env` / SSM `gmail-refresh-token`. If it recurs weekly, the OAuth app is in *Testing* (see SETUP §2.4). |
 | Sync logs `history cursor expired, falling back` | `historyId` older than Gmail retains (about a week offline) | Automatic: falls back to `messages.list` since last success. If the gap is large, review suggestions for duplicates. |
-| Sync stuck / "already running" | stale `lock#sync` lease after a crash | Leases expire after 5 min; to force: `pnpm meta:unlock sync`. |
+| Sync stuck / "already running" | stale `lock#sync` lease after a crash | Leases expire after 5 min; to force: `pnpm meta:unlock sync` (only once you're sure no sync is running). |
+| `SchemaVersionError: … run pnpm migrate` | code expects a newer item shape than the table holds | `pnpm migrate --dry-run`, then `pnpm migrate` (with `--env` for prod). See ADR-0015. |
+| `pnpm migrate` says another run holds `lock#migrate` | a crashed migration run (lease lasts 15 min) | Wait, or `pnpm meta:unlock migrate` if no run is active; then re-run (migrations are idempotent). |
 | Publish fails `schema_mismatch` | A header in A–F of the tab was renamed or moved | Restore the header, or update the tab registry in `packages/domain/src/tabs.ts` (+ ADR if meaningful) and redeploy; then **Retry**. |
 | Publish fails `row_moved` | Reimbursement target row was edited, moved, or deleted after the suggestion was made | Open the suggestion, pick the row again from candidates, approve. |
 | Publish failed midway | crash/timeout between operations | Click **Retry**: completed ops are skipped; an append in `writing` state is checked for before re-writing. |
