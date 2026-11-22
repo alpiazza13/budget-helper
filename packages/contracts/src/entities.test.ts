@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+import { AppliedMigration, MemoryEntry, MemoryKey, User } from './entities.js';
+
+const AT = '2026-11-22T15:00:00.000Z';
+
+describe('User', () => {
+  it('lowercases the email', () => {
+    const u = User.parse({ email: 'You@Example.com', permissions: ['read'], createdAt: AT, addedBy: 'cli' });
+    expect(u.email).toBe('you@example.com');
+  });
+
+  it('rejects empty or repeated permissions', () => {
+    const base = { email: 'you@example.com', createdAt: AT, addedBy: 'cli' };
+    expect(User.safeParse({ ...base, permissions: [] }).success).toBe(false);
+    expect(User.safeParse({ ...base, permissions: ['read', 'read'] }).success).toBe(false);
+    expect(User.safeParse({ ...base, permissions: ['owner'] }).success).toBe(false);
+  });
+});
+
+describe('MemoryKey / MemoryEntry', () => {
+  it('accepts only the two key families', () => {
+    expect(MemoryKey.safeParse('merchant#joes pizza').success).toBe(true);
+    expect(MemoryKey.safeParse('calcio-team#rangers').success).toBe(true);
+    expect(MemoryKey.safeParse('merchant#').success).toBe(false);
+    expect(MemoryKey.safeParse('other#x').success).toBe(false);
+  });
+
+  it('accepts a spending or calcio row', () => {
+    const base = { key: 'merchant#cafe', at: AT, tabKey: 'spending', suggestionId: '01JD0000000000000000000000' };
+    const row = { date: '2026-11-20', description: 'Coffee', category: 'Food', method: 'Card', priceCents: 450 };
+    expect(MemoryEntry.safeParse({ ...base, row }).success).toBe(true);
+    expect(MemoryEntry.safeParse({ ...base, row: { ...row, priceCents: 4.5 } }).success).toBe(false);
+  });
+});
+
+describe('AppliedMigration', () => {
+  it('requires NNNN-kebab ids', () => {
+    expect(AppliedMigration.safeParse({ id: '0001-backfill-to', appliedAt: AT }).success).toBe(true);
+    expect(AppliedMigration.safeParse({ id: '1-x', appliedAt: AT }).success).toBe(false);
+    expect(AppliedMigration.safeParse({ id: '0001_X', appliedAt: AT }).success).toBe(false);
+  });
+});
