@@ -3,11 +3,15 @@ import {
   CONFIG_KEYS,
   ConfigError,
   DATA_CONFIG_KEYS,
+  GMAIL_CONFIG_KEYS,
+  SHEETS_CONFIG_KEYS,
   checkConfig,
   formatStatus,
   isConfigOk,
   loadConfig,
   loadDataConfig,
+  loadGmailConfig,
+  loadSheetsConfig,
   type RawEnv,
 } from './config.js';
 
@@ -184,6 +188,33 @@ describe('loadDataConfig', () => {
     const message = (err as ConfigError).message;
     expect(message).toContain('BLOB_S3_BUCKET');
     expect(message).toContain('TABLE_PREFIX');
+    expect(message).not.toContain('GMAIL_ACCOUNT');
+    expect(message).not.toContain('sentinel');
+  });
+});
+
+describe('loadGmailConfig / loadSheetsConfig', () => {
+  const only = (keys: readonly string[]): Record<string, string> =>
+    Object.fromEntries(Object.entries(validEnv()).filter(([k]) => keys.includes(k)));
+
+  it('need only their own keys', () => {
+    const gmail = loadGmailConfig(only(GMAIL_CONFIG_KEYS));
+    expect(gmail.GMAIL_TRASH_ENABLED).toBe(false);
+    expect(gmail.INGEST_SENDERS).toEqual(['alerts@example.com', 'venmo@example.com']);
+    const sheets = loadSheetsConfig(only(SHEETS_CONFIG_KEYS));
+    expect(sheets.TAB_CALCIO_TITLE).toBe('calcio');
+  });
+
+  it('report only their own keys, without values', () => {
+    let err: unknown;
+    try {
+      loadSheetsConfig({ ...only(SHEETS_CONFIG_KEYS), BUDGET_SPREADSHEET_ID: 'short sentinel' });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(ConfigError);
+    const message = (err as ConfigError).message;
+    expect(message).toContain('BUDGET_SPREADSHEET_ID');
     expect(message).not.toContain('GMAIL_ACCOUNT');
     expect(message).not.toContain('sentinel');
   });

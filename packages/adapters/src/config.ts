@@ -297,6 +297,33 @@ export function loadConfig(env: RawEnv): Config {
 }
 
 /**
+ * A schema for a subset of the config keys, with the conditional requirements among them. Used by CLIs and live tests
+ * that need only part of the configuration, so they work before the rest is set up.
+ */
+function subsetSchema<const K extends ConfigKey>(keys: readonly K[]) {
+  const keySet = new Set<string>(keys);
+  return z
+    .object(Object.fromEntries(keys.map((k) => [k, fields[k]])) as Pick<typeof fields, K>)
+    .superRefine((c, ctx) => {
+      for (const rule of conditional) {
+        if (keySet.has(rule.key) && rule.when(c) && (c as Record<string, unknown>)[rule.key] === undefined) {
+          ctx.addIssue({ code: 'custom', path: [rule.key], message: rule.reason });
+        }
+      }
+    });
+}
+
+/** Parse `env` with a subset schema. The error lists only the subset's keys, never values. */
+function loadSubset<T>(schema: z.ZodType<T>, keys: readonly ConfigKey[], env: RawEnv): T {
+  const result = schema.safeParse(normalize(env));
+  if (!result.success) {
+    const keySet = new Set<string>(keys);
+    throw new ConfigError(checkConfig(env).filter((s) => keySet.has(s.key)));
+  }
+  return result.data;
+}
+
+/**
  * The keys the data CLIs (`db:*`, `migrate`, `users:*`, `meta:unlock`) need. They validate only these, so they work
  * before Google login, Sheets or Bedrock are set up.
  */
@@ -309,24 +336,44 @@ export const DATA_CONFIG_KEYS = [
   'BLOB_FS_DIR',
   'BLOB_S3_BUCKET',
 ] as const satisfies readonly ConfigKey[];
-type DataConfigKey = (typeof DATA_CONFIG_KEYS)[number];
-
-const dataKeySet = new Set<string>(DATA_CONFIG_KEYS);
-
-export const DataConfigSchema = z
-  .object(Object.fromEntries(DATA_CONFIG_KEYS.map((k) => [k, fields[k]])) as Pick<typeof fields, DataConfigKey>)
-  .superRefine((c, ctx) => {
-    for (const rule of conditional) {
-      if (dataKeySet.has(rule.key) && rule.when(c) && c[rule.key as DataConfigKey] === undefined) {
-        ctx.addIssue({ code: 'custom', path: [rule.key], message: rule.reason });
-      }
-    }
-  });
+export const DataConfigSchema = subsetSchema(DATA_CONFIG_KEYS);
 export type DataConfig = z.infer<typeof DataConfigSchema>;
 
-/** Like `loadConfig`, for `DATA_CONFIG_KEYS` only. The error lists only those keys, never values. */
+/** Like `loadConfig`, for `DATA_CONFIG_KEYS` only. */
 export function loadDataConfig(env: RawEnv): DataConfig {
-  const result = DataConfigSchema.safeParse(normalize(env));
-  if (!result.success) throw new ConfigError(checkConfig(env).filter((s) => dataKeySet.has(s.key)));
-  return result.data;
+  return loadSubset(DataConfigSchema, DATA_CONFIG_KEYS, env);
+}
+
+/** What the Gmail adapter needs: the inbox credentials, trash switch and ingest senders (for the fallback query). */
+export const GMAIL_CONFIG_KEYS = [
+  'GMAIL_ACCOUNT',
+  'GMAIL_OAUTH_CLIENT_ID',
+  'GMAIL_OAUTH_CLIENT_SECRET',
+  'GMAIL_REFRESH_TOKEN',
+  'GMAIL_TRASH_ENABLED',
+  'INGEST_SENDERS',
+  'SELF_EMAILS',
+] as const satisfies readonly ConfigKey[];
+export const GmailConfigSchema = subsetSchema(GMAIL_CONFIG_KEYS);
+export type GmailConfig = z.infer<typeof GmailConfigSchema>;
+
+/** Like `loadConfig`, for `GMAIL_CONFIG_KEYS` only. */
+export function loadGmailConfig(env: RawEnv): GmailConfig {
+  return loadSubset(GmailConfigSchema, GMAIL_CONFIG_KEYS, env);
+}
+
+/** What the Sheets adapter needs: the service-account key, the spreadsheet and the tab titles. */
+export const SHEETS_CONFIG_KEYS = [
+  'GOOGLE_SERVICE_ACCOUNT_KEY_FILE',
+  'BUDGET_SPREADSHEET_ID',
+  'TAB_SPENDING_TITLE',
+  'TAB_PARTNER_SPENDING_TITLE',
+  'TAB_CALCIO_TITLE',
+] as const satisfies readonly ConfigKey[];
+export const SheetsConfigSchema = subsetSchema(SHEETS_CONFIG_KEYS);
+export type SheetsConfig = z.infer<typeof SheetsConfigSchema>;
+
+/** Like `loadConfig`, for `SHEETS_CONFIG_KEYS` only. */
+export function loadSheetsConfig(env: RawEnv): SheetsConfig {
+  return loadSubset(SheetsConfigSchema, SHEETS_CONFIG_KEYS, env);
 }
