@@ -148,7 +148,7 @@ export class SheetsAdapter implements SheetPort {
   }
 
   /** The tab's numeric ID and grid height (rows that exist, filled or not). */
-  private async grid(tabKey: TabKey): Promise<{ sheetId: number; rowCount: number }> {
+  private async grid(tabKey: TabKey): Promise<Grid> {
     const res = await callGoogle('sheets', 'grid', () =>
       this.api.get({
         spreadsheetId: this.opts.spreadsheetId,
@@ -180,7 +180,8 @@ export class SheetsAdapter implements SheetPort {
       );
       return (existing.data.values?.[0] ?? []).some(nonBlank) ? 'filled' : 'empty';
     } catch (e) {
-      if (!(e instanceof GoogleApiError) || e.status !== 400) throw e;
+      // Past-the-grid reads fail with exactly this; anything else is a real error.
+      if (!(e instanceof GoogleApiError) || e.status !== 400 || e.reason !== 'INVALID_ARGUMENT') throw e;
       const grid = await this.grid(tabKey);
       if (rowNumber <= grid.rowCount) throw e;
       return { pastGrid: grid };
@@ -189,8 +190,9 @@ export class SheetsAdapter implements SheetPort {
 
   /**
    * Add blank rows at the bottom of the tab so `rowNumber` exists (owner decision, Stage 4; CLAUDE.md rule 6): the
-   * same as adding rows by hand. No existing cell changes. Only a few rows at a time: a bigger gap means the next row
-   * was computed wrongly, so the write is refused instead.
+   * same as adding rows by hand. No existing cell changes. The rows are inserted at the very end, inheriting the last
+   * row's formatting and validation (a currency Price, a date format, dropdowns), so the new row looks like the
+   * others. Only a few rows at a time: a bigger gap means the next row was computed wrongly, so the write is refused.
    */
   private async growTo(tabKey: TabKey, rowNumber: number, grid: Grid): Promise<void> {
     const missing = rowNumber - grid.rowCount;
@@ -198,7 +200,16 @@ export class SheetsAdapter implements SheetPort {
     await callGoogle('sheets', 'writeRow.grow', () =>
       this.api.batchUpdate({
         spreadsheetId: this.opts.spreadsheetId,
-        requestBody: { requests: [{ appendDimension: { sheetId: grid.sheetId, dimension: 'ROWS', length: missing } }] },
+        requestBody: {
+          requests: [
+            {
+              insertDimension: {
+                range: { sheetId: grid.sheetId, dimension: 'ROWS', startIndex: grid.rowCount, endIndex: rowNumber },
+                inheritFromBefore: true,
+              },
+            },
+          ],
+        },
       }),
     );
   }

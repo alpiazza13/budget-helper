@@ -102,8 +102,9 @@ export interface SheetPort {
   /** The row after the last non-empty cell in column A (at least 2). Never `values.append` (DESIGN §10). */
   findNextEmptyRow(tabKey: TabKey): Promise<number>;
   /**
-   * Write A–F of `rowNumber` with `USER_ENTERED`. Checks the header first and refuses a row that has any content.
-   * @throws SchemaMismatchError, RowNotEmptyError, GoogleApiError
+   * Write A–F of `rowNumber` with `USER_ENTERED`. Checks the header first and refuses a row that has any content. If
+   * the row is past the end of a full tab, first adds the missing blank rows (at most 10) at the bottom (ADR-0017).
+   * @throws SchemaMismatchError, RowNotEmptyError, GoogleApiError, RangeError (row too far past the end)
    */
   writeRow<K extends TabKey>(tabKey: K, rowNumber: number, row: RowFor<K>): Promise<void>;
   /**

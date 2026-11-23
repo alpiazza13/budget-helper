@@ -315,8 +315,16 @@ describe('SheetsAdapter', () => {
         await sheets.writeRow('spending', 1001, row);
         expect(pending).toEqual([]);
         const post = calls.find((c) => c.method === 'POST');
+        // Inserted at the very end (0-based 1000..1001 = sheet row 1001), copying the last row's formatting.
         expect(post?.body).toEqual({
-          requests: [{ appendDimension: { sheetId: 77, dimension: 'ROWS', length: 1 } }],
+          requests: [
+            {
+              insertDimension: {
+                range: { sheetId: 77, dimension: 'ROWS', startIndex: 1000, endIndex: 1001 },
+                inheritFromBefore: true,
+              },
+            },
+          ],
         });
         expect(calls.map((c) => c.method)).toEqual(['GET', 'GET', 'GET', 'POST', 'PUT']);
       });
@@ -325,6 +333,17 @@ describe('SheetsAdapter', () => {
         const { sheets, calls } = adapter([header(), pastGrid(1500), grid(1000)]);
         await expect(sheets.writeRow('spending', 1500, row)).rejects.toThrow('500 rows past the end of the tab');
         expect(calls.some((c) => c.method !== 'GET')).toBe(false);
+      });
+
+      it('never grows on a 400 with another reason', async () => {
+        const other: FakeRoute = {
+          path: new RegExp(`/values/${TITLE}!A1001:F1001\\?`),
+          status: 400,
+          body: apiError(400, 'FAILED_PRECONDITION', 'x'),
+        };
+        const { sheets, calls } = adapter([header(), other]);
+        await expect(sheets.writeRow('spending', 1001, row)).rejects.toMatchObject({ reason: 'FAILED_PRECONDITION' });
+        expect(calls).toHaveLength(2);
       });
 
       it('passes on a 400 for a row inside the grid: that is a real error', async () => {
