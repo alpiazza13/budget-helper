@@ -22,7 +22,14 @@
  *
  * Logs carry IDs, counts and codes only (CLAUDE.md rule 8).
  */
-import { Suggestion, type ParsedEvent, type SourceEmail, type SyncCursor, type TabKey } from '@budget-helper/contracts';
+import {
+  Suggestion,
+  type ParsedEvent,
+  type SourceEmail,
+  type SyncCursor,
+  type TabKey,
+  type Warning,
+} from '@budget-helper/contracts';
 import {
   allSuggestionsResolved,
   buildDraft,
@@ -32,6 +39,7 @@ import {
   parseView,
   pendingEntries,
   planVenmo,
+  untrustedForwardWarning,
   unwrapForwarded,
   venmoDedupeLookupKeys,
   venmoLinkDecision,
@@ -492,7 +500,8 @@ export class SyncService {
         linkOwners.set(dedupe.target.suggestion.id, dedupe.target.owner);
         continue;
       }
-      created.push(await this.newSuggestion(event, id, view.id, run, dedupe.nearMiss));
+      const forward = untrustedForwardWarning(event, view, this.settings.build.identity.selfEmails);
+      created.push(await this.newSuggestion(event, id, view.id, run, dedupe.nearMiss, forward));
     }
     return { disposition: 'suggested', parserId: result.parserId, created, linkTo, linkOwners, resumed, newLinks: 0 };
   }
@@ -542,6 +551,8 @@ export class SyncService {
     messageId: string,
     run: RunState,
     nearMiss: boolean,
+    /** `needs_review` for a card alert forwarded by someone other than the owner. */
+    forwardWarning: Warning | undefined,
   ): Promise<Suggestion> {
     const { suggester } = this.deps;
     // Storage reads first (both cached per run): if one fails, the message is retried without having paid for an
@@ -556,7 +567,11 @@ export class SyncService {
 
     const tabs = new Set(draft.operations.filter((op) => op.type === 'append').map((op) => op.tabKey));
     const existing = await this.existingEntries([...tabs], run);
-    const warnings = [...draft.warnings, ...duplicateWarnings(draft.operations, existing)];
+    const warnings = [
+      ...(forwardWarning ? [forwardWarning] : []),
+      ...draft.warnings,
+      ...duplicateWarnings(draft.operations, existing),
+    ];
     if (nearMiss) {
       warnings.push({
         code: 'possible_duplicate',

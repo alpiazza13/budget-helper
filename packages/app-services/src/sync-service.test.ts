@@ -455,6 +455,32 @@ describe('SyncService.run', () => {
     mail.listing = { ids: ['sent', 'to-self'], nextHistoryId: '20' };
     expect(await service().run()).toMatchObject({ skipped: 1, stored: 1 });
     expect(emails.items.has('sent')).toBe(false);
+    expect(emails.items.has('to-self')).toBe(true);
+  });
+
+  it('flags a card alert forwarded by someone other than the owner (its inner From: is just text)', async () => {
+    const forwardOf = (id: string, by: string): DecodedMessage => ({
+      id,
+      internalDate: NOON_NY,
+      from: by,
+      subject: 'Fwd: You made a purchase over $1.00',
+      text: [
+        '---------- Forwarded message ---------',
+        'From: Wells Fargo <alerts@notify.wellsfargo.com>',
+        'Date: Thu, Nov 20, 2026 at 3:00 PM',
+        'Subject: You made a purchase over $1.00',
+        '',
+        wf(id).text ?? '',
+      ].join('\n'),
+    });
+    listing([forwardOf('stranger', 'someone@example.com'), forwardOf('mine', SELF)]);
+    await service().run();
+    const byMsg = (id: string) => all().find((s) => s.sourceMessageIds.includes(id));
+    expect(byMsg('stranger')?.warnings).toContainEqual({
+      code: 'needs_review',
+      message: 'card alert forwarded by an unknown address: check it is genuine',
+    });
+    expect(byMsg('mine')?.warnings.map((w) => w.code)).not.toContain('needs_review');
   });
 
   it('stores the email as unparsed when processing fails after the fetch, and moves on', async () => {

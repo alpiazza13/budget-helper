@@ -224,6 +224,23 @@ function required(enrichment: PurchaseEnrichment | undefined): PurchaseEnrichmen
   return enrichment;
 }
 
+/**
+ * A card alert can only be trusted as a fact source when it came straight from the bank or was forwarded by the
+ * owner. Parsers recognize a forward by its inner `From:` line, which is body text anyone can type, so a card event
+ * in a forward from any other address gets `needs_review` (Venmo gets the same through `venmoOwner`). Every email is
+ * stored (ADR-0018), so such forwards now reach the parsers.
+ */
+export function untrustedForwardWarning(
+  event: ParsedEvent,
+  view: { forwarded: boolean; envelopeFrom: string },
+  selfEmails: readonly string[],
+): Warning | undefined {
+  if (event.type !== 'card_purchase' || !view.forwarded) return undefined;
+  const by = view.envelopeFrom.trim().toLowerCase();
+  if (selfEmails.some((e) => e.trim().toLowerCase() === by)) return undefined;
+  return { code: 'needs_review', message: 'card alert forwarded by an unknown address: check it is genuine' };
+}
+
 // ---------- Entry points ----------
 
 /** What to ask the suggester for `event`, or `undefined` if nothing (e.g. an unknown card, a pure reimbursement). */
