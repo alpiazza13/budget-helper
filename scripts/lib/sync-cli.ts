@@ -98,7 +98,7 @@ export function formatSummary(s: SyncSummary): string[] {
     `Listed ${s.listed} message(s)${s.usedFallback ? ' (history expired: fell back to the ingest query)' : ''}.`,
     `  stored ${s.stored}: ${s.suggested} suggested, ${s.ignored} ignored, ${s.unparsed} unparsed`,
     `  suggestions created ${s.suggestionsCreated}, Venmo copies linked ${s.linked}`,
-    `  already stored ${s.alreadyStored}, not from an ingest sender ${s.notIngested}, skipped ${s.skipped}`,
+    `  already stored ${s.alreadyStored}, skipped ${s.skipped} (deleted, spam/trash/draft, or sent by the inbox)`,
   ];
   if (s.trashed + s.wouldTrash > 0) lines.push(`  trashed ${s.trashed}, would trash ${s.wouldTrash} (trash disabled)`);
   if (s.processingErrors > 0) lines.push(`  ${s.processingErrors} stored as unparsed after a processing error`);

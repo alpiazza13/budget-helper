@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { loadGmailConfig } from '../config.js';
 import { describeGoogleError } from './errors.js';
 import { apiError, fakeGoogle, type FakeRoute } from './fake-google.js';
-import { createGmailAdapter, ingestQuery } from './gmail-adapter.js';
+import { createGmailAdapter } from './gmail-adapter.js';
 
 // Synthetic values only (CLAUDE.md rule 1).
 const config = (trash = false) =>
@@ -13,8 +13,6 @@ const config = (trash = false) =>
     GMAIL_OAUTH_CLIENT_SECRET: 'client-secret',
     GMAIL_REFRESH_TOKEN: 'refresh-token',
     GMAIL_TRASH_ENABLED: String(trash),
-    INGEST_SENDERS: 'alerts@notify.wellsfargo.com,Venmo@Venmo.com',
-    SELF_EMAILS: 'you@example.com',
   });
 
 const INBOX = 'budget-inbox@example.com';
@@ -64,14 +62,6 @@ const rawMessage = (id: string, raw = RAW) => ({
   historyId: '1005',
   internalDate: '1795233000000',
   raw: Buffer.from(raw).toString('base64url'),
-});
-
-describe('ingestQuery', () => {
-  it('ORs every ingest sender and self address, lowercased and deduplicated', () => {
-    expect(ingestQuery({ INGEST_SENDERS: ['a@x.com', 'B@x.com'], SELF_EMAILS: ['b@x.com', 'me@y.com'] })).toBe(
-      '{from:a@x.com from:b@x.com from:me@y.com}',
-    );
-  });
 });
 
 describe('GmailAdapter', () => {
@@ -179,12 +169,11 @@ describe('GmailAdapter', () => {
         'messages',
         'messages',
       ]);
-      expect(calls[3]?.url.searchParams.get('q')).toBe(
-        `{from:alerts@notify.wellsfargo.com from:venmo@venmo.com from:you@example.com} after:${since.getTime() / 1000}`,
-      );
+      // Every message except drafts (messages.list leaves out Spam and Trash itself): sync stores all mail.
+      expect(calls[3]?.url.searchParams.get('q')).toBe(`-in:drafts after:${since.getTime() / 1000}`);
     });
 
-    it('lists the ingest query since a date (sync:init --since), "now" read before listing', async () => {
+    it('lists all mail since a date (sync:init --since), "now" read before listing', async () => {
       const since = new Date('2026-11-01T04:00:00.000Z');
       const { gmail, calls } = adapter([
         profile('1'),

@@ -1,9 +1,13 @@
 /**
  * SyncService (ARCHITECTURE §6.2): new budget-inbox mail → stored SourceEmails + pending Suggestions.
  *
- * One run: take `lock#sync`; list message IDs since the cursor (history, or the ingest query since `startFrom` /
- * after an expired history); for each new message: fetch → ingest filter → parse → Venmo dedupe/link → suggester →
- * draft → duplicate check → store (blobs, suggestions, then the email last) → trash if due; then advance the cursor.
+ * One run: take `lock#sync`; list message IDs since the cursor (history, or every message since `startFrom` / after an
+ * expired history); for each new message: fetch → skip Spam/Trash/drafts and mail the inbox sent → parse → Venmo
+ * dedupe/link → suggester → draft → duplicate check → store (blobs, suggestions, then the email last) → trash if due;
+ * then advance the cursor.
+ *
+ * Every other message is stored (ADR-0018): one no parser handles becomes `unparsed`, shown under "Needs attention"
+ * for the owner to act on or dismiss, so nothing that reaches the budget inbox is silently dropped.
  *
  * Failure policy:
  * - A message that can't be fetched, read against storage (dedupe/pending/rules lookups) or stored (Gmail/DynamoDB/
@@ -25,11 +29,9 @@ import {
   buildParserRegistry,
   duplicateWarnings,
   enrichmentRequest,
-  parseMailbox,
   parseView,
   pendingEntries,
   planVenmo,
-  shouldIngest,
   unwrapForwarded,
   venmoDedupeLookupKeys,
   venmoLinkDecision,
@@ -37,7 +39,6 @@ import {
   type EmailParser,
   type Enrichment,
   type ExistingEntry,
-  type IngestConfig,
   type MessageView,
   type ParserContext,
   type Party,
@@ -81,6 +82,15 @@ export const SHEET_LOOKBACK_ROWS = 200;
 /** Gmail labels of messages that are never ingested (matches the adapter's history filter). */
 const SKIPPED_LABELS = new Set(['DRAFT', 'SPAM', 'TRASH']);
 
+/**
+ * Never stored: Spam, Trash and drafts, and mail the budget inbox itself sent (labelled Sent but not Inbox; a message
+ * to itself has both and is kept).
+ */
+function isSkipped(labelIds: readonly string[]): boolean {
+  if (labelIds.some((l) => SKIPPED_LABELS.has(l))) return true;
+  return labelIds.includes('SENT') && !labelIds.includes('INBOX');
+}
+
 export interface SyncDeps {
   mail: MailPort;
   /** Read-only here: the duplicate check reads the last rows of the tabs a run appends to. */
@@ -97,7 +107,6 @@ export interface SyncDeps {
 }
 
 export interface SyncSettings {
-  ingest: IngestConfig;
   parser: ParserContext;
   build: BuildContext;
   /** AUTO_TRASH_IGNORED: trash `ignored` emails (Venmo requests, statements) right away (DESIGN §11). */
@@ -110,9 +119,7 @@ export interface SyncSummary {
   /** Message IDs returned by Gmail for this run. */
   listed: number;
   alreadyStored: number;
-  /** Not from an allowlisted sender (never stored). */
-  notIngested: number;
-  /** Deleted since listing, or labelled Draft/Spam/Trash. */
+  /** Deleted since listing, labelled Draft/Spam/Trash, or sent by the budget inbox. */
   skipped: number;
   stored: number;
   suggested: number;
@@ -218,7 +225,6 @@ class RunState {
       usedFallback,
       listed,
       alreadyStored: 0,
-      notIngested: 0,
       skipped: 0,
       stored: 0,
       suggested: 0,
@@ -393,29 +399,15 @@ export class SyncService {
       logger.warn('sync.message.not_stored', { messageId: id, step: 'fetch', error: describeError(e) });
       return;
     }
-    if (!fetched || fetched.labelIds.some((l) => SKIPPED_LABELS.has(l))) {
+    if (!fetched || isSkipped(fetched.labelIds)) {
       s.skipped++;
-      return;
-    }
-
-    let view: MessageView | undefined;
-    try {
-      view = unwrapForwarded(fetched.message);
-    } catch (e) {
-      logger.warn('sync.message.unreadable', { messageId: id, error: describeError(e) });
-    }
-    // Unreadable (a bug, not data): fall back to the envelope sender, so a bank or Venmo email is stored as
-    // `unparsed` for review instead of being dropped, while other mail is still never stored.
-    const ingest = view ? shouldIngest(view, this.settings.ingest) : this.envelopeIngested(fetched.message);
-    if (!ingest) {
-      s.notIngested++;
       return;
     }
 
     let processed: Processed;
     try {
-      if (!view) throw new Error('unreadable message');
-      processed = await this.process(view, run);
+      // An unwrap that throws (a bug, not data) lands below as a processing error: stored as `unparsed`.
+      processed = await this.process(unwrapForwarded(fetched.message), run);
     } catch (e) {
       if (isFatal(e)) throw e;
       if (e instanceof RetryableError) {
@@ -460,20 +452,6 @@ export class SyncService {
       linked: processed.newLinks,
     });
     await this.trashIfDue(email, processed, run);
-  }
-
-  /**
-   * The ingest check for a message that can't be unwrapped, from its raw headers only: an ingest sender, or the owner
-   * with a calcio subject. (The owner's forwards can't be recognized without unwrapping, so they aren't stored.)
-   */
-  private envelopeIngested(msg: FetchedMessage['message']): boolean {
-    const address = parseMailbox(msg.from)?.address;
-    if (address === undefined) return false;
-    const { ingestSenders, selfEmails, calcioSubject } = this.settings.ingest;
-    const has = (list: readonly string[]) => list.some((a) => a.trim().toLowerCase() === address);
-    if (has(ingestSenders)) return true;
-    const subject = new RegExp(calcioSubject.source, calcioSubject.flags.replace(/[gy]/g, ''));
-    return has(selfEmails) && subject.test(msg.subject.trim());
   }
 
   /** Parse and turn the events into new suggestions or links. Nothing is written here. */

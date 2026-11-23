@@ -202,7 +202,6 @@ describe('loadGmailConfig / loadSheetsConfig', () => {
   it('need only their own keys', () => {
     const gmail = loadGmailConfig(only(GMAIL_CONFIG_KEYS));
     expect(gmail.GMAIL_TRASH_ENABLED).toBe(false);
-    expect(gmail.INGEST_SENDERS).toEqual(['alerts@example.com', 'venmo@example.com']);
     const sheets = loadSheetsConfig(only(SHEETS_CONFIG_KEYS));
     expect(sheets.TAB_CALCIO_TITLE).toBe('calcio');
   });

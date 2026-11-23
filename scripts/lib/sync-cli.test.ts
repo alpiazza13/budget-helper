@@ -83,7 +83,6 @@ const summary = (over: Partial<SyncSummary> = {}): SyncSummary => ({
   usedFallback: false,
   listed: 3,
   alreadyStored: 0,
-  notIngested: 1,
   skipped: 0,
   stored: 2,
   suggested: 2,

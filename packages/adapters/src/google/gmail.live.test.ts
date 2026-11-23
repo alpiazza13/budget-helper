@@ -8,7 +8,7 @@ import { DecodedMessage } from '@budget-helper/contracts';
 import type { gmail_v1 } from '@googleapis/gmail';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { loadGmailConfig, type GmailConfig } from '../config.js';
-import { createGmailClient, GmailAdapter, ingestQuery } from './gmail-adapter.js';
+import { createGmailClient, GmailAdapter } from './gmail-adapter.js';
 import { callGoogle } from './errors.js';
 import { liveEnv } from './live-env.js';
 
@@ -24,14 +24,23 @@ beforeAll(() => {
     client,
     account: config.GMAIL_ACCOUNT,
     trashEnabled: false,
-    ingestQuery: ingestQuery(config),
   });
 });
+
+/** A search for a few real alerts to decode: mail from the known alert senders (INGEST_SENDERS) or the owner. */
+function alertsQuery(): string {
+  const env = liveEnv();
+  const senders = [env.INGEST_SENDERS, env.SELF_EMAILS]
+    .flatMap((v) => (v ?? '').split(','))
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s !== '');
+  return `{${[...new Set(senders)].map((s) => `from:${s}`).join(' ')}}`;
+}
 
 describe('Gmail adapter, live (budget inbox, read-only)', () => {
   it('the token is for GMAIL_ACCOUNT, and another expected account is refused', async () => {
     await expect(gmail.currentHistoryId()).resolves.toMatch(/^\d+$/);
-    const wrong = new GmailAdapter({ client, account: 'someone@example.com', trashEnabled: false, ingestQuery: '' });
+    const wrong = new GmailAdapter({ client, account: 'someone@example.com', trashEnabled: false });
     await expect(wrong.currentHistoryId()).rejects.toBeInstanceOf(WrongMailboxError);
   });
 
@@ -43,7 +52,7 @@ describe('Gmail adapter, live (budget inbox, read-only)', () => {
     expect(BigInt(out.nextHistoryId) >= BigInt(now)).toBe(true);
   });
 
-  it('falls back to the ingest query (Trash excluded) for an expired history ID', async () => {
+  it('falls back to listing all mail (Trash excluded) for an expired history ID', async () => {
     const out = await gmail.listNewMessageIds({ historyId: '1', fallbackSince: new Date(Date.now() - 60 * DAY_MS) });
     expect(out.usedFallback).toBe(true);
     expect(out.ids.every((id) => /^[0-9a-f]+$/.test(id))).toBe(true);
@@ -53,7 +62,7 @@ describe('Gmail adapter, live (budget inbox, read-only)', () => {
     // Processed alerts are trashed by hand today, so the inbox itself may hold none: look in Trash too (read-only).
     // Through callGoogle: a raw client error would print `q`, which holds the real sender/self addresses.
     const res = await callGoogle('gmail', 'live.list', () =>
-      client.users.messages.list({ userId: 'me', q: ingestQuery(config), includeSpamTrash: true, maxResults: 5 }),
+      client.users.messages.list({ userId: 'me', q: alertsQuery(), includeSpamTrash: true, maxResults: 5 }),
     );
     const ids = (res.data.messages ?? []).flatMap((m) => (m.id ? [m.id] : []));
     expect(ids.length).toBeGreaterThan(0);

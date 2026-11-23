@@ -83,11 +83,6 @@ export function createSyncService(env: SyncEnv, p: Persistence, logger: Logger):
       logger,
     },
     {
-      ingest: {
-        ingestSenders: config.INGEST_SENDERS,
-        selfEmails: config.SELF_EMAILS,
-        calcioSubject: config.CALCIO_SUBJECT_REGEX,
-      },
       parser: { selfEmails: config.SELF_EMAILS, calcioSubject: config.CALCIO_SUBJECT_REGEX },
       build: {
         cardRoutes: config.CARD_ROUTES,

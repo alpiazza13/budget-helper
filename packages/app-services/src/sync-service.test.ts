@@ -29,11 +29,6 @@ import {
 const SELF = 'you@example.com';
 const calcioSubject = /^\s*calcio update\s*$/i;
 const settings: SyncSettings = {
-  ingest: {
-    ingestSenders: ['alerts@notify.wellsfargo.com', 'venmo@venmo.com', 'onlinebanking@ealerts.bankofamerica.com'],
-    selfEmails: [SELF],
-    calcioSubject,
-  },
   parser: { selfEmails: [SELF], calcioSubject },
   build: {
     cardRoutes: {
@@ -149,23 +144,23 @@ beforeEach(() => {
 });
 
 describe('SyncService.run', () => {
-  it('stores allowlisted mail, creates suggestions, skips the rest, and advances the cursor', async () => {
+  it('stores every email (suggestions where a parser matches, unparsed otherwise) and advances the cursor', async () => {
     listing([
       wf('m1'),
       venmoDirect('m2', 'Pal Person requests $5.00', NOON_NY),
       { id: 'm3', internalDate: NOON_NY, from: 'news@shop.example.com', subject: 'Sale!' },
       { id: 'm4', internalDate: NOON_NY, from: 'alerts@notify.wellsfargo.com', subject: 'Your statement is ready' },
+      { id: 'm5', internalDate: NOON_NY, from: SELF, subject: 'whole foods', text: 'paid 15 dollars for groceries' },
     ]);
     const summary = await service().run();
 
     expect(summary).toMatchObject({
       outcome: 'completed',
-      listed: 4,
-      stored: 3,
-      notIngested: 1,
+      listed: 5,
+      stored: 5,
       suggested: 1,
       ignored: 1,
-      unparsed: 1,
+      unparsed: 3,
       suggestionsCreated: 1,
       cursorAdvanced: true,
     });
@@ -192,7 +187,9 @@ describe('SyncService.run', () => {
     // An allowlisted sender with no matching parser: stored for "Needs attention", no parser id.
     expect(emails.items.get('m4')).toMatchObject({ disposition: 'unparsed', suggestionIds: [] });
     expect(emails.items.get('m4')?.parserId).toBeUndefined();
-    expect(emails.items.has('m3')).toBe(false);
+    // Not from a known sender, and the owner's free-text note: stored for "Needs attention" (ADR-0018).
+    expect(emails.items.get('m3')).toMatchObject({ disposition: 'unparsed', suggestionIds: [] });
+    expect(emails.items.get('m5')).toMatchObject({ disposition: 'unparsed', suggestionIds: [] });
     expect([...blobs.items.keys()]).toContain('emails/m1/body.txt');
     const headers = blobs.items.get('emails/m1/headers.json');
     expect(typeof headers === 'string' && JSON.parse(headers)).toMatchObject({ threadId: 't-m1' });
@@ -444,18 +441,20 @@ describe('SyncService.run', () => {
     expect(suggester.purchaseCalls).toEqual([]);
   });
 
-  it('keeps an allowlisted email that can’t be unwrapped (as unparsed), and still never stores other mail', async () => {
+  it('keeps an email that can’t be unwrapped, as unparsed', async () => {
     // A non-string body makes unwrapping throw, standing in for a bug in the unwrapper.
-    const broken = (m: DecodedMessage) => ({ ...m, text: 42 as unknown as string });
-    listing([
-      broken(wf('bank')),
-      broken({ id: 'mine', internalDate: NOON_NY, from: SELF, subject: 'groceries list' }),
-      broken({ id: 'news', internalDate: NOON_NY, from: 'news@shop.example.com', subject: 'Sale!' }),
-    ]);
+    listing([{ ...wf('bank'), text: 42 as unknown as string }]);
     const summary = await service().run();
-    expect(summary).toMatchObject({ stored: 1, unparsed: 1, processingErrors: 1, notIngested: 2 });
+    expect(summary).toMatchObject({ stored: 1, unparsed: 1, processingErrors: 1, cursorAdvanced: true });
     expect(emails.items.get('bank')).toMatchObject({ disposition: 'unparsed', suggestionIds: [] });
-    expect(emails.items.has('mine')).toBe(false);
+  });
+
+  it('skips mail the budget inbox sent, but keeps a message it sent to itself', async () => {
+    mail.add(wf('sent'), ['SENT']);
+    mail.add(wf('to-self', '$2.00'), ['SENT', 'INBOX']);
+    mail.listing = { ids: ['sent', 'to-self'], nextHistoryId: '20' };
+    expect(await service().run()).toMatchObject({ skipped: 1, stored: 1 });
+    expect(emails.items.has('sent')).toBe(false);
   });
 
   it('stores the email as unparsed when processing fails after the fetch, and moves on', async () => {
