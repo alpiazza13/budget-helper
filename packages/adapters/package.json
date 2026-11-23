@@ -14,6 +14,10 @@
     "@budget-helper/app-services": "workspace:*",
     "@budget-helper/contracts": "workspace:*",
     "@budget-helper/domain": "workspace:*",
+    "@googleapis/gmail": "22.0.2",
+    "@googleapis/sheets": "18.1.2",
+    "google-auth-library": "11.3.3",
+    "postal-mime": "catalog:",
     "ulid": "3.0.2",
     "zod": "catalog:"
   }
