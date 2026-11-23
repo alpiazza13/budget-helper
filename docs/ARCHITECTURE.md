@@ -91,22 +91,26 @@ The rule is enforced by tooling ([ADR-0013](adr/0013-toolchain.md)): `eslint.bou
 ```ts
 interface MailPort      { currentHistoryId(): Promise<string>;
                           listNewMessageIds({historyId, fallbackSince}): Promise<{ids, nextHistoryId, usedFallback}>;
+                          listMessageIdsSince(since): Promise<{ids, nextHistoryId}>;
                           getMessage(id): Promise<FetchedMessage | undefined>; trash(id): Promise<'trashed'|'disabled'|'not_found'> }
 interface SheetPort     { readHeader(tab): Promise<string[]>; readRows(tab, {fromRow, toRow}): Promise<{rowNumber, result}[]>;
                           findNextEmptyRow(tab): Promise<number>; writeRow(tab, rowNumber, row): Promise<void>;
                           writeCell(tab, rowNumber, column A–F, value): Promise<void>; readCategoryVocab(tab): Promise<string[]> }
-interface SuggesterPort { enrichPurchase(input): Promise<PurchaseEnrichment>; extractCalcio(input): Promise<CalcioExtraction>;
-                          fallbackExtract(input): Promise<FallbackExtraction> }
+interface SuggesterPort { modelId; enrichPurchase(input): Promise<PurchaseEnrichment>; extractCalcio(input): Promise<CalcioExtraction>;
+                          fallbackExtract(input): Promise<FallbackExtraction> /* Stage 5b */ }
+interface Logger        { info(event, fields?); warn(event, fields?); error(event, fields?) }  // IDs, counts, codes only
 interface BlobPort      { put(key, body: Uint8Array | string): Promise<void>; get(key): Promise<Uint8Array | undefined> }
 interface LockPort      { acquire(name, ttlMs): Promise<Lease | undefined>; renew(lease, ttlMs): Promise<Lease | undefined>;
                           release(lease): Promise<boolean>; forceRelease(name): Promise<boolean> }
 interface Clock         { now(): Date }
 // + repositories: UsersRepo, EmailsRepo, SuggestionsRepo, InteractionsRepo, MemoryRepo, RulesRepo, MetaRepo
 ```
+The suggester port (`ports/suggester.ts`) takes the requests built by the domain (`enrichmentRequest`: tab, amount, date, merchant text or Venmo note and counterparty *class*, never the counterparty's name) and returns the contracts' `PurchaseEnrichment` / `CalcioExtraction` (judgment fields only; zod-validated). `FakeSuggester` (`packages/adapters/src/suggester/`, `SUGGESTER=fake`) returns deterministic placeholders: the merchant text or Venmo note as the description, category `Uncategorized`. The Bedrock suggester arrives in Stage 5b, with `fallbackExtract`.
+
 Persistence ports live in `packages/app-services/src/ports/persistence.ts`, with the shared `VersionConflictError` and `AlreadyExistsError`. `BlobPort` uses `Uint8Array`, not Node's `Buffer`, because app-services does no I/O. `get` returns `undefined` for a missing key.
 
 Google ports live in `packages/app-services/src/ports/google.ts`, with `GoogleApiError` (`api`, `operation`, HTTP `status`, short `reason` code such as `PERMISSION_DENIED` or `invalid_grant`, plus for Sheets the `tabKey`, and Google's structured `detail` such as `RATE_LIMIT_EXCEEDED` when sent; e.g. `sheets readHeader(partner_spending) failed: HTTP 400 INVALID_ARGUMENT`), `SchemaMismatchError` and `RowNotEmptyError`. The adapters (`packages/adapters/src/google/`) use the official per-API clients, and every call goes through `callGoogle`, which drops Google's message and the request, so errors never carry a tab title or a row ([ADR-0016](adr/0016-google-clients-and-raw-mime.md)):
-- **Gmail** (`GmailAdapter`, OAuth refresh token): before its first real request, each adapter checks the token's mailbox (`getProfile`) is `GMAIL_ACCOUNT`, or throws `WrongMailboxError` (a disabled `trash` makes no request at all). `history.list` pages from the stored history ID (`messageAdded` only; messages labelled `DRAFT`, `SPAM` or `TRASH` are skipped, matching the fallback query). The new cursor is the **first** page's `historyId`, so mail that arrives while paging is picked up by the next run rather than skipped. On a 404 on the first page (history expired) it reads the current history ID **first**, then lists the ingest query `{from:<INGEST_SENDERS and SELF_EMAILS>} after:<epoch seconds>` (Trash excluded), oldest first. `getMessage` fetches `format=raw` and decodes it with `postal-mime` exactly like `pnpm fixtures:scrub`, and returns `undefined` for a deleted message. `trash` moves one message and makes no request when `GMAIL_TRASH_ENABLED=false`.
+- **Gmail** (`GmailAdapter`, OAuth refresh token): before its first real request, each adapter checks the token's mailbox (`getProfile`) is `GMAIL_ACCOUNT`, or throws `WrongMailboxError` (a disabled `trash` makes no request at all). `history.list` pages from the stored history ID (`messageAdded` only; messages labelled `DRAFT`, `SPAM` or `TRASH` are skipped, matching the fallback query). The new cursor is the **first** page's `historyId`, so mail that arrives while paging is picked up by the next run rather than skipped. On a 404 on the first page (history expired) it falls back to `listMessageIdsSince`: read the current history ID **first**, then list the ingest query `{from:<INGEST_SENDERS and SELF_EMAILS>} after:<epoch seconds>` (Trash excluded), oldest first. A first run started with `sync:init --since` uses the same listing directly. `getMessage` fetches `format=raw` and decodes it with `postal-mime` exactly like `pnpm fixtures:scrub`, and returns `undefined` for a deleted message. `trash` moves one message and makes no request when `GMAIL_TRASH_ENABLED=false`.
 - **Sheets** (`SheetsAdapter`, service account): tab titles from config, always quoted in A1 notation. `writeRow` and `writeCell` check the header first (cached per adapter instance once it matched) and only accept rows ≥ 2 and columns A–F. `writeRow` also refuses a row that already has content in A–F (`RowNotEmptyError`) and checks that Sheets reports one updated row. If the row is past the end of a full tab (Sheets answers 400 and the grid is shorter), it first inserts the missing blank rows at the bottom, copying the last row's formatting, at most 10 ([ADR-0017](adr/0017-grow-full-tabs.md)). `findNextEmptyRow` uses the last non-empty cell of column A. `readCategoryVocab` returns the distinct Category values of the last 500 rows, most used first.
 
 ## 3. Tab registry (code)
@@ -163,7 +167,7 @@ Table names are `TABLE_PREFIX` + the name below (`bh-dev-Users` locally; prod ge
 | `Interactions` | PK `suggestionId`, SK `sk` = `<at>#<id>` | `id` (ULID), `at`, `action` (`edit`\|`approve`\|`reject`\|`retry`\|`dismiss`), `userEmail`, `before`, `after`, `note?` | — |
 | `Memory` | PK `key` (`merchant#<normalized>` or `calcio-team#<team>`), SK `sk` = `<at>#<suggestionId>` | `at`, `tabKey`, `row` (final approved values), `suggestionId` | — |
 | `ParsingRules` | PK `ruleset` (`default`), SK `sk` = version zero-padded to 6 digits | `version`, `text`, `createdBy`, `createdAt`, `active` | — |
-| `Meta` | PK `pk` | sync cursor (`pk=sync#gmail`: `historyId`, `lastRunAt`, `lastSuccessAt`, `lastError`), locks (`pk=lock#<name>`: `owner`, `expiresAt`), applied migrations (`pk=migration#<id>`: `appliedAt`), category vocab cache (`pk=vocab#<tab>`: `categories`, `fetchedAt`) | — |
+| `Meta` | PK `pk` | sync cursor (`pk=sync#gmail`: `historyId`, `startFrom` (set by `sync:init`), `lastRunAt`, `lastSuccessAt`, `lastError`), locks (`pk=lock#<name>`: `owner`, `expiresAt`), applied migrations (`pk=migration#<id>`: `appliedAt`), category vocab cache (`pk=vocab#<tab>`: `categories`, `fetchedAt`) | — |
 
 Repository behavior worth knowing:
 - **Suggestions**: `create` fails if the id exists. `update(next, expectedVersion)` is a conditional put (`version = expectedVersion`). It stores `expectedVersion + 1`, and throws `VersionConflictError` if the item changed or `NotFoundError` if it was never stored, so of two concurrent edits only one wins. `listByStatus` and `SourceEmails.listByDisposition` page newest first with an opaque cursor.
@@ -178,12 +182,12 @@ Repository behavior worth knowing:
 type Operation =
   | { type: 'append'; tabKey: TabKey; row: SpendingRow | CalcioRow }
   | { type: 'adjust'; tabKey: 'spending' | 'partner_spending';
-      rowRef: { rowNumber: number; expected: { date: string; description: string; priceCents: number } };
-      deltaCents: number };   // negative for reimbursements
+      rowRef?: { rowNumber: number; expected: { date: string; description: string; priceCents: number } };
+      deltaCents: number };   // negative for reimbursements; rowRef absent until a row is picked (sync can't know it)
 type OpStatus = { index: number; state: 'todo' | 'writing' | 'done' | 'failed'; rowNumber?: number; error?: string };
 ```
 
-**Blob keys**: `emails/<messageId>/body.html`, `emails/<messageId>/body.txt`, `emails/<messageId>/headers.json` (`emailBlobKeys()`). Keys are validated: `/`-separated segments of letters, digits, `.`, `_` and `-`, with no segment starting with `.`. So the filesystem store (`BLOB_STORE=fs`, `.data/blobs/`, written atomically, files mode 600) can't be steered outside its directory. The S3 store (`BLOB_STORE=s3`) uses the same keys in `BLOB_S3_BUCKET`.
+**Blob keys**: `emails/<messageId>/body.html`, `emails/<messageId>/body.txt`, `emails/<messageId>/headers.json` (`emailBlobKeys()` in app-services, which writes them during sync; `headers.json` holds the decoded From/To/Subject/Date, thread ID and labels). Keys are validated: `/`-separated segments of letters, digits, `.`, `_` and `-`, with no segment starting with `.`. So the filesystem store (`BLOB_STORE=fs`, `.data/blobs/`, written atomically, files mode 600) can't be steered outside its directory. The S3 store (`BLOB_STORE=s3`) uses the same keys in `BLOB_S3_BUCKET`.
 
 **Table definitions** live in one module (`packages/adapters/src/dynamo/tables.ts`) imported by both CDK and `scripts/create-local-tables.ts`, so local and cloud tables never drift apart. All tables are on-demand, and every GSI projects all attributes. `pnpm db:create-tables` and `pnpm db:reset` refuse any endpoint that isn't localhost. AWS tables are CDK's.
 
@@ -248,23 +252,36 @@ sequenceDiagram
   participant D as Dynamo/Blob
   participant P as Domain (parse/route)
   participant AI as Bedrock
-  S->>M: acquire lock#sync (lease 5 min)
-  S->>M: read historyId
-  S->>G: history.list(startHistoryId) [404 → messages.list(q, after)]
+  S->>M: acquire lock#sync (lease 5 min, renewed when half is left)
+  S->>M: read cursor (none → "run pnpm sync:init")
+  S->>G: history.list(historyId) [404 → messages.list(q, after: last success − 1 day)] or, with only startFrom, messages.list(q, after: startFrom)
   loop each new messageId
     S->>D: exists? → skip
-    S->>G: messages.get(format=full)
-    S->>P: allowlisted? parse → events
-    S->>D: store SourceEmail + blobs
-    S->>P: route, dedupe (byDedupeKey)
+    S->>G: messages.get(format=raw) → skip Draft/Spam/Trash
+    S->>P: unwrap forward, ingest filter (else never stored), parse → events
+    S->>D: Venmo self↔partner: find the other copy (byDedupeKey, date ±1, + this run's) → link instead of a new suggestion
     S->>AI: enrich / extract (validated with zod)
-    S->>D: put Suggestion(pending), link email
+    S->>P: build draft; possible_duplicate vs pending appends + the tab's last 200 sheet rows
+    S->>D: put blobs, Suggestion(pending) / link, then SourceEmail (last)
+    S->>G: trash if due (AUTO_TRASH_IGNORED, or linked only to resolved suggestions); disabled → log "would trash"
   end
-  S->>M: save new historyId, lastSuccessAt; release lock
+  S->>M: save new historyId, lastSuccessAt (only if every message was stored); release lock
 ```
-Each message is processed independently. A failure on one is recorded (`disposition=unparsed`, warning `processing_error`) and does not block the others. The cursor only advances past messages that were stored.
+Code: `SyncService` (`packages/app-services/src/sync-service.ts`) over the domain's `shouldIngest`, `parseView`, `planVenmo`/`enrichmentRequest`/`buildDraft` (`suggestion-builder.ts`), `duplicateWarnings`, `venmoDedupeLookupKeys`/`venmoLinkDecision` (`dedupe.ts`). CLI: `pnpm sync` (`scripts/sync.ts`); wiring in `scripts/lib/sync-wiring.ts`.
 
-On the 404 fallback, `messages.list` excludes Trash: processed mail is in Trash, and mail trashed by hand before the app existed must not come back as suggestions. Pass `fallbackSince` = last success minus a margin (say a day); messages already stored are skipped.
+**Failure policy.** Each message is processed independently.
+- A message that can't be **fetched or stored** (Gmail, DynamoDB or blob error) isn't recorded at all; the cursor is **not** advanced while any message of the run failed that way, so the next run retries it (stored messages are skipped). `lastError` says how many.
+- A failure **after the fetch** (parser, suggester, builder, validation) stores the email as `unparsed` with no suggestion, so one bad message can't block the inbox. Unparsed emails have no suggestion until Stage 5b adds the AI fallback.
+- A wrong mailbox (`WrongMailboxError`), a revoked token (`invalid_grant`) or a lost lock stops the run, records `lastError` and leaves the cursor where it was.
+- The email is written **last**: its existence marks the message as done. A crash between creating a suggestion and creating its email reprocesses the message next run; the second purchase suggestion is then flagged `possible_duplicate` (same tab, date and amount pending), and a Venmo copy finds its own suggestion and links instead. Accepted rather than made transactional.
+
+**Linking Venmo copies.** A copy is linked to an existing suggestion only if that suggestion has exactly one source email and it came from the *other* person's account (owner derived from the stored event's envelope). A second copy from the same account, or a third copy, is a separate transfer of the same amount: it gets its own suggestion with `possible_duplicate`. Linking happens before the suggester is called, so a linked copy costs no AI call. The GSI is eventually consistent, so the run also remembers the suggestions it created.
+
+**Duplicate check.** Appends are compared (tab, date, amount) with pending suggestions (listed once per run, plus this run's) and with the last 200 rows of each tab the run appends to (read once per tab per run). If a tab can't be read, the check uses only the pending suggestions for it and the summary says so; the sync itself carries on.
+
+On the 404 fallback, `messages.list` excludes Trash: processed mail is in Trash, and mail trashed by hand before the app existed must not come back as suggestions. `fallbackSince` = last success (or `startFrom`) minus a day; messages already stored are skipped.
+
+**Starting point.** Without a cursor, sync does nothing and says to run `pnpm sync:init`: `--from-now` stores the current history ID (existing mail is never suggested; cut-over, Stage 8); `--since YYYY-MM-DD` stores only `startFrom` (midnight in New York), so the first run lists mail received since then, Trash excluded, and stores a history cursor afterwards.
 
 ### 6.3 Approve / publish
 1. Conditional update: `status=pending AND version=:v` → `status=publishing`, `version+1`, operations replaced by the edited ones (validated against the tab schemas). Write an `approve` Interaction with before/after.

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Draft v1 — approved for implementation |
-| Last updated | 2026-11-22 |
+| Last updated | 2026-11-23 |
 | Related | [ARCHITECTURE.md](ARCHITECTURE.md) · [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) · [ADRs](adr/) |
 
 > **Privacy rule for this repo:** the owner's partner is only ever called "partner" in code, docs, tests, commit messages and logs. Her name, the real partner tab title, card digits, email addresses and the spreadsheet ID live only in `.env` (locally) and SSM Parameter Store (in AWS). See [ADR-0009](adr/0009-private-values-outside-git.md).
@@ -125,7 +125,7 @@ User: edit / approve / reject ◀───────────────�
 5. **Enrich with AI** (Bedrock): description, category and period for purchases; extraction for calcio; best-effort fields for `unparsed`. The AI gets the parsed event, not the raw email (except for the `unparsed` fallback, which is redacted first; see §12).
 6. **Create a Suggestion** with `aiOperations` (immutable) and `operations` (editable), plus warnings and confidence.
 
-Warnings shown in the UI include: `possible_duplicate` (same tab, date and amount already in the sheet or pending), `needs_review` (AI fallback, or a validation check failed), `new_category` (category not in the tab's vocabulary), `no_candidate_row` (reimbursement with no match).
+Warnings shown in the UI include: `possible_duplicate` (same tab, date and amount already in the sheet's last 200 rows or in a pending suggestion; also a Venmo transfer that matched another's dedupe key without being linkable), `needs_review` (AI fallback, unknown card or Venmo account, calcio venue not from memory, or a validation check failed), `new_category` (category not in the tab's vocabulary), `no_candidate_row` (reimbursement with no match).
 
 ## 7. Routing
 
@@ -146,7 +146,7 @@ Warnings shown in the UI include: `possible_duplicate` (same tab, date and amoun
 ### Venmo account owner
 The budget inbox receives Venmo notifications for two accounts. Owner is decided by the envelope:
 - Forwarded by an address in `SELF_EMAILS` → owner = **self**.
-- Sent directly by `venmo@venmo.com` → owner = `VENMO_DIRECT_OWNER` (expected: `partner`; see open question Q1).
+- Arriving "directly" from `venmo@venmo.com` → owner = `VENMO_DIRECT_OWNER` (expected: `partner`; see open question Q1), **unless** its `To:` is one of `SELF_EMAILS`, then **self**. These copies are Gmail auto-forwards from the mailbox the Venmo account notifies: an auto-forward keeps Venmo as the sender and the original `To:` (and adds `X-Forwarded-To`), whereas the owner's manual forwards are re-sent from their own address. So if the owner ever switches to an auto-forward filter, their payments still go to their own tab.
 
 Forwarded by anyone else → owner unknown, and the suggestion is flagged `needs_review`.
 
@@ -166,7 +166,9 @@ Rows are **net of reimbursement**: if someone pays the owner back for part of a 
 | Owner pays partner $N | mirror image: `adjust` partner's original row by −N **and** `append` to `spending` (assumption; see Q2) |
 | Friend pays partner | `adjust` partner's original row by −N (assumption; see Q2) |
 
-**Dedupe**: a self↔partner transfer usually arrives twice (once from each Venmo account). Key: `venmo:{payer}:{payee}:{amountCents}:{localDate}`. The second email is linked to the existing suggestion instead of creating a new one, even if that suggestion is already published. The two copies' dates come from different places (the forward header vs. the direct copy's receive time), so near midnight, or with a delivery delay, they can differ by a day: the lookup also tries the key with the date ±1 day. Linking only proposes; the user still reviews it, and same-amount transfers between the two on adjacent days are rare.
+One rule produces the whole table (`planVenmo`, `packages/domain/src/suggestion-builder.ts`): if the **payee** is the owner or partner, their original row is adjusted by −N; if the **payer** is the owner or partner, they get a new row of N with Method `Venmo`. An adjust is created **without a row** (`rowRef` absent): the row is picked when the suggestion is viewed (below), and publishing refuses an adjust without one. The payer's row in a self↔partner transfer is provisional when created (payment date, description from the note): picking the original row copies its date, description, category and period into it (Stage 6b/7a). A payment whose account is unclear (forwarded by an unknown address) or whose counterparty is the account owner gets no operations and `needs_review`.
+
+**Dedupe**: a self↔partner transfer usually arrives twice (once from each Venmo account). Key: `venmo:{payer}:{payee}:{amountCents}:{localDate}`. The second email is linked to the existing suggestion instead of creating a new one, even if that suggestion is already published. The two copies' dates come from different places (the forward header vs. the direct copy's receive time), so near midnight, or with a delivery delay, they can differ by a day: the lookup also tries the key with the date ±1 day. Linking only proposes; the user still reviews it, and same-amount transfers between the two on adjacent days are rare. A copy is linked only to a suggestion that has exactly one copy so far, from the **other** person's account; otherwise (a second copy from the same account, or a third copy) it is a separate transfer and gets its own suggestion, flagged `possible_duplicate`.
 
 **Finding the original row** happens when the suggestion is viewed, not frozen when it's created, because the original may be approved later:
 - Candidates are **published rows** in the target tab: the last ~200 rows from the sheet, filtered to dates from (payment date − 21 days) to the payment date, with price ≥ N.
@@ -189,6 +191,8 @@ AI extraction (Bedrock, tool-forced JSON) returns:
 Then:
 - `location` comes from calcio memory (team keyword → most recent venue seen in the tab, bootstrapped by reading existing rows). If unknown, the AI guesses and the suggestion is flagged `needs_review`.
 - `price` = 0. `period` = blank, unless the parsing rules say otherwise.
+
+Until Stage 5c, calcio suggestions come from the fake extraction: the New York send date, duration 0, the text as notes, location `unknown`, always `needs_review`.
 
 ## 10. Review and publish
 
@@ -263,7 +267,7 @@ pending ──approve──▶ publishing ──ok──▶ published
 
 | # | Question | Current assumption |
 |---|---|---|
-| Q1 | Are Venmo emails sent directly (not forwarded) to the budget inbox always from the partner's Venmo account? | Yes → `VENMO_DIRECT_OWNER=partner` |
+| Q1 | Are Venmo emails sent directly (not forwarded) to the budget inbox always from the partner's Venmo account? | Yes → `VENMO_DIRECT_OWNER=partner`. They are Gmail auto-forwards (all captured ones carry `X-Forwarded-To` and one constant `To:`); a direct copy addressed to one of `SELF_EMAILS` counts as the owner's (§7). |
 | Q2 | When the owner pays the partner (or a friend pays the partner), is it the mirror image of §8? | Yes, mirror image |
 | Q3 | For the partner's reimbursement row, is Method `Venmo` and date = original row's date right? | Yes |
 | Q4 | Zelle notifications (forwarded): same as Venmo reimbursements? | v1: `unparsed` → manual |

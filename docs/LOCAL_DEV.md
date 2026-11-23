@@ -52,6 +52,22 @@ pnpm sync                   # one sync run; prints a summary
 pnpm sync:watch             # sync every 15 min in the foreground
 ```
 
+## Sync (budget inbox → local suggestions)
+Reads the real budget inbox (trash disabled), reads the dev sheet (for the duplicate check only), and writes emails and suggestions to local DynamoDB and `.data/blobs/`.
+```bash
+pnpm sync:init --since 2026-11-01   # first time: process mail received since then (Trash excluded)
+#   or: pnpm sync:init --from-now   # skip everything already in the inbox (cut-over, Stage 8)
+pnpm sync                           # one run, then a summary of counts
+pnpm sync --verbose                 # also one line per stored message (message ID, disposition, counts)
+pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
+```
+- Needs `SUGGESTER=fake` until Stage 5b (descriptions are the merchant text or Venmo note, category `Uncategorized`), and the Gmail, Sheets and data keys (`pnpm config:check`). The login and Bedrock keys aren't needed.
+- Re-running is safe: stored messages are skipped. `sync:init --since <date> --force` re-lists the same mail to check that (it reports "already stored").
+- `sync:init` refuses to replace an existing cursor without `--force`. To start over completely: `pnpm db:reset --yes`, then `sync:init` again.
+- Only mail that is **not in Trash** is processed, so alerts you've already trashed by hand won't show up. To try more cases, leave a few new alerts in the inbox.
+- Look at the results in the dynamodb-admin UI ([Local database](#local-database)): `bh-dev-Suggestions` and `bh-dev-SourceEmails`.
+- Output is IDs, counts and codes only. `sync.would_trash messageId=…` lines show what would be trashed with `GMAIL_TRASH_ENABLED=true`.
+
 ## Safety defaults (keep them)
 - `BUDGET_SPREADSHEET_ID` = **dev copy**.
 - `GMAIL_TRASH_ENABLED=false`: the app logs `would trash <messageId>` instead.
@@ -75,7 +91,8 @@ pnpm sync:watch             # sync every 15 min in the foreground
 | `pnpm users:list` / `pnpm users:remove <email>`           | show / revoke the allowlist                                                                                             |
 | `pnpm meta:unlock <name>`                                 | force-release a stuck lease (`sync`, `migrate`, `sheet:<tab>`)                                                          |
 | `pnpm rules:set <file>` / `pnpm rules:show`               | manage parsing rules                                                                                                    |
-| `pnpm sync:init --from-now`                               | set the Gmail cursor to "now" (skip existing mail)                                                                      |
+| `pnpm sync` / `pnpm sync:watch`                           | one sync run / every 15 min (see [Sync](#sync-budget-inbox--local-suggestions))                                         |
+| `pnpm sync:init --from-now` / `--since YYYY-MM-DD`        | set where sync starts: "now" (skip existing mail) or a New York date; `--force` replaces an existing cursor             |
 | `pnpm gmail:authorize`                                    | loopback OAuth for the budget inbox; writes `GMAIL_REFRESH_TOKEN` into `.env` (SETUP §3)                                |
 | `pnpm fixtures:capture --into <parser-id> --query "<gmail query>" --limit 5` | pull raw samples (incl. Trash, read-only) into gitignored `fixtures-raw/<parser-id>/`; a query starting with `-` needs `--query="-…"` |
 | `pnpm fixtures:scrub`                                     | scrub `fixtures-raw/` → `packages/domain/test/fixtures/` (review every file! see PARSERS.md)                            |
@@ -83,7 +100,7 @@ pnpm sync:watch             # sync every 15 min in the foreground
 | `pnpm eval`                                               | run the AI suggester over fixtures/history and report agreement (costs Bedrock tokens)                                  |
 | `pnpm secrets:gitleaks`                                   | regenerate private gitleaks rules after changing `.env`                                                                 |
 
-Commands for later stages (sync, rules, e2e, eval, openapi) appear as those stages land. For the data commands (`db:*`, `migrate`, `users:*`, `meta:unlock`) and how tests use DynamoDB Local, see [Local database](#local-database).
+Commands for later stages (rules, e2e, eval, openapi) appear as those stages land. For the data commands (`db:*`, `migrate`, `users:*`, `meta:unlock`) and how tests use DynamoDB Local, see [Local database](#local-database).
 
 ## Live Google tests
 `LIVE_TESTS=1 pnpm test:live` (or `LIVE_TESTS=1` in `.env`) runs `packages/*/src/**/*.live.test.ts` against the real APIs, using the repo's `.env` only (there's no `--env`, and apart from `LIVE_TESTS` itself, variables exported in your shell are ignored). It takes about 10 s. Run it after changing a Google adapter, after Google setup (SETUP §2), or when you suspect Google changed something.
