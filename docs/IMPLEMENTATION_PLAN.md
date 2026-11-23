@@ -66,7 +66,7 @@ Stages 0–8 run **entirely locally**. AWS starts in Stage 9.
 - `pnpm sync:init --from-now` = `MailPort.currentHistoryId()`.
 - `listNewMessageIds` returns every added message, not just ingest senders, so the ingest filter still applies. On a fallback, pass `fallbackSince` = last success minus a margin; the fallback excludes Trash.
 - `trash` returns `'disabled'` when `GMAIL_TRASH_ENABLED=false`: log `would trash <id>`.
-- Catch `GoogleApiError` with `reason: 'invalid_grant'` to point at RUNBOOK (re-authorize).
+- Catch `GoogleApiError` with `reason: 'invalid_grant'` to point at RUNBOOK (re-authorize). `WrongMailboxError` (the token isn't for `GMAIL_ACCOUNT`) must stop the run without advancing the cursor.
 
 For Stage 6b: `SchemaMismatchError` → `schema_mismatch`, `RowNotEmptyError` → `publish_failed` with a "next row isn't empty" message, `RangeError` from `writeRow` (target more than 10 rows past the end of the tab) → `publish_failed`. An append op in `writing` must first look for its own content (DESIGN §10) **before** calling `writeRow`: if a write landed but its response was lost, the retry would otherwise hit `RowNotEmptyError` on its own row. Create one `SheetsAdapter` per invocation, since the header check is cached for the adapter's lifetime.
 

@@ -44,6 +44,17 @@ export class GoogleApiError extends Error {
 
 // ---------- Gmail ----------
 
+/**
+ * The Gmail token belongs to a different mailbox than `GMAIL_ACCOUNT` (e.g. a refresh token pasted from the wrong
+ * account). Nothing was read or trashed. Names no addresses.
+ */
+export class WrongMailboxError extends Error {
+  override readonly name = 'WrongMailboxError';
+  constructor() {
+    super('the Gmail token is for a different mailbox than GMAIL_ACCOUNT: re-run `pnpm gmail:authorize`');
+  }
+}
+
 /** One fetched message: decoded content plus Gmail's bookkeeping. */
 export interface FetchedMessage {
   message: DecodedMessage;

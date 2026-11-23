@@ -6,11 +6,12 @@
  *   about a week), `messages.list` with the ingest query since the caller's last success.
  * - Content: `messages.get(format=raw)`, decoded like the fixtures (`mime.ts`, ADR-0016).
  * - Trash: one message at a time, only when `GMAIL_TRASH_ENABLED=true`.
+ * - Mailbox check: before the first real request, the token's mailbox must be `GMAIL_ACCOUNT`.
  *
  * Never logs: message IDs are returned to the caller, which may log them; content never leaves as an error.
  */
 import type { FetchedMessage, MailPort, NewMessageIds, TrashResult } from '@budget-helper/app-services';
-import { GoogleApiError } from '@budget-helper/app-services';
+import { GoogleApiError, WrongMailboxError } from '@budget-helper/app-services';
 import { gmail, type gmail_v1 } from '@googleapis/gmail';
 import { OAuth2Client } from 'google-auth-library';
 import type { GmailConfig } from '../config.js';
@@ -25,6 +26,11 @@ const SKIPPED_LABELS = new Set(['DRAFT', 'SPAM', 'TRASH']);
 
 export interface GmailAdapterOptions {
   client: gmail_v1.Gmail;
+  /**
+   * `GMAIL_ACCOUNT`: the budget inbox. Before its first request each adapter checks the token is for this mailbox
+   * (`WrongMailboxError` otherwise), so a refresh token from the wrong account can't read or trash its mail.
+   */
+  account: string;
   /** `GMAIL_TRASH_ENABLED`. When false, `trash` makes no request. */
   trashEnabled: boolean;
   /** Gmail search for the fallback, e.g. `{from:a@x.com from:b@y.com}` (see `ingestQuery`). */
@@ -46,19 +52,34 @@ function assertMessageId(id: string): void {
 
 export class GmailAdapter implements MailPort {
   private readonly users: gmail_v1.Resource$Users;
+  /** Set once the token's mailbox matched `account` (one check per adapter, i.e. per run). */
+  private verified = false;
 
   constructor(private readonly opts: GmailAdapterOptions) {
     this.users = opts.client.users;
   }
 
-  async currentHistoryId(): Promise<string> {
+  /** The mailbox's current history ID, after checking the token is for `account`. */
+  private async profile(): Promise<string> {
     const res = await callGoogle('gmail', 'getProfile', () => this.users.getProfile({ userId: 'me' }));
+    const address = res.data.emailAddress?.trim().toLowerCase();
+    if (address !== this.opts.account.trim().toLowerCase()) throw new WrongMailboxError();
+    this.verified = true;
     const id = res.data.historyId;
     if (!id) throw new GoogleApiError('gmail', 'getProfile', res.status, 'MISSING_HISTORY_ID');
     return id;
   }
 
+  private async ensureMailbox(): Promise<void> {
+    if (!this.verified) await this.profile();
+  }
+
+  async currentHistoryId(): Promise<string> {
+    return this.profile();
+  }
+
   async listNewMessageIds(input: { historyId: string; fallbackSince: Date }): Promise<NewMessageIds> {
+    await this.ensureMailbox();
     const fromHistory = await this.listHistory(input.historyId);
     if (fromHistory) return { ...fromHistory, usedFallback: false };
 
@@ -126,6 +147,7 @@ export class GmailAdapter implements MailPort {
 
   async getMessage(id: string): Promise<FetchedMessage | undefined> {
     assertMessageId(id);
+    await this.ensureMailbox();
     const res = await callGoogleOr404('gmail', 'messages.get', () =>
       this.users.messages.get({ userId: 'me', id, format: 'raw' }),
     );
@@ -142,6 +164,7 @@ export class GmailAdapter implements MailPort {
   async trash(id: string): Promise<TrashResult> {
     assertMessageId(id);
     if (!this.opts.trashEnabled) return 'disabled';
+    await this.ensureMailbox();
     const res = await callGoogleOr404('gmail', 'messages.trash', () => this.users.messages.trash({ userId: 'me', id }));
     return res ? 'trashed' : 'not_found';
   }
@@ -165,6 +188,7 @@ export function createGmailClient(
 export function createGmailAdapter(config: GmailConfig, opts: GoogleClientOptions = {}): GmailAdapter {
   return new GmailAdapter({
     client: createGmailClient(config, opts),
+    account: config.GMAIL_ACCOUNT,
     trashEnabled: config.GMAIL_TRASH_ENABLED,
     ingestQuery: ingestQuery(config),
   });

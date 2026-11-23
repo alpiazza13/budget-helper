@@ -1,4 +1,4 @@
-import { GoogleApiError } from '@budget-helper/app-services';
+import { GoogleApiError, WrongMailboxError } from '@budget-helper/app-services';
 import { describe, expect, it } from 'vitest';
 import { loadGmailConfig } from '../config.js';
 import { describeGoogleError } from './errors.js';
@@ -16,6 +16,13 @@ const config = (trash = false) =>
     INGEST_SENDERS: 'alerts@notify.wellsfargo.com,Venmo@Venmo.com',
     SELF_EMAILS: 'you@example.com',
   });
+
+const INBOX = 'budget-inbox@example.com';
+/** `users.getProfile`: the mailbox check (and "now"). Every adapter's first real request is preceded by one. */
+const profile = (historyId: string, emailAddress = INBOX): FakeRoute => ({
+  path: /\/profile$/,
+  body: { emailAddress, historyId },
+});
 
 const adapter = (routes: FakeRoute[], trash = false) => {
   const fake = fakeGoogle(routes);
@@ -69,17 +76,46 @@ describe('ingestQuery', () => {
 
 describe('GmailAdapter', () => {
   it('reads the current history ID with a refresh-token access token', async () => {
-    const { gmail, calls, tokenRequests } = adapter([
-      { path: /\/users\/me\/profile$/, body: { emailAddress: 'budget-inbox@example.com', historyId: '1234' } },
-    ]);
+    const { gmail, calls, tokenRequests } = adapter([profile('1234')]);
     expect(await gmail.currentHistoryId()).toBe('1234');
     expect(calls).toHaveLength(1);
     expect(tokenRequests[0]?.body).toMatchObject({ grant_type: 'refresh_token', refresh_token: 'refresh-token' });
   });
 
+  describe('mailbox check', () => {
+    it('refuses a token for another mailbox before reading anything, without naming either address', async () => {
+      const { gmail, calls } = adapter([profile('1', 'someone-else@example.com')]);
+      const err: unknown = await gmail
+        .listNewMessageIds({ historyId: '100', fallbackSince: new Date(0) })
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(WrongMailboxError);
+      expect(calls.map((c) => c.url.pathname.split('/').pop())).toEqual(['profile']);
+      expect((err as Error).message).not.toMatch(/@/);
+    });
+
+    it('refuses before trashing, too', async () => {
+      const { gmail, calls } = adapter([profile('1', 'someone-else@example.com')], true);
+      await expect(gmail.trash('abc123')).rejects.toBeInstanceOf(WrongMailboxError);
+      expect(calls.some((c) => c.method === 'POST')).toBe(false);
+    });
+
+    it('checks once per adapter, ignoring case', async () => {
+      const { gmail, calls, pending } = adapter([
+        profile('1', 'Budget-Inbox@Example.com'),
+        { path: /\/history\?/, body: { historyId: '100' } },
+        { path: /\/history\?/, body: { historyId: '100' } },
+      ]);
+      await gmail.listNewMessageIds({ historyId: '100', fallbackSince: new Date(0) });
+      await gmail.listNewMessageIds({ historyId: '100', fallbackSince: new Date(0) });
+      expect(calls.filter((c) => c.url.pathname.endsWith('/profile'))).toHaveLength(1);
+      expect(pending).toEqual([]);
+    });
+  });
+
   describe('listNewMessageIds', () => {
     it('pages history.list: added messages oldest first, once each, without drafts, spam or trash', async () => {
       const { gmail, calls } = adapter([
+        profile('1'),
         {
           path: /\/history\?(?!.*pageToken)/,
           body: {
@@ -105,14 +141,15 @@ describe('GmailAdapter', () => {
       const out = await gmail.listNewMessageIds({ historyId: '100', fallbackSince: new Date(0) });
       // The cursor is the first page's history ID: mail arriving while paging is picked up next run, not skipped.
       expect(out).toEqual({ ids: ['m1', 'm2'], nextHistoryId: '110', usedFallback: false });
-      const params = calls[0]?.url.searchParams;
+      // calls[0] is the mailbox check.
+      const params = calls[1]?.url.searchParams;
       expect(params?.get('startHistoryId')).toBe('100');
       expect(params?.get('historyTypes')).toBe('messageAdded');
-      expect(calls[1]?.url.searchParams.get('startHistoryId')).toBe('100');
+      expect(calls[2]?.url.searchParams.get('startHistoryId')).toBe('100');
     });
 
     it('keeps the cursor when nothing happened', async () => {
-      const { gmail } = adapter([{ path: /\/history\?/, body: { historyId: '100' } }]);
+      const { gmail } = adapter([profile('1'), { path: /\/history\?/, body: { historyId: '100' } }]);
       expect(await gmail.listNewMessageIds({ historyId: '100', fallbackSince: new Date(0) })).toEqual({
         ids: [],
         nextHistoryId: '100',
@@ -123,8 +160,9 @@ describe('GmailAdapter', () => {
     it('falls back to the ingest query when the history has expired (404), reading "now" first', async () => {
       const since = new Date('2026-11-20T15:00:00.000Z');
       const { gmail, calls } = adapter([
+        profile('1'),
         { path: /\/history\?/, status: 404, body: apiError(404, 'NOT_FOUND', 'Requested entity was not found.') },
-        { path: /\/profile$/, body: { historyId: '5000' } },
+        profile('5000'),
         {
           path: /\/messages\?(?!.*pageToken)/,
           body: { messages: [{ id: 'new2' }, { id: 'new1' }], nextPageToken: 't' },
@@ -133,14 +171,22 @@ describe('GmailAdapter', () => {
       ]);
       const out = await gmail.listNewMessageIds({ historyId: '100', fallbackSince: since });
       expect(out).toEqual({ ids: ['old1', 'new1', 'new2'], nextHistoryId: '5000', usedFallback: true });
-      expect(calls.map((c) => c.url.pathname.split('/').pop())).toEqual(['history', 'profile', 'messages', 'messages']);
-      expect(calls[2]?.url.searchParams.get('q')).toBe(
+      // Mailbox check, history (404), "now", then the search.
+      expect(calls.map((c) => c.url.pathname.split('/').pop())).toEqual([
+        'profile',
+        'history',
+        'profile',
+        'messages',
+        'messages',
+      ]);
+      expect(calls[3]?.url.searchParams.get('q')).toBe(
         `{from:alerts@notify.wellsfargo.com from:venmo@venmo.com from:you@example.com} after:${since.getTime() / 1000}`,
       );
     });
 
     it('treats a 404 on a later history page as an error, not an expired cursor', async () => {
       const { gmail } = adapter([
+        profile('1'),
         { path: /\/history\?(?!.*pageToken)/, body: { history: [], nextPageToken: 'p2', historyId: '1' } },
         { path: /\/history\?.*pageToken/, status: 404, body: apiError(404, 'NOT_FOUND', 'gone') },
       ]);
@@ -153,9 +199,9 @@ describe('GmailAdapter', () => {
 
   describe('getMessage', () => {
     it('fetches the raw message and decodes MIME like the fixtures', async () => {
-      const { gmail, calls } = adapter([{ path: /\/messages\/abc123\?/, body: rawMessage('abc123') }]);
+      const { gmail, calls } = adapter([profile('1'), { path: /\/messages\/abc123\?/, body: rawMessage('abc123') }]);
       const got = await gmail.getMessage('abc123');
-      expect(calls[0]?.url.searchParams.get('format')).toBe('raw');
+      expect(calls[1]?.url.searchParams.get('format')).toBe('raw');
       expect(got).toEqual({
         threadId: 'thread1',
         historyId: '1005',
@@ -175,7 +221,7 @@ describe('GmailAdapter', () => {
 
     it('decodes a single-part message without a To header', async () => {
       const raw = ['From: you@example.com', 'Subject: calcio update', '', 'Yesterday, 45 minutes', ''].join(CRLF);
-      const { gmail } = adapter([{ path: /\/messages\/m1\?/, body: rawMessage('m1', raw) }]);
+      const { gmail } = adapter([profile('1'), { path: /\/messages\/m1\?/, body: rawMessage('m1', raw) }]);
       const got = await gmail.getMessage('m1');
       expect(got?.message).toEqual({
         id: 'm1',
@@ -187,7 +233,10 @@ describe('GmailAdapter', () => {
     });
 
     it('returns undefined for a message that no longer exists', async () => {
-      const { gmail } = adapter([{ path: /\/messages\/gone1\?/, status: 404, body: apiError(404, 'NOT_FOUND', 'x') }]);
+      const { gmail } = adapter([
+        profile('1'),
+        { path: /\/messages\/gone1\?/, status: 404, body: apiError(404, 'NOT_FOUND', 'x') },
+      ]);
       expect(await gmail.getMessage('gone1')).toBeUndefined();
     });
 
@@ -208,18 +257,19 @@ describe('GmailAdapter', () => {
 
     it('trashes one message (never the thread) when enabled', async () => {
       const { gmail, calls } = adapter(
-        [{ method: 'POST', path: /\/messages\/abc123\/trash$/, body: { id: 'abc123' } }],
+        [profile('1'), { method: 'POST', path: /\/messages\/abc123\/trash$/, body: { id: 'abc123' } }],
         true,
       );
       expect(await gmail.trash('abc123')).toBe('trashed');
       expect(calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual([
+        'GET /gmail/v1/users/me/profile',
         'POST /gmail/v1/users/me/messages/abc123/trash',
       ]);
     });
 
     it('reports a message that is already gone', async () => {
       const { gmail } = adapter(
-        [{ method: 'POST', path: /\/trash$/, status: 404, body: apiError(404, 'NOT_FOUND', 'x') }],
+        [profile('1'), { method: 'POST', path: /\/trash$/, status: 404, body: apiError(404, 'NOT_FOUND', 'x') }],
         true,
       );
       expect(await gmail.trash('abc123')).toBe('not_found');
@@ -229,7 +279,7 @@ describe('GmailAdapter', () => {
   it('retries a rate-limited request', async () => {
     const fake = fakeGoogle([
       { path: /\/profile$/, status: 429, body: apiError(429, 'RESOURCE_EXHAUSTED', 'slow down') },
-      { path: /\/profile$/, body: { historyId: '77' } },
+      profile('77'),
     ]);
     const gmail = createGmailAdapter(config(), { fetchImplementation: fake.fetch, retries: 1 });
     expect(await gmail.currentHistoryId()).toBe('77');

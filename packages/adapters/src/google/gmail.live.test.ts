@@ -3,6 +3,7 @@
  * trashing forced off, and `trash` is never called (CLAUDE.md rule 3). Messages are decoded and validated, never
  * printed: assertions only compare booleans, counts and ID shapes.
  */
+import { WrongMailboxError } from '@budget-helper/app-services';
 import { DecodedMessage } from '@budget-helper/contracts';
 import type { gmail_v1 } from '@googleapis/gmail';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -19,10 +20,21 @@ let gmail: GmailAdapter;
 beforeAll(() => {
   config = loadGmailConfig(liveEnv());
   client = createGmailClient(config);
-  gmail = new GmailAdapter({ client, trashEnabled: false, ingestQuery: ingestQuery(config) });
+  gmail = new GmailAdapter({
+    client,
+    account: config.GMAIL_ACCOUNT,
+    trashEnabled: false,
+    ingestQuery: ingestQuery(config),
+  });
 });
 
 describe('Gmail adapter, live (budget inbox, read-only)', () => {
+  it('the token is for GMAIL_ACCOUNT, and another expected account is refused', async () => {
+    await expect(gmail.currentHistoryId()).resolves.toMatch(/^\d+$/);
+    const wrong = new GmailAdapter({ client, account: 'someone@example.com', trashEnabled: false, ingestQuery: '' });
+    await expect(wrong.currentHistoryId()).rejects.toBeInstanceOf(WrongMailboxError);
+  });
+
   it('reads the current history ID and lists nothing new since it', async () => {
     const now = await gmail.currentHistoryId();
     expect(now).toMatch(/^\d+$/);

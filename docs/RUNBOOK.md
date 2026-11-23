@@ -2,6 +2,7 @@
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
+| `WrongMailboxError: the Gmail token is for a different mailbox than GMAIL_ACCOUNT` | the refresh token was authorized as another account (or `GMAIL_ACCOUNT` is wrong); nothing was read or trashed | Check `GMAIL_ACCOUNT`; then `pnpm gmail:authorize` signed in as the budget inbox, and update `.env` / SSM. |
 | Sync fails with `invalid_grant` | Gmail refresh token revoked or expired (password change, app still in *Testing*, 6+ months unused) | Run `pnpm gmail:authorize` as the budget inbox; update `.env` / SSM `gmail-refresh-token`. If it recurs weekly, the OAuth app is in *Testing* (see SETUP §2.4). |
 | Sync logs `history cursor expired, falling back` | `historyId` older than Gmail retains (about a week offline) | Automatic: falls back to `messages.list` since last success. If the gap is large, review suggestions for duplicates. |
 | Sync stuck / "already running" | stale `lock#sync` lease after a crash | Leases expire after 5 min; to force: `pnpm meta:unlock sync` (only once you're sure no sync is running). |
