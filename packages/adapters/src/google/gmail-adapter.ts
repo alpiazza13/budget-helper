@@ -82,12 +82,16 @@ export class GmailAdapter implements MailPort {
     await this.ensureMailbox();
     const fromHistory = await this.listHistory(input.historyId);
     if (fromHistory) return { ...fromHistory, usedFallback: false };
+    return { ...(await this.listMessageIdsSince(input.fallbackSince)), usedFallback: true };
+  }
 
+  async listMessageIdsSince(since: Date): Promise<Omit<NewMessageIds, 'usedFallback'>> {
+    await this.ensureMailbox();
     // Read "now" BEFORE listing: a message arriving during the listing is then also in the next run's history,
     // instead of being missed between the list and the new cursor (stored messages are skipped, so overlap is fine).
     const nextHistoryId = await this.currentHistoryId();
-    const ids = await this.listByQuery(input.fallbackSince);
-    return { ids, nextHistoryId, usedFallback: true };
+    const ids = await this.listByQuery(since);
+    return { ids, nextHistoryId };
   }
 
   /** All `messageAdded` IDs since `startHistoryId`, oldest first; `undefined` if that history has expired (404). */

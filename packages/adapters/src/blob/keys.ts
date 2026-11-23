@@ -19,8 +19,5 @@ export function assertBlobKey(key: string): void {
   }
 }
 
-export const emailBlobKeys = (messageId: string) => ({
-  html: `emails/${messageId}/body.html`,
-  text: `emails/${messageId}/body.txt`,
-  headers: `emails/${messageId}/headers.json`,
-});
+/** The key layout lives in app-services, which writes the blobs during sync. */
+export { emailBlobKeys } from '@budget-helper/app-services';

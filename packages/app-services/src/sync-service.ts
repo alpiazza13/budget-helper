@@ -1,0 +1,611 @@
+/**
+ * SyncService (ARCHITECTURE §6.2): new budget-inbox mail → stored SourceEmails + pending Suggestions.
+ *
+ * One run: take `lock#sync`; list message IDs since the cursor (history, or the ingest query since `startFrom` /
+ * after an expired history); for each new message: fetch → ingest filter → parse → Venmo dedupe/link → suggester →
+ * draft → duplicate check → store (blobs, suggestions, then the email last) → trash if due; then advance the cursor.
+ *
+ * Failure policy:
+ * - A message that can't be fetched or stored (Gmail/DynamoDB/blob error) is retried by the next run: the cursor is
+ *   NOT advanced while any message of the run failed that way. Already-stored messages are skipped next time.
+ * - A failure after the fetch (parser, suggester, builder, validation) stores the email as `unparsed` with no
+ *   suggestion, so one bad message can't block the inbox.
+ * - A wrong mailbox, a revoked token (`invalid_grant`) or a lost lock stops the run without advancing the cursor.
+ * - Known gap: a crash between creating a suggestion and creating its email reprocesses the message next run. A
+ *   second purchase suggestion is then flagged `possible_duplicate` (same tab, date, amount pending); a Venmo copy
+ *   finds its own suggestion and links instead.
+ *
+ * Logs carry IDs, counts and codes only (CLAUDE.md rule 8).
+ */
+import { Suggestion, type ParsedEvent, type SourceEmail, type SyncCursor, type TabKey } from '@budget-helper/contracts';
+import {
+  allSuggestionsResolved,
+  buildDraft,
+  buildParserRegistry,
+  duplicateWarnings,
+  enrichmentRequest,
+  parseView,
+  pendingEntries,
+  planVenmo,
+  shouldIngest,
+  unwrapForwarded,
+  venmoDedupeLookupKeys,
+  venmoLinkDecision,
+  type BuildContext,
+  type EmailParser,
+  type Enrichment,
+  type ExistingEntry,
+  type IngestConfig,
+  type MessageView,
+  type ParserContext,
+  type Party,
+} from '@budget-helper/domain';
+import { emailBlobKeys } from './blob-keys.js';
+import {
+  GoogleApiError,
+  WrongMailboxError,
+  type FetchedMessage,
+  type MailPort,
+  type SheetPort,
+} from './ports/google.js';
+import type { Logger } from './ports/logger.js';
+import {
+  AlreadyExistsError,
+  VersionConflictError,
+  type BlobPort,
+  type Clock,
+  type EmailsRepo,
+  type Lease,
+  type LockPort,
+  type MetaRepo,
+  type RulesRepo,
+  type SuggestionsRepo,
+} from './ports/persistence.js';
+import type { SuggesterPort } from './ports/suggester.js';
+
+export const SYNC_LOCK = 'sync';
+export const SYNC_LOCK_TTL_MS = 5 * 60_000;
+/** The expired-history fallback lists mail since the last success minus this margin (ARCHITECTURE §6.2). */
+export const FALLBACK_MARGIN_MS = 24 * 60 * 60_000;
+/** How many of a tab's last rows the duplicate check reads. */
+export const SHEET_LOOKBACK_ROWS = 200;
+/** Gmail labels of messages that are never ingested (matches the adapter's history filter). */
+const SKIPPED_LABELS = new Set(['DRAFT', 'SPAM', 'TRASH']);
+
+export interface SyncDeps {
+  mail: MailPort;
+  /** Read-only here: the duplicate check reads the last rows of the tabs a run appends to. */
+  sheets: Pick<SheetPort, 'findNextEmptyRow' | 'readRows'>;
+  emails: EmailsRepo;
+  suggestions: SuggestionsRepo;
+  meta: MetaRepo;
+  rules: Pick<RulesRepo, 'getActive'>;
+  lock: LockPort;
+  blobs: BlobPort;
+  suggester: SuggesterPort;
+  clock: Clock;
+  logger: Logger;
+  /** A new ULID. */
+  newId: () => string;
+}
+
+export interface SyncSettings {
+  ingest: IngestConfig;
+  parser: ParserContext;
+  build: BuildContext;
+  /** AUTO_TRASH_IGNORED: trash `ignored` emails (Venmo requests, statements) right away (DESIGN §11). */
+  autoTrashIgnored: boolean;
+}
+
+export interface SyncSummary {
+  outcome: 'completed' | 'locked' | 'not_initialized';
+  usedFallback: boolean;
+  /** Message IDs returned by Gmail for this run. */
+  listed: number;
+  alreadyStored: number;
+  /** Not from an allowlisted sender (never stored). */
+  notIngested: number;
+  /** Deleted since listing, or labelled Draft/Spam/Trash. */
+  skipped: number;
+  stored: number;
+  suggested: number;
+  ignored: number;
+  unparsed: number;
+  suggestionsCreated: number;
+  /** Venmo copies linked to an existing suggestion. */
+  linked: number;
+  trashed: number;
+  /** Trash was due but `GMAIL_TRASH_ENABLED=false`. */
+  wouldTrash: number;
+  /** Stored as `unparsed` because processing failed after the fetch. */
+  processingErrors: number;
+  /** Couldn't be fetched or stored; retried next run (the cursor didn't advance). */
+  notStored: number;
+  cursorAdvanced: boolean;
+  /** Tabs whose sheet rows couldn't be read, so the duplicate check only used pending suggestions. */
+  duplicateCheckSkipped: TabKey[];
+}
+
+/** Another holder took `lock#sync` (this run's lease expired). The run stops; the cursor isn't advanced. */
+export class SyncLockLostError extends Error {
+  override readonly name = 'SyncLockLostError';
+  constructor() {
+    super('lost lock#sync during the run (lease expired)');
+  }
+}
+
+/** Errors that stop the whole run instead of failing one message. */
+function isFatal(e: unknown): boolean {
+  return (
+    e instanceof WrongMailboxError ||
+    e instanceof SyncLockLostError ||
+    (e instanceof GoogleApiError && e.reason === 'invalid_grant')
+  );
+}
+
+/**
+ * A value-free description of an error for logs and `lastError`. Only our own error classes carry a message (built
+ * from codes, never content); anything else is reduced to its name.
+ */
+export function describeError(e: unknown): string {
+  const ours =
+    e instanceof GoogleApiError ||
+    e instanceof WrongMailboxError ||
+    e instanceof SyncLockLostError ||
+    e instanceof VersionConflictError ||
+    e instanceof AlreadyExistsError;
+  if (ours) return `${e.name}: ${e.message}`.slice(0, 500);
+  return e instanceof Error ? e.name : 'unknown error';
+}
+
+interface Processed {
+  disposition: SourceEmail['disposition'];
+  parserId?: string;
+  created: Suggestion[];
+  /** Existing suggestions this message is linked to (before persist: as found; after: as stored). */
+  linkTo: Suggestion[];
+  /** Whose Venmo account each `linkTo` copy came from, by suggestion id (re-checked on a write conflict). */
+  linkOwners: Map<string, Party>;
+}
+
+/** Per-run state: what this run created (the dedupe index lags writes) and cached lookups. */
+class RunState {
+  readonly summary: SyncSummary;
+  /** Suggestions created or linked this run, by id, at their latest stored version. */
+  readonly touched = new Map<string, Suggestion>();
+  pending: ExistingEntry[] | undefined;
+  readonly sheetEntries = new Map<TabKey, ExistingEntry[]>();
+  rulesVersion: number | undefined;
+
+  constructor(usedFallback: boolean, listed: number) {
+    this.summary = {
+      outcome: 'completed',
+      usedFallback,
+      listed,
+      alreadyStored: 0,
+      notIngested: 0,
+      skipped: 0,
+      stored: 0,
+      suggested: 0,
+      ignored: 0,
+      unparsed: 0,
+      suggestionsCreated: 0,
+      linked: 0,
+      trashed: 0,
+      wouldTrash: 0,
+      processingErrors: 0,
+      notStored: 0,
+      cursorAdvanced: false,
+      duplicateCheckSkipped: [],
+    };
+  }
+}
+
+const emptySummary = (outcome: SyncSummary['outcome']): SyncSummary => ({ ...new RunState(false, 0).summary, outcome });
+
+export class SyncService {
+  private readonly registry: readonly EmailParser[];
+
+  constructor(
+    private readonly deps: SyncDeps,
+    private readonly settings: SyncSettings,
+  ) {
+    this.registry = buildParserRegistry(settings.parser);
+  }
+
+  /**
+   * One sync run. Returns `locked` if another run holds the lock and `not_initialized` if there is no cursor yet
+   * (run `pnpm sync:init`). Throws on a run-stopping error (wrong mailbox, revoked token, lost lock, listing failed),
+   * after recording it as the cursor's `lastError`.
+   */
+  async run(): Promise<SyncSummary> {
+    const { lock, meta, logger } = this.deps;
+    let lease = await lock.acquire(SYNC_LOCK, SYNC_LOCK_TTL_MS);
+    if (!lease) return emptySummary('locked');
+    try {
+      const cursor = await meta.getSyncCursor();
+      if (!cursor || (cursor.historyId === undefined && cursor.startFrom === undefined)) {
+        return emptySummary('not_initialized');
+      }
+      const runAt = this.deps.clock.now().toISOString();
+      try {
+        const listing = await this.list(cursor);
+        if (listing.usedFallback) logger.warn('sync.history_expired', { fallback: 'messages.list' });
+        const run = new RunState(listing.usedFallback, listing.ids.length);
+        for (const id of listing.ids) {
+          lease = await this.keepLease(lease);
+          await this.processMessage(id, run);
+        }
+        run.summary.cursorAdvanced = run.summary.notStored === 0;
+        await meta.putSyncCursor(
+          run.summary.cursorAdvanced
+            ? { historyId: listing.nextHistoryId, lastRunAt: runAt, lastSuccessAt: runAt }
+            : {
+                ...cursor,
+                lastRunAt: runAt,
+                lastError: `${run.summary.notStored} message(s) could not be stored; the cursor was not advanced`,
+              },
+        );
+        logger.info('sync.run', { ...run.summary, duplicateCheckSkipped: run.summary.duplicateCheckSkipped.join(',') });
+        return run.summary;
+      } catch (e) {
+        await meta.putSyncCursor({ ...cursor, lastRunAt: runAt, lastError: describeError(e) }).catch(() => undefined);
+        throw e;
+      }
+    } finally {
+      await lock.release(lease).catch(() => false);
+    }
+  }
+
+  private async list(cursor: SyncCursor): Promise<{ ids: string[]; nextHistoryId: string; usedFallback: boolean }> {
+    const { mail, clock } = this.deps;
+    if (cursor.historyId === undefined) {
+      // First run from a date (`sync:init --since`): no history yet, list by query.
+      const since = new Date(cursor.startFrom ?? clock.now().toISOString());
+      return { ...(await mail.listMessageIdsSince(since)), usedFallback: false };
+    }
+    const base = cursor.lastSuccessAt ?? cursor.startFrom ?? cursor.lastRunAt ?? clock.now().toISOString();
+    const fallbackSince = new Date(new Date(base).getTime() - FALLBACK_MARGIN_MS);
+    return mail.listNewMessageIds({ historyId: cursor.historyId, fallbackSince });
+  }
+
+  /** Renew the lease once less than half of it is left; a lost lease stops the run. */
+  private async keepLease(lease: Lease): Promise<Lease> {
+    if (lease.expiresAt - this.deps.clock.now().getTime() > SYNC_LOCK_TTL_MS / 2) return lease;
+    const renewed = await this.deps.lock.renew(lease, SYNC_LOCK_TTL_MS);
+    if (!renewed) throw new SyncLockLostError();
+    return renewed;
+  }
+
+  // ---------- One message ----------
+
+  private async processMessage(id: string, run: RunState): Promise<void> {
+    const { emails, mail, logger } = this.deps;
+    const s = run.summary;
+    let fetched: FetchedMessage | undefined;
+    try {
+      if (await emails.exists(id)) {
+        s.alreadyStored++;
+        return;
+      }
+      fetched = await mail.getMessage(id);
+    } catch (e) {
+      if (isFatal(e)) throw e;
+      s.notStored++;
+      logger.warn('sync.message.not_stored', { messageId: id, step: 'fetch', error: describeError(e) });
+      return;
+    }
+    if (!fetched || fetched.labelIds.some((l) => SKIPPED_LABELS.has(l))) {
+      s.skipped++;
+      return;
+    }
+
+    let view: MessageView;
+    try {
+      view = unwrapForwarded(fetched.message);
+    } catch (e) {
+      // Without a view the sender can't be checked, and non-allowlisted mail is never stored.
+      s.notIngested++;
+      logger.warn('sync.message.unreadable', { messageId: id, error: describeError(e) });
+      return;
+    }
+    if (!shouldIngest(view, this.settings.ingest)) {
+      s.notIngested++;
+      return;
+    }
+
+    let processed: Processed;
+    try {
+      processed = await this.process(view, run);
+    } catch (e) {
+      if (isFatal(e)) throw e;
+      s.processingErrors++;
+      logger.warn('sync.message.processing_error', { messageId: id, error: describeError(e) });
+      processed = { disposition: 'unparsed', created: [], linkTo: [], linkOwners: new Map() };
+    }
+
+    let email: SourceEmail;
+    try {
+      email = await this.persist(fetched, processed, run);
+    } catch (e) {
+      if (isFatal(e)) throw e;
+      s.notStored++;
+      logger.warn('sync.message.not_stored', { messageId: id, step: 'store', error: describeError(e) });
+      return;
+    }
+    s.stored++;
+    s[processed.disposition]++;
+    s.suggestionsCreated += processed.created.length;
+    s.linked += processed.linkTo.length;
+    logger.info('sync.message.stored', {
+      messageId: id,
+      disposition: processed.disposition,
+      parserId: processed.parserId,
+      suggestions: processed.created.length,
+      linked: processed.linkTo.length,
+    });
+    await this.trashIfDue(email, processed, run);
+  }
+
+  /** Parse and turn the events into new suggestions or links. Nothing is written here. */
+  private async process(view: MessageView, run: RunState): Promise<Processed> {
+    const result = parseView(view, this.registry);
+    const none = { created: [], linkTo: [], linkOwners: new Map<string, Party>() };
+    if (result.kind === 'ignored') return { disposition: 'ignored', parserId: result.parserId, ...none };
+    if (result.kind === 'unparsed') {
+      // Stage 5b adds the AI fallback for these; until then they wait in "Needs attention".
+      return {
+        disposition: 'unparsed',
+        ...(result.parserId === undefined ? {} : { parserId: result.parserId }),
+        ...none,
+      };
+    }
+    const created: Suggestion[] = [];
+    const linkTo: Suggestion[] = [];
+    const linkOwners = new Map<string, Party>();
+    for (const event of result.events) {
+      const dedupe = await this.findLinkTarget(event, view.id, run);
+      if (dedupe.target) {
+        linkTo.push(dedupe.target.suggestion);
+        linkOwners.set(dedupe.target.suggestion.id, dedupe.target.owner);
+        continue;
+      }
+      created.push(await this.newSuggestion(event, view.id, run, dedupe.nearMiss));
+    }
+    return { disposition: 'suggested', parserId: result.parserId, created, linkTo, linkOwners };
+  }
+
+  /**
+   * For a self↔partner Venmo copy: the existing suggestion for the same transfer (its other copy), looked up by
+   * dedupe key with the date ±1 day, among stored suggestions and those touched this run (the index lags). Runs
+   * before the suggester, so a linked copy costs no AI call. `nearMiss`: same key but not linkable (a separate
+   * transfer of the same amount).
+   */
+  private async findLinkTarget(
+    event: ParsedEvent,
+    messageId: string,
+    run: RunState,
+  ): Promise<{ target?: { suggestion: Suggestion; owner: Party }; nearMiss: boolean }> {
+    if (event.type !== 'venmo_payment') return { nearMiss: false };
+    const identity = this.settings.build.identity;
+    const plan = planVenmo(event, identity);
+    if (!plan.ok || plan.dedupeKey === undefined) return { nearMiss: false };
+    const keys = venmoDedupeLookupKeys(event, plan.owner, plan.counterparty);
+    const byId = new Map<string, Suggestion>();
+    for (const s of run.touched.values())
+      if (s.dedupeKey !== undefined && keys.includes(s.dedupeKey)) byId.set(s.id, s);
+    for (const key of keys) {
+      for (const s of await this.deps.suggestions.findByDedupeKey(key)) if (!byId.has(s.id)) byId.set(s.id, s);
+    }
+    const candidates = [...byId.values()].sort(
+      (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+    );
+    for (const c of candidates) {
+      if (venmoLinkDecision(c, messageId, plan.owner, identity) !== 'separate') {
+        return { target: { suggestion: c, owner: plan.owner }, nearMiss: false };
+      }
+    }
+    return { nearMiss: candidates.length > 0 };
+  }
+
+  private async newSuggestion(
+    event: ParsedEvent,
+    messageId: string,
+    run: RunState,
+    nearMiss: boolean,
+  ): Promise<Suggestion> {
+    const { suggester } = this.deps;
+    const req = enrichmentRequest(event, this.settings.build);
+    let enrichment: Enrichment | undefined;
+    if (req?.kind === 'purchase') enrichment = { kind: 'purchase', value: await suggester.enrichPurchase(req.request) };
+    if (req?.kind === 'calcio') enrichment = { kind: 'calcio', value: await suggester.extractCalcio(req.request) };
+    const draft = buildDraft(event, this.settings.build, enrichment);
+
+    const tabs = new Set(draft.operations.filter((op) => op.type === 'append').map((op) => op.tabKey));
+    const existing = await this.existingEntries([...tabs], run);
+    const warnings = [...draft.warnings, ...duplicateWarnings(draft.operations, existing)];
+    if (nearMiss) {
+      warnings.push({
+        code: 'possible_duplicate',
+        message: 'another Venmo transfer of this amount within a day already has its suggestion',
+      });
+    }
+    const now = this.deps.clock.now().toISOString();
+    return Suggestion.parse({
+      id: this.deps.newId(),
+      kind: draft.kind,
+      status: 'pending',
+      version: 0,
+      sourceMessageIds: [messageId],
+      ...(draft.dedupeKey === undefined ? {} : { dedupeKey: draft.dedupeKey }),
+      aiOperations: draft.operations,
+      operations: draft.operations,
+      opStatus: draft.operations.map((_, index) => ({ index, state: 'todo' })),
+      warnings,
+      confidence: draft.confidence,
+      rulesVersion: await this.rulesVersion(run),
+      modelId: suggester.modelId,
+      parsedEvent: event,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  private async rulesVersion(run: RunState): Promise<number> {
+    run.rulesVersion ??= (await this.deps.rules.getActive())?.version ?? 0;
+    return run.rulesVersion;
+  }
+
+  /** Pending suggestions' appends (listed once per run, plus this run's) and the last rows of each tab in `tabs`. */
+  private async existingEntries(tabs: TabKey[], run: RunState): Promise<ExistingEntry[]> {
+    if (tabs.length === 0) return [];
+    if (run.pending === undefined) {
+      const entries: ExistingEntry[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await this.deps.suggestions.listByStatus('pending', { cursor });
+        for (const s of page.items) entries.push(...pendingEntries(s.operations));
+        cursor = page.cursor;
+      } while (cursor !== undefined);
+      run.pending = entries;
+    }
+    const fromRun = [...run.touched.values()]
+      .filter((s) => s.status === 'pending')
+      .flatMap((s) => pendingEntries(s.operations));
+    const sheet = await Promise.all(tabs.map((t) => this.sheetEntries(t, run)));
+    return [...run.pending, ...fromRun, ...sheet.flat()];
+  }
+
+  /** The tab's last rows (dates and amounts only). A read failure skips the sheet check for that tab this run. */
+  private async sheetEntries(tabKey: TabKey, run: RunState): Promise<ExistingEntry[]> {
+    const cached = run.sheetEntries.get(tabKey);
+    if (cached) return cached;
+    let entries: ExistingEntry[] = [];
+    try {
+      const next = await this.deps.sheets.findNextEmptyRow(tabKey);
+      const toRow = next - 1;
+      const fromRow = Math.max(2, next - SHEET_LOOKBACK_ROWS);
+      if (toRow >= fromRow) {
+        const rows = await this.deps.sheets.readRows(tabKey, { fromRow, toRow });
+        entries = rows.flatMap((r) =>
+          r.result.ok
+            ? [{ tabKey, date: r.result.row.date, priceCents: r.result.row.priceCents, source: 'sheet' as const }]
+            : [],
+        );
+      }
+    } catch (e) {
+      if (isFatal(e)) throw e;
+      run.summary.duplicateCheckSkipped.push(tabKey);
+      this.deps.logger.warn('sync.duplicate_check.sheet_unavailable', { tabKey, error: describeError(e) });
+    }
+    run.sheetEntries.set(tabKey, entries);
+    return entries;
+  }
+
+  // ---------- Writes ----------
+
+  /** Blobs, then new suggestions, then links, then the email (last: its existence marks the message as done). */
+  private async persist(fetched: FetchedMessage, processed: Processed, run: RunState): Promise<SourceEmail> {
+    const { blobs, suggestions, emails, clock } = this.deps;
+    const msg = fetched.message;
+    const keys = emailBlobKeys(msg.id);
+    if (msg.html !== undefined) await blobs.put(keys.html, msg.html);
+    if (msg.text !== undefined) await blobs.put(keys.text, msg.text);
+    const headers = {
+      id: msg.id,
+      threadId: fetched.threadId,
+      internalDate: msg.internalDate,
+      from: msg.from,
+      ...(msg.to === undefined ? {} : { to: msg.to }),
+      subject: msg.subject,
+      ...(msg.date === undefined ? {} : { date: msg.date }),
+      labelIds: fetched.labelIds,
+    };
+    await blobs.put(keys.headers, JSON.stringify(headers, null, 2));
+
+    for (const s of processed.created) {
+      await suggestions.create(s);
+      run.touched.set(s.id, s);
+    }
+    const linked: Suggestion[] = [];
+    for (const target of processed.linkTo) {
+      const owner = processed.linkOwners.get(target.id);
+      if (owner === undefined) throw new Error('link without its owner');
+      const stored = await this.link(target, msg.id, owner);
+      run.touched.set(stored.id, stored);
+      linked.push(stored);
+    }
+    processed.linkTo = linked;
+
+    const email: SourceEmail = {
+      messageId: msg.id,
+      threadId: fetched.threadId,
+      from: msg.from,
+      ...(msg.to === undefined ? {} : { to: msg.to }),
+      subject: msg.subject,
+      internalDate: msg.internalDate,
+      ...(fetched.historyId === undefined ? {} : { historyId: fetched.historyId }),
+      ...(msg.html === undefined ? {} : { blobKeyHtml: keys.html }),
+      ...(msg.text === undefined ? {} : { blobKeyText: keys.text }),
+      blobKeyHeaders: keys.headers,
+      ...(processed.parserId === undefined ? {} : { parserId: processed.parserId }),
+      disposition: processed.disposition,
+      suggestionIds: [...processed.created, ...linked].map((s) => s.id),
+      version: 0,
+      ingestedAt: clock.now().toISOString(),
+    };
+    await emails.create(email);
+    return email;
+  }
+
+  /**
+   * Add `messageId` (a copy from `owner`'s account) to `target.sourceMessageIds`. Optimistic; on a conflict, re-read
+   * once and re-check that the copy is still the other side of the transfer.
+   */
+  private async link(target: Suggestion, messageId: string, owner: Party): Promise<Suggestion> {
+    const { suggestions, clock } = this.deps;
+    const identity = this.settings.build.identity;
+    let current = target;
+    for (let attempt = 0; ; attempt++) {
+      if (current.sourceMessageIds.includes(messageId)) return current;
+      const next = {
+        ...current,
+        sourceMessageIds: [...current.sourceMessageIds, messageId],
+        updatedAt: clock.now().toISOString(),
+      };
+      try {
+        return await suggestions.update(next, current.version);
+      } catch (e) {
+        if (!(e instanceof VersionConflictError) || attempt > 0) throw e;
+        const fresh = await suggestions.get(current.id);
+        // If another message was linked first, this one is no longer the other side of the transfer.
+        if (!fresh || venmoLinkDecision(fresh, messageId, owner, identity) === 'separate') throw e;
+        current = fresh;
+      }
+    }
+  }
+
+  /** `ignored` with AUTO_TRASH_IGNORED, or linked only to suggestions already published/rejected (DESIGN §11). */
+  private async trashIfDue(email: SourceEmail, processed: Processed, run: RunState): Promise<void> {
+    const due =
+      (processed.disposition === 'ignored' && this.settings.autoTrashIgnored) ||
+      (processed.disposition === 'suggested' &&
+        processed.created.length === 0 &&
+        allSuggestionsResolved(processed.linkTo.map((s) => s.status)));
+    if (!due) return;
+    const { mail, emails, logger, clock } = this.deps;
+    try {
+      const result = await mail.trash(email.messageId);
+      if (result === 'disabled') {
+        run.summary.wouldTrash++;
+        logger.info('sync.would_trash', { messageId: email.messageId });
+      } else if (result === 'trashed') {
+        run.summary.trashed++;
+        await emails.update({ ...email, trashedAt: clock.now().toISOString() }, email.version);
+      }
+    } catch (e) {
+      if (isFatal(e)) throw e;
+      logger.warn('sync.trash_failed', { messageId: email.messageId, error: describeError(e) });
+    }
+  }
+}

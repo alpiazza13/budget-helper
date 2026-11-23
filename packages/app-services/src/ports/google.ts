@@ -84,6 +84,12 @@ export interface MailPort {
    * margin, since already-stored messages are skipped anyway.
    */
   listNewMessageIds(input: { historyId: string; fallbackSince: Date }): Promise<NewMessageIds>;
+  /**
+   * The ingest query's messages received after `since` (Trash excluded), oldest first, with the mailbox's current
+   * history ID read BEFORE listing as the cursor to store. For a first run that starts from a date
+   * (`pnpm sync:init --since`); also the expired-history fallback.
+   */
+  listMessageIdsSince(since: Date): Promise<Omit<NewMessageIds, 'usedFallback'>>;
   /** The message, decoded from its raw MIME; `undefined` if it no longer exists. */
   getMessage(id: string): Promise<FetchedMessage | undefined>;
   /**
