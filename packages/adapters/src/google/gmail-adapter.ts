@@ -20,6 +20,8 @@ import { decodeRawMessage } from './mime.js';
 const PAGE_SIZE = 500;
 /** Gmail message IDs are hex; anything else would never come from Gmail and isn't sent back to it. */
 const MESSAGE_ID = /^[A-Za-z0-9]{1,64}$/;
+/** History entries with these labels are never new mail to ingest (matches `messages.list`'s defaults). */
+const SKIPPED_LABELS = new Set(['DRAFT', 'SPAM', 'TRASH']);
 
 export interface GmailAdapterOptions {
   client: gmail_v1.Gmail;
@@ -71,7 +73,9 @@ export class GmailAdapter implements MailPort {
   private async listHistory(startHistoryId: string): Promise<Omit<NewMessageIds, 'usedFallback'> | undefined> {
     const ids = new Set<string>();
     let pageToken: string | undefined;
-    let latest: string | undefined;
+    // The cursor to store is the FIRST page's historyId (the mailbox's "now" when listing began). A later page's is
+    // newer and could skip a message that arrived mid-listing on a page we never saw; overlap is harmless.
+    let first: string | undefined;
     do {
       const res = await callGoogleOr404('gmail', 'history.list', () =>
         this.users.history.list({
@@ -90,15 +94,16 @@ export class GmailAdapter implements MailPort {
       for (const h of res.data.history ?? []) {
         for (const added of h.messagesAdded ?? []) {
           const m = added.message;
-          // Drafts get a new message ID on every save; they are never mail the inbox received.
-          if (m?.id && !m.labelIds?.includes('DRAFT')) ids.add(m.id);
+          // Same mail as the fallback query sees: drafts (a new ID on every save) aren't received mail, Spam is
+          // where a forged "bank" alert would land, and Trash holds mail already dealt with.
+          if (m?.id && !m.labelIds?.some((l) => SKIPPED_LABELS.has(l))) ids.add(m.id);
         }
       }
-      latest = res.data.historyId ?? latest;
+      first ??= res.data.historyId ?? undefined;
       pageToken = res.data.nextPageToken ?? undefined;
     } while (pageToken);
     // With no changes Gmail still returns the current historyId; fall back to the start if it ever doesn't.
-    return { ids: [...ids], nextHistoryId: latest ?? startHistoryId };
+    return { ids: [...ids], nextHistoryId: first ?? startHistoryId };
   }
 
   /** Ingest-query matches received after `since`, oldest first. Gmail's `after:` takes epoch seconds (no zone). */

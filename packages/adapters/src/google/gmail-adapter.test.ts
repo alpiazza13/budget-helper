@@ -77,7 +77,7 @@ describe('GmailAdapter', () => {
   });
 
   describe('listNewMessageIds', () => {
-    it('pages history.list and returns added messages oldest first, once each, without drafts', async () => {
+    it('pages history.list: added messages oldest first, once each, without drafts, spam or trash', async () => {
       const { gmail, calls } = adapter([
         {
           path: /\/history\?(?!.*pageToken)/,
@@ -85,7 +85,9 @@ describe('GmailAdapter', () => {
             history: [
               { id: '101', messagesAdded: [{ message: { id: 'm1', labelIds: ['INBOX'] } }] },
               { id: '102', messagesAdded: [{ message: { id: 'd1', labelIds: ['DRAFT'] } }] },
-              { id: '103' },
+              { id: '103', messagesAdded: [{ message: { id: 's1', labelIds: ['SPAM', 'UNREAD'] } }] },
+              { id: '104', messagesAdded: [{ message: { id: 't1', labelIds: ['TRASH'] } }] },
+              { id: '105' },
             ],
             nextPageToken: 'p2',
             historyId: '110',
@@ -100,7 +102,8 @@ describe('GmailAdapter', () => {
         },
       ]);
       const out = await gmail.listNewMessageIds({ historyId: '100', fallbackSince: new Date(0) });
-      expect(out).toEqual({ ids: ['m1', 'm2'], nextHistoryId: '120', usedFallback: false });
+      // The cursor is the first page's history ID: mail arriving while paging is picked up next run, not skipped.
+      expect(out).toEqual({ ids: ['m1', 'm2'], nextHistoryId: '110', usedFallback: false });
       const params = calls[0]?.url.searchParams;
       expect(params?.get('startHistoryId')).toBe('100');
       expect(params?.get('historyTypes')).toBe('messageAdded');
