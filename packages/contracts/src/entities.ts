@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { IsoDateTime, Ulid } from './primitives.js';
-import { SpendingRow, CalcioRow, TabKey } from './rows.js';
+import { CalcioRow, SpendingRow, SpendingTabKey, TabKey } from './rows.js';
 
 /*
  * Records the app stores in DynamoDB (ARCHITECTURE §4) and that the API may show. `Suggestion` lives in
@@ -80,13 +80,13 @@ export const MemoryKey = z.string().regex(/^(merchant|calcio-team)#.+$/, 'must b
 export type MemoryKey = z.infer<typeof MemoryKey>;
 
 /** Final approved values for a merchant or calcio team (DESIGN §12 "Learning"). */
-export const MemoryEntry = z.strictObject({
-  key: MemoryKey,
-  at: IsoDateTime,
-  tabKey: TabKey,
-  row: z.union([SpendingRow, CalcioRow]),
-  suggestionId: Ulid,
-});
+const memoryBase = { key: MemoryKey, at: IsoDateTime, suggestionId: Ulid };
+
+/** The row must match the tab, as in `AppendOperation`: spending rows on spending tabs, calcio rows on `calcio`. */
+export const MemoryEntry = z.discriminatedUnion('tabKey', [
+  z.strictObject({ ...memoryBase, tabKey: SpendingTabKey, row: SpendingRow }),
+  z.strictObject({ ...memoryBase, tabKey: z.literal('calcio'), row: CalcioRow }),
+]);
 export type MemoryEntry = z.infer<typeof MemoryEntry>;
 
 export const MAX_RULES_BYTES = 200_000;

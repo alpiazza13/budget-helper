@@ -39,6 +39,16 @@ describe('MemoryKey / MemoryEntry', () => {
     expect(MemoryEntry.safeParse({ ...base, row }).success).toBe(true);
     expect(MemoryEntry.safeParse({ ...base, row: { ...row, priceCents: 4.5 } }).success).toBe(false);
   });
+
+  it('requires the row to match the tab', () => {
+    const base = { key: 'calcio-team#rangers', at: AT, suggestionId: '01JD0000000000000000000000' };
+    const spending = { date: '2026-11-20', description: 'Coffee', category: 'Food', method: 'Card', priceCents: 450 };
+    const calcio = { date: '2026-11-20', durationMinutes: 45, location: 'Field 1', priceCents: 0, notes: '' };
+    expect(MemoryEntry.safeParse({ ...base, tabKey: 'calcio', row: calcio }).success).toBe(true);
+    expect(MemoryEntry.safeParse({ ...base, tabKey: 'partner_spending', row: spending }).success).toBe(true);
+    expect(MemoryEntry.safeParse({ ...base, tabKey: 'spending', row: calcio }).success).toBe(false);
+    expect(MemoryEntry.safeParse({ ...base, tabKey: 'calcio', row: spending }).success).toBe(false);
+  });
 });
 
 describe('timestamps', () => {
