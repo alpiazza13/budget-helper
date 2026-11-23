@@ -53,7 +53,7 @@ pnpm sync:watch             # sync every 15 min in the foreground
 ```
 
 ## Sync (budget inbox → local suggestions)
-Reads the real budget inbox (trash disabled), reads the dev sheet (for the duplicate check only), and writes emails and suggestions to local DynamoDB and `.data/blobs/`.
+Reads the real budget inbox (trash disabled), reads the dev sheet (for the duplicate check only), and writes emails and suggestions to local DynamoDB and `.data/blobs/`. **Every** inbox email is stored (not Spam, Trash, drafts or mail the inbox sent; [ADR-0018](adr/0018-store-every-inbox-email.md)); ones no parser handles are `unparsed`, with no suggestion until Stage 5b.
 ```bash
 pnpm sync:init --since 2026-11-01   # first time: process mail received since then (Trash excluded)
 #   or: pnpm sync:init --from-now   # skip everything already in the inbox (cut-over, Stage 8)

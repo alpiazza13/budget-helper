@@ -37,7 +37,7 @@ Purchases and payments generate notification emails (card alerts, Venmo, etc.) t
 ### Functional
 | ID | Requirement |
 |---|---|
-| F1 | Ingest new messages from the budget inbox that match the sender allowlist. |
+| F1 | Ingest every new message in the budget inbox (except Spam, Trash, drafts and mail it sent); ones no parser handles go to "Needs attention" ([ADR-0018](adr/0018-store-every-inbox-email.md)). |
 | F2 | Parse each message into zero or more **events** (purchase, Venmo payment, calcio log, ignorable). |
 | F3 | Produce **suggestions** for the `spending`, `partner_spending` and `calcio` tabs. |
 | F4 | List pending suggestions; view each one with its source email (rendered HTML, plain text, headers). |
@@ -79,7 +79,7 @@ Dates are written without zero padding (`1/5/2026`, `1/5/26`). Two-digit calcio 
 
 ### 4.2 Email types handled
 
-Only messages from allowlisted senders are ingested (`INGEST_SENDERS` + calcio rule). Everything else in the inbox is ignored and never stored.
+Every message in the budget inbox is ingested, except Spam, Trash, drafts and mail the inbox itself sent ([ADR-0018](adr/0018-store-every-inbox-email.md)): the inbox is dedicated to the budget, so nothing that reaches it should be dropped silently. A message no parser handles is `unparsed` and shows under "Needs attention" to act on or dismiss.
 
 | Source | Detection | Result |
 |---|---|---|
@@ -91,7 +91,7 @@ Only messages from allowlisted senders are ingested (`INGEST_SENDERS` + calcio r
 | Venmo "X requests $N" | same | **Ignored** |
 | Venmo monthly "transaction history" | same | **Ignored** |
 | Calcio update | from owner's address, subject matches `/^\s*calcio update\s*$/i` | Calcio row (see §9) |
-| Anything else from an allowlisted sender | — | `unparsed`: AI fallback extraction, flagged **needs review** |
+| Anything else (any sender, e.g. the owner's free-text note "Whole Foods, $15 groceries", a forwarded Zelle email) | — | `unparsed` → "Needs attention"; from Stage 5b, AI fallback extraction of all columns, flagged **needs review**; no suggestion if nothing budget-related ([ADR-0018](adr/0018-store-every-inbox-email.md)) |
 
 Exact formats (from captured, scrubbed samples) are in [PARSERS.md](PARSERS.md).
 
@@ -118,7 +118,7 @@ User: edit / approve / reject ◀───────────────�
      Publish ops to Sheets ──▶ Suggestion(published) ──▶ memory update ──▶ trash email if all resolved
 ```
 
-1. **Sync** (scheduled every 15 min and on demand): call `history.list` from the stored `historyId`, collect `messagesAdded`, fetch metadata, and keep only allowlisted senders. If the history cursor has expired (404), fall back to `messages.list` with the ingest query since the last successful sync date. Skip message IDs already stored (idempotent).
+1. **Sync** (scheduled every 15 min and on demand): call `history.list` from the stored `historyId`, collect `messagesAdded`, and fetch each one, skipping Spam, Trash, drafts and mail the inbox sent. If the history cursor has expired (404), fall back to `messages.list` (all mail, Trash excluded) since the last successful sync date. Skip message IDs already stored (idempotent).
 2. **Store** metadata in DynamoDB and raw MIME (HTML + text) in the blob store.
 3. **Parse** with a deterministic parser picked by sender/subject. Parsers extract every **factual** field (amount, date, card last 4, merchant, counterparty) using code, never the AI.
 4. **Route** to tab and Method using `CARD_ROUTES` and Venmo owner rules (§7). **Dedupe** Venmo transfers seen from both sides.
@@ -224,7 +224,7 @@ pending ──approve──▶ publishing ──ok──▶ published
 ## 12. AI usage and data handling
 
 - **Provider**: Amazon Bedrock, Claude Haiku-class model via the Converse API with forced tool use for structured output ([ADR-0006](adr/0006-deterministic-parsers-then-llm.md)). The model ID is configurable.
-- **What the AI decides**: description, category, period, calcio extraction and venue guess, and fields for `unparsed` emails. **What it never decides**: amounts, card routing, or which account a payment came from.
+- **What the AI decides**: description, category, period, calcio extraction and venue guess, and all fields (amount and date included) for `unparsed` emails, which no parser can read. **What it never decides**: amounts or dates of emails a parser handles (bank and card alerts, Venmo), card routing, or which account a payment came from.
 - **Prompt contents**: active parsing rules, tab schema, category vocabulary (distinct Category values in recent rows), ~50 recent rows from the target tab as style examples, memory hits for the same merchant or team, and the parsed event JSON.
 - **Learning**: no fine-tuning. Approved suggestions feed memory (exact-match lookup on normalized merchant). This is a lightweight retrieval step, with no vector DB.
 - **Raw email to the AI**: only for the `unparsed` fallback, after redaction: digit runs of 8+ are masked, along with card-number patterns and anything that looks like an account number. The fallback's extracted amount must appear literally in the email text, or the suggestion is flagged `needs_review`.
@@ -278,4 +278,4 @@ pending ──approve──▶ publishing ──ok──▶ published
 ## 16. Decisions
 
 See [docs/adr](adr/). Summary:
-0002 serverless (no containers in prod) · 0003 DynamoDB · 0004 Zod + OpenAPI with Hono · 0005 poll Gmail history · 0006 deterministic parsers, then the AI · 0007 tab schemas in code · 0008 Google OIDC + allowlist + session cookie · 0009 private values outside git · 0010 message is the unit of processing · 0011 Vite SPA, not Next.js · 0012 Docker only for local dependencies · 0013 toolchain (Node 24, pnpm 12, TypeScript 6, lefthook, pinned gitleaks) · 0014 decoded, scrubbed parser fixtures · 0015 strict schema versions, upgraded by migrations · 0016 official Google clients behind a value-free error wrapper, raw Gmail messages decoded like the fixtures · 0017 appending to a full tab adds blank rows at the bottom first.
+0002 serverless (no containers in prod) · 0003 DynamoDB · 0004 Zod + OpenAPI with Hono · 0005 poll Gmail history · 0006 deterministic parsers, then the AI · 0007 tab schemas in code · 0008 Google OIDC + allowlist + session cookie · 0009 private values outside git · 0010 message is the unit of processing · 0011 Vite SPA, not Next.js · 0012 Docker only for local dependencies · 0013 toolchain (Node 24, pnpm 12, TypeScript 6, lefthook, pinned gitleaks) · 0014 decoded, scrubbed parser fixtures · 0015 strict schema versions, upgraded by migrations · 0016 official Google clients behind a value-free error wrapper, raw Gmail messages decoded like the fixtures · 0017 appending to a full tab adds blank rows at the bottom first · 0018 store every budget-inbox email, not only allowlisted senders.
