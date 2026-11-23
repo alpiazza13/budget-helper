@@ -128,8 +128,8 @@ describe('Operation', () => {
     expect(Operation.safeParse(adjust).success).toBe(true);
   });
   it('accepts an adjust whose row has not been picked yet', () => {
-    const { rowRef: _picked, ...unpicked } = adjust;
-    expect(Operation.safeParse(unpicked).success).toBe(true);
+    expect(Operation.safeParse({ ...adjust, rowRef: undefined }).success).toBe(true);
+    expect(Operation.safeParse({ type: 'adjust', tabKey: 'spending', deltaCents: -4000 }).success).toBe(true);
   });
   it('rejects adjusts on calcio, on the header row, or by zero', () => {
     expect(Operation.safeParse({ ...adjust, tabKey: 'calcio' }).success).toBe(false);
