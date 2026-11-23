@@ -6,9 +6,10 @@
  * draft → duplicate check → store (blobs, suggestions, then the email last) → trash if due; then advance the cursor.
  *
  * Failure policy:
- * - A message that can't be fetched or stored (Gmail/DynamoDB/blob error) is retried by the next run: the cursor is
- *   NOT advanced while any message of the run failed that way. Already-stored messages are skipped next time.
- * - A failure after the fetch (parser, suggester, builder, validation) stores the email as `unparsed` with no
+ * - A message that can't be fetched, read against storage (dedupe/pending/rules lookups) or stored (Gmail/DynamoDB/
+ *   blob error) is retried by the next run: the cursor is NOT advanced while any message of the run failed that way.
+ *   Already-stored messages are skipped next time.
+ * - Any other failure after the fetch (parser, suggester, builder, validation) stores the email as `unparsed` with no
  *   suggestion, so one bad message can't block the inbox.
  * - A wrong mailbox, a revoked token (`invalid_grant`) or a lost lock stops the run without advancing the cursor.
  * - Known gap: a crash between creating a suggestion and creating its email reprocesses the message next run. A
@@ -141,6 +142,26 @@ function isFatal(e: unknown): boolean {
     e instanceof SyncLockLostError ||
     (e instanceof GoogleApiError && e.reason === 'invalid_grant')
   );
+}
+
+/**
+ * A storage read during processing failed (DynamoDB throttling, a network error…). The message is retried next run
+ * like a fetch/store failure, instead of being stored as `unparsed` for good.
+ */
+class RetryableError extends Error {
+  override readonly name = 'RetryableError';
+  constructor(override readonly cause: unknown) {
+    super('a storage read failed during processing');
+  }
+}
+
+/** Run a port call made during processing; its failure is retryable (fatal errors still stop the run). */
+async function retryable<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    throw isFatal(e) ? e : new RetryableError(e);
+  }
 }
 
 /**
@@ -319,6 +340,11 @@ export class SyncService {
       processed = await this.process(view, run);
     } catch (e) {
       if (isFatal(e)) throw e;
+      if (e instanceof RetryableError) {
+        s.notStored++;
+        logger.warn('sync.message.not_stored', { messageId: id, step: 'process', error: describeError(e.cause) });
+        return;
+      }
       s.processingErrors++;
       logger.warn('sync.message.processing_error', { messageId: id, error: describeError(e) });
       processed = { disposition: 'unparsed', created: [], linkTo: [], linkOwners: new Map() };
@@ -395,7 +421,8 @@ export class SyncService {
     for (const s of run.touched.values())
       if (s.dedupeKey !== undefined && keys.includes(s.dedupeKey)) byId.set(s.id, s);
     for (const key of keys) {
-      for (const s of await this.deps.suggestions.findByDedupeKey(key)) if (!byId.has(s.id)) byId.set(s.id, s);
+      const found = await retryable(() => this.deps.suggestions.findByDedupeKey(key));
+      for (const s of found) if (!byId.has(s.id)) byId.set(s.id, s);
     }
     const candidates = [...byId.values()].sort(
       (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
@@ -452,7 +479,7 @@ export class SyncService {
   }
 
   private async rulesVersion(run: RunState): Promise<number> {
-    run.rulesVersion ??= (await this.deps.rules.getActive())?.version ?? 0;
+    run.rulesVersion ??= (await retryable(() => this.deps.rules.getActive()))?.version ?? 0;
     return run.rulesVersion;
   }
 
@@ -463,7 +490,7 @@ export class SyncService {
       const entries: ExistingEntry[] = [];
       let cursor: string | undefined;
       do {
-        const page = await this.deps.suggestions.listByStatus('pending', { cursor });
+        const page = await retryable(() => this.deps.suggestions.listByStatus('pending', { cursor }));
         for (const s of page.items) entries.push(...pendingEntries(s.operations));
         cursor = page.cursor;
       } while (cursor !== undefined);

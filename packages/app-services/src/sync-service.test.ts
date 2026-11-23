@@ -318,6 +318,21 @@ describe('SyncService.run', () => {
     expect(summary).toMatchObject({ notStored: 1, cursorAdvanced: false });
   });
 
+  it('retries (does not mark unparsed) a message whose storage read failed during processing', async () => {
+    const listByStatus = suggestions.listByStatus.bind(suggestions);
+    let throttled = true;
+    suggestions.listByStatus = (status) =>
+      throttled ? Promise.reject(new Error('ThrottlingException')) : listByStatus(status);
+    listing([wf('m1')]);
+    const first = await service().run();
+    expect(first).toMatchObject({ notStored: 1, stored: 0, processingErrors: 0, cursorAdvanced: false });
+    expect(emails.items.has('m1')).toBe(false);
+
+    throttled = false;
+    const second = await service().run();
+    expect(second).toMatchObject({ suggested: 1, suggestionsCreated: 1, cursorAdvanced: true });
+  });
+
   it('stores the email as unparsed when processing fails after the fetch, and moves on', async () => {
     suggester.fail = new Error('model exploded');
     listing([wf('m1')]);
