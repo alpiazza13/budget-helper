@@ -26,6 +26,9 @@
     "db:reset": "tsx scripts/db-reset.ts",
     "migrate": "tsx scripts/migrate.ts",
     "meta:unlock": "tsx scripts/meta-unlock.ts",
+    "sync": "tsx scripts/sync.ts",
+    "sync:watch": "tsx scripts/sync.ts --watch",
+    "sync:init": "tsx scripts/sync-init.ts",
     "users:add": "tsx scripts/users.ts add",
     "users:list": "tsx scripts/users.ts list",
     "users:remove": "tsx scripts/users.ts remove"

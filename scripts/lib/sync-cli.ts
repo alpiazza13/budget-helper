@@ -1,0 +1,125 @@
+/**
+ * The testable parts of `pnpm sync` and `pnpm sync:init`: argument checks, the starting cursor, the run summary and
+ * error messages. Everything printed is IDs, counts, dates and error codes, never email content (CLAUDE.md rule 8).
+ */
+import {
+  GoogleApiError,
+  SYNC_LOCK,
+  SYNC_LOCK_TTL_MS,
+  SyncLockLostError,
+  WrongMailboxError,
+  type LockPort,
+  type MailPort,
+  type MetaRepo,
+  type SyncSummary,
+} from '@budget-helper/app-services';
+import { LocalDate, type SyncCursor } from '@budget-helper/contracts';
+import { localDateOf, startOfLocalDay } from '@budget-helper/domain';
+
+export interface CliResult {
+  code: number;
+  lines: string[];
+}
+
+export type InitMode = { mode: 'from-now' } | { mode: 'since'; date: LocalDate };
+
+/** `--from-now` or `--since YYYY-MM-DD` (exactly one). */
+export function parseInitArgs(values: { 'from-now'?: boolean; since?: string }): InitMode | string {
+  const fromNow = values['from-now'] === true;
+  if (fromNow === (values.since !== undefined))
+    return 'Usage: pnpm sync:init --from-now | --since YYYY-MM-DD [--force]';
+  if (fromNow) return { mode: 'from-now' };
+  const date = LocalDate.safeParse(values.since);
+  if (!date.success) return '--since must be a date like 2026-11-01';
+  return { mode: 'since', date: date.data };
+}
+
+function describeCursor(c: SyncCursor): string {
+  const parts = [
+    c.historyId === undefined ? 'no history cursor' : 'a history cursor',
+    c.startFrom === undefined ? undefined : `start ${c.startFrom}`,
+    c.lastSuccessAt === undefined ? 'never succeeded' : `last success ${c.lastSuccessAt}`,
+  ];
+  return parts.filter((p) => p !== undefined).join(', ');
+}
+
+/**
+ * Set the starting cursor. `--from-now`: the inbox's current history ID (existing mail is never suggested; used at
+ * cut-over, Stage 8). `--since D`: mail received from midnight of D in New York (Trash excluded), for a first run
+ * over mail that is already in the inbox. Refuses to replace an existing cursor without `--force`, and refuses while
+ * a sync is running.
+ */
+export async function runSyncInit(
+  mode: InitMode,
+  force: boolean,
+  deps: { meta: MetaRepo; lock: LockPort; mail: Pick<MailPort, 'currentHistoryId'>; now: () => Date },
+): Promise<CliResult> {
+  const existing = await deps.meta.getSyncCursor();
+  if (existing && !force) {
+    return {
+      code: 1,
+      lines: [
+        `A sync cursor already exists (${describeCursor(existing)}).`,
+        'Re-run with --force to replace it. Mail between the old and the new starting point would then be skipped or re-listed.',
+      ],
+    };
+  }
+  if (mode.mode === 'since' && mode.date > localDateOf(deps.now())) {
+    return { code: 1, lines: ['--since must not be in the future (New York date).'] };
+  }
+  const lease = await deps.lock.acquire(SYNC_LOCK, SYNC_LOCK_TTL_MS);
+  if (!lease) return { code: 1, lines: ['A sync is running (lock#sync is held). Try again when it has finished.'] };
+  try {
+    const cursor: SyncCursor =
+      mode.mode === 'from-now'
+        ? { historyId: await deps.mail.currentHistoryId(), startFrom: deps.now().toISOString() }
+        : { startFrom: startOfLocalDay(mode.date).toISOString() };
+    await deps.meta.putSyncCursor(cursor);
+    return {
+      code: 0,
+      lines: [
+        mode.mode === 'from-now'
+          ? 'Sync cursor set to now: only mail arriving from now on will be processed.'
+          : `Sync cursor set to ${mode.date} (New York): the next \`pnpm sync\` processes mail received since then, Trash excluded.`,
+      ],
+    };
+  } finally {
+    await deps.lock.release(lease);
+  }
+}
+
+/** The run summary, one fact per line. */
+export function formatSummary(s: SyncSummary): string[] {
+  if (s.outcome === 'locked') return ['Another sync is running (lock#sync is held); nothing done.'];
+  if (s.outcome === 'not_initialized') {
+    return ['No sync cursor yet. Run `pnpm sync:init --from-now` or `pnpm sync:init --since YYYY-MM-DD` first.'];
+  }
+  const lines = [
+    `Listed ${s.listed} message(s)${s.usedFallback ? ' (history expired: fell back to the ingest query)' : ''}.`,
+    `  stored ${s.stored}: ${s.suggested} suggested, ${s.ignored} ignored, ${s.unparsed} unparsed`,
+    `  suggestions created ${s.suggestionsCreated}, Venmo copies linked ${s.linked}`,
+    `  already stored ${s.alreadyStored}, not from an ingest sender ${s.notIngested}, skipped ${s.skipped}`,
+  ];
+  if (s.trashed + s.wouldTrash > 0) lines.push(`  trashed ${s.trashed}, would trash ${s.wouldTrash} (trash disabled)`);
+  if (s.processingErrors > 0) lines.push(`  ${s.processingErrors} stored as unparsed after a processing error`);
+  if (s.duplicateCheckSkipped.length > 0) {
+    lines.push(`  duplicate check skipped the sheet for: ${s.duplicateCheckSkipped.join(', ')} (couldn't read it)`);
+  }
+  lines.push(
+    s.cursorAdvanced
+      ? 'Cursor advanced.'
+      : `Cursor NOT advanced: ${s.notStored} message(s) couldn't be stored and will be retried next run.`,
+  );
+  return lines;
+}
+
+/** A value-free explanation of a run-stopping error, with what to do. */
+export function explainSyncError(e: unknown): string {
+  if (e instanceof WrongMailboxError) return `${e.message} (RUNBOOK: WrongMailboxError).`;
+  if (e instanceof GoogleApiError && e.reason === 'invalid_grant') {
+    return `${e.message}: the Gmail refresh token was revoked or expired. Run \`pnpm gmail:authorize\` (RUNBOOK: invalid_grant).`;
+  }
+  if (e instanceof SyncLockLostError) return `${e.message}. Nothing past the last stored message was lost; re-run.`;
+  if (e instanceof GoogleApiError) return `${e.message} (RUNBOOK lists Google errors).`;
+  return `sync failed: ${e instanceof Error ? e.name : 'unknown error'}`;
+}

@@ -8,6 +8,7 @@
     "@budget-helper/adapters": "workspace:*",
     "@budget-helper/app-services": "workspace:*",
     "@budget-helper/contracts": "workspace:*",
+    "@budget-helper/domain": "workspace:*",
     "postal-mime": "catalog:",
     "zod": "catalog:"
   }

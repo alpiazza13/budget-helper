@@ -338,6 +338,9 @@ importers:
       '@budget-helper/contracts':
         specifier: workspace:*
         version: link:../packages/contracts
+      '@budget-helper/domain':
+        specifier: workspace:*
+        version: link:../packages/domain
       postal-mime:
         specifier: 'catalog:'
         version: 4.1.1

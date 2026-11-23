@@ -69,6 +69,17 @@ export function addDays(date: LocalDate, days: number): LocalDate {
   return fromDayNumber(dayNumber(toYmd(date)) + days);
 }
 
+/**
+ * The instant `date` begins in America/New_York (midnight there), e.g. for "mail since Nov 1" (`sync:init --since`).
+ * The inverse of `localDateOf` at the start of a day; DST is handled by the time zone database.
+ */
+export function startOfLocalDay(date: LocalDate): Date {
+  const { year, month, day } = toYmd(date);
+  const instant = new Date(new TZDate(year, month - 1, day, 0, 0, 0, 0, LOCAL_TIME_ZONE).getTime());
+  if (localDateOf(instant) !== date) throw new RangeError('date out of range');
+  return instant;
+}
+
 /** Calendar days from `from` to `to` (positive when `to` is later). */
 export function daysBetween(from: LocalDate, to: LocalDate): number {
   return dayNumber(toYmd(to)) - dayNumber(toYmd(from));
