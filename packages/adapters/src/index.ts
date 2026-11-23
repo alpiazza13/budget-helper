@@ -18,3 +18,8 @@ export * from './dynamo/testing.js';
 export * from './blob/keys.js';
 export * from './blob/fs-blob-store.js';
 export * from './blob/s3-blob-store.js';
+export * from './google/errors.js';
+export * from './google/mime.js';
+export * from './google/service-account.js';
+export * from './google/gmail-adapter.js';
+export * from './google/sheets-adapter.js';

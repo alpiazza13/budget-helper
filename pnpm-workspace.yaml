@@ -10,6 +10,14 @@ engineStrict: true
 # Single source of truth for shared dependency versions.
 catalog:
   zod: 4.6.7
+  # The fixture scrubber (scripts) and the Gmail adapter must decode MIME identically (ADR-0016).
+  postal-mime: 4.1.1
+
+# Transitive deps of the Google clients, pinned to releases at least two weeks old when added (Stage 4).
+overrides:
+  gaxios: 8.3.2
+  google-logging-utils: 2.1.0
+  object-inspect: 1.13.4
 
 # Install scripts are opt-in. esbuild (used by tsx/vitest) needs its binary; lefthook's postinstall
 # would install git hooks implicitly, so that stays an explicit `pnpm hooks:install`.

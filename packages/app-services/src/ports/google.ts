@@ -1,0 +1,147 @@
+/*
+ * Google ports (ARCHITECTURE §2): the budget inbox (Gmail) and the budget spreadsheet (Sheets). Implemented by
+ * packages/adapters/src/google; services and their tests only see these interfaces.
+ *
+ * Errors thrown through these ports never contain email content, cell values, tab titles or URLs (CLAUDE.md rule 8):
+ * Google's own error messages often quote the range, which includes the (private) partner tab title.
+ */
+import type { DecodedMessage, SpendingTabKey, TabKey } from '@budget-helper/contracts';
+import type { RowFor, SheetRowResult } from '@budget-helper/domain';
+
+/** What a `GoogleApiError` may say beyond status and reason: never free text. */
+export interface GoogleErrorContext {
+  /** The tab a Sheets call was about: its KEY, never its (possibly private) title. */
+  tabKey?: TabKey | undefined;
+  /** Google's machine-readable cause (`ErrorInfo.reason`), e.g. `RATE_LIMIT_EXCEEDED`, `SERVICE_DISABLED`. */
+  detail?: string | undefined;
+}
+
+/**
+ * A Google API call failed. `status` is the HTTP status (absent for network errors); `reason` a short code.
+ * Example message: `sheets readHeader(partner_spending) failed: HTTP 403 PERMISSION_DENIED [SERVICE_DISABLED]`.
+ */
+export class GoogleApiError extends Error {
+  override readonly name = 'GoogleApiError';
+  readonly tabKey: TabKey | undefined;
+  readonly detail: string | undefined;
+  constructor(
+    readonly api: 'gmail' | 'sheets',
+    readonly operation: string,
+    readonly status: number | undefined,
+    /** Google's error status (`PERMISSION_DENIED`), OAuth error (`invalid_grant`) or network code (`ECONNRESET`). */
+    readonly reason: string | undefined,
+    context: GoogleErrorContext = {},
+  ) {
+    const where = context.tabKey ? `${operation}(${context.tabKey})` : operation;
+    const what = status === undefined ? 'no response' : `HTTP ${status}`;
+    super(
+      `${api} ${where} failed: ${what}${reason ? ` ${reason}` : ''}${context.detail ? ` [${context.detail}]` : ''}`,
+    );
+    this.tabKey = context.tabKey;
+    this.detail = context.detail;
+  }
+}
+
+// ---------- Gmail ----------
+
+/**
+ * The Gmail token belongs to a different mailbox than `GMAIL_ACCOUNT` (e.g. a refresh token pasted from the wrong
+ * account). Nothing was read or trashed. Names no addresses.
+ */
+export class WrongMailboxError extends Error {
+  override readonly name = 'WrongMailboxError';
+  constructor() {
+    super('the Gmail token is for a different mailbox than GMAIL_ACCOUNT: re-run `pnpm gmail:authorize`');
+  }
+}
+
+/** One fetched message: decoded content plus Gmail's bookkeeping. */
+export interface FetchedMessage {
+  message: DecodedMessage;
+  threadId: string;
+  /** The mailbox history ID of the message's last change. */
+  historyId?: string;
+  labelIds: string[];
+}
+
+export interface NewMessageIds {
+  /** Message IDs added since the cursor, oldest first, without duplicates. Not yet filtered by sender. */
+  ids: string[];
+  /** The cursor to store once these messages are processed. */
+  nextHistoryId: string;
+  /** True when the history cursor had expired and `messages.list` (ingest query since `fallbackSince`) was used. */
+  usedFallback: boolean;
+}
+
+export type TrashResult = 'trashed' | 'disabled' | 'not_found';
+
+export interface MailPort {
+  /** The mailbox's current history ID ("now"), e.g. for `pnpm sync:init --from-now`. */
+  currentHistoryId(): Promise<string>;
+  /**
+   * Messages added since `historyId` (`history.list`, all pages). If Gmail no longer has that history (404), falls
+   * back to the ingest query for messages received after `fallbackSince`; callers pass their last success minus a
+   * margin, since already-stored messages are skipped anyway.
+   */
+  listNewMessageIds(input: { historyId: string; fallbackSince: Date }): Promise<NewMessageIds>;
+  /** The message, decoded from its raw MIME; `undefined` if it no longer exists. */
+  getMessage(id: string): Promise<FetchedMessage | undefined>;
+  /**
+   * Move ONE message to Trash (never a thread, never a permanent delete: DESIGN §11). Returns `'disabled'` without
+   * calling Gmail when `GMAIL_TRASH_ENABLED=false`; the caller logs `would trash <id>`.
+   */
+  trash(id: string): Promise<TrashResult>;
+}
+
+// ---------- Sheets ----------
+
+/** Row 1, A–F of the tab doesn't match the tab registry (DESIGN §10). Every write checks this first. */
+export class SchemaMismatchError extends Error {
+  override readonly name = 'SchemaMismatchError';
+  constructor(readonly tabKey: TabKey) {
+    super(`the ${tabKey} tab's header row (A1:F1) does not match the tab registry`);
+  }
+}
+
+/** A row write targeted a row that already has content in A–F; nothing was written. */
+export class RowNotEmptyError extends Error {
+  override readonly name = 'RowNotEmptyError';
+  constructor(
+    readonly tabKey: TabKey,
+    readonly rowNumber: number,
+  ) {
+    super(`row ${rowNumber} of the ${tabKey} tab is not empty`);
+  }
+}
+
+export type SheetColumn = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+
+/** One non-empty row read from a tab. Rows that fail validation are returned with the reason, not dropped. */
+export interface SheetRowRead<K extends TabKey> {
+  /** 1-based sheet row number. */
+  rowNumber: number;
+  result: SheetRowResult<K>;
+}
+
+export interface SheetPort {
+  /** Row 1, A–F, as displayed (trailing empty cells omitted). */
+  readHeader(tabKey: TabKey): Promise<string[]>;
+  /** Rows `fromRow..toRow` (1-based, inclusive, `fromRow >= 2`). Empty rows are skipped. */
+  readRows<K extends TabKey>(tabKey: K, range: { fromRow: number; toRow: number }): Promise<SheetRowRead<K>[]>;
+  /** The row after the last non-empty cell in column A (at least 2). Never `values.append` (DESIGN §10). */
+  findNextEmptyRow(tabKey: TabKey): Promise<number>;
+  /**
+   * Write A–F of `rowNumber` with `USER_ENTERED`. Checks the header first and refuses a row that has any content. If
+   * the row is past the end of a full tab, first adds the missing blank rows (at most 10) at the bottom (ADR-0017).
+   * @throws SchemaMismatchError, RowNotEmptyError, GoogleApiError, RangeError (row too far past the end)
+   */
+  writeRow<K extends TabKey>(tabKey: K, rowNumber: number, row: RowFor<K>): Promise<void>;
+  /**
+   * Write one cell in A–F (e.g. an adjusted price). Text is always written as plain text (leading apostrophe), so a
+   * date can't be written through this; an empty string (clearing a cell) is refused.
+   * @throws SchemaMismatchError, GoogleApiError, RangeError
+   */
+  writeCell(tabKey: TabKey, rowNumber: number, column: SheetColumn, value: number | string): Promise<void>;
+  /** Distinct Category values (column C) in the last 500 rows, most used first. */
+  readCategoryVocab(tabKey: SpendingTabKey): Promise<string[]>;
+}

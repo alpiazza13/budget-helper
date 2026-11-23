@@ -63,9 +63,9 @@ export type SheetValues = [SheetCell, SheetCell, SheetCell, SheetCell, SheetCell
  * Text for a cell written with `valueInputOption=USER_ENTERED`. Without protection Sheets would interpret
  * text: `=...` as a formula (formula injection from an email's merchant name), `3/4` or `Mar 5` as a date,
  * `1-1` or `12%` as a number. A leading apostrophe forces plain text and isn't part of the cell's value.
- * Empty stays empty so the cell is blank.
+ * Empty stays empty so the cell is blank. Exported for single-cell writes (the Sheets adapter's `writeCell`).
  */
-function textCell(value: string): string {
+export function textCell(value: string): string {
   return value === '' ? '' : `'${value}`;
 }
 

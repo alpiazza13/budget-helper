@@ -1,6 +1,6 @@
 import type { CalcioRow, SpendingRow, TabKey } from '@budget-helper/contracts';
 import { describe, expect, it } from 'vitest';
-import { headersMatch, rowToSheetValues, sheetValuesToRow, TABS } from './tabs.js';
+import { headersMatch, rowToSheetValues, sheetValuesToRow, TABS, textCell } from './tabs.js';
 
 const spending: SpendingRow = {
   date: '2026-11-05',
@@ -210,5 +210,13 @@ describe('headersMatch', () => {
     expect(headersMatch('spending', ['Date', 'Description', 'Category', 'Method', 'Price', 'period'])).toBe(false);
     expect(headersMatch('calcio', ['Date', 'Description', 'Category', 'Method', 'Price', 'Period'])).toBe(false);
     expect(headersMatch('spending', [])).toBe(false);
+  });
+});
+
+describe('textCell', () => {
+  it('prefixes an apostrophe so USER_ENTERED keeps text as text; empty stays empty', () => {
+    expect(textCell('=1+1')).toBe("'=1+1");
+    expect(textCell("'Tis")).toBe("''Tis");
+    expect(textCell('')).toBe('');
   });
 });

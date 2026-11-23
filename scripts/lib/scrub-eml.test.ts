@@ -1,3 +1,4 @@
+import { decodeRawMessage } from '@budget-helper/adapters';
 import { describe, expect, it } from 'vitest';
 import { scrubConfigFromEnv } from './scrub.js';
 import { scrubEml } from './scrub-eml.js';
@@ -69,5 +70,36 @@ describe('scrubEml', () => {
     const leaky = eml.replace(/^[A-Za-z0-9+/=]{40,}$/m, html);
     const r = await scrubEml(Buffer.from(leaky), 'm', 1, cfg);
     expect(r).toEqual({ ok: false, survivors: ['partner-name'] });
+  });
+});
+
+describe('scrubEml ↔ Gmail adapter (ADR-0016)', () => {
+  it('a message with nothing to scrub decodes to exactly what production parsers receive', async () => {
+    const clean = [
+      'From: Venmo <venmo@venmo.com>',
+      'To: Budget Inbox <budget-inbox@example.com>, someone@example.com',
+      `Subject: =?UTF-8?Q?You_paid_Caf=C3=A9_Friend_$12.00?=`,
+      'Date: Tue, 10 Nov 2026 21:15:00 -0500',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/alternative; boundary="b1"',
+      '',
+      '--b1',
+      'Content-Type: text/plain; charset=ISO-8859-1',
+      'Content-Transfer-Encoding: quoted-printable',
+      '',
+      'You paid Caf=E9 Friend $12.00. Note: din=',
+      'ner',
+      '--b1',
+      'Content-Type: text/html; charset=utf-8',
+      'Content-Transfer-Encoding: base64',
+      '',
+      Buffer.from('<p>You paid Café Friend <b>$12.00</b></p>').toString('base64'),
+      '--b1--',
+      '',
+    ].join('\r\n');
+    const scrubbed = await scrubEml(Buffer.from(clean), 'msg-2', 1_794_370_500_000, cfg);
+    if (!scrubbed.ok) throw new Error(`refused: ${JSON.stringify(scrubbed)}`);
+    const decoded = await decodeRawMessage(Buffer.from(clean), 'msg-2', 1_794_370_500_000);
+    expect({ ...scrubbed.headers, html: scrubbed.html, text: scrubbed.text }).toEqual(decoded);
   });
 });
