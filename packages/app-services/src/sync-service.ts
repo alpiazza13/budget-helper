@@ -406,7 +406,7 @@ export class SyncService {
     }
     // Unreadable (a bug, not data): fall back to the envelope sender, so a bank or Venmo email is stored as
     // `unparsed` for review instead of being dropped, while other mail is still never stored.
-    const ingest = view ? shouldIngest(view, this.settings.ingest) : this.envelopeIngested(fetched.message.from);
+    const ingest = view ? shouldIngest(view, this.settings.ingest) : this.envelopeIngested(fetched.message);
     if (!ingest) {
       s.notIngested++;
       return;
@@ -462,11 +462,18 @@ export class SyncService {
     await this.trashIfDue(email, processed, run);
   }
 
-  /** Whether the raw `From` is an ingest sender or the owner: the ingest check for a message that can't be unwrapped. */
-  private envelopeIngested(from: string): boolean {
-    const address = parseMailbox(from)?.address;
-    const { ingestSenders, selfEmails } = this.settings.ingest;
-    return address !== undefined && [...ingestSenders, ...selfEmails].some((a) => a.trim().toLowerCase() === address);
+  /**
+   * The ingest check for a message that can't be unwrapped, from its raw headers only: an ingest sender, or the owner
+   * with a calcio subject. (The owner's forwards can't be recognized without unwrapping, so they aren't stored.)
+   */
+  private envelopeIngested(msg: FetchedMessage['message']): boolean {
+    const address = parseMailbox(msg.from)?.address;
+    if (address === undefined) return false;
+    const { ingestSenders, selfEmails, calcioSubject } = this.settings.ingest;
+    const has = (list: readonly string[]) => list.some((a) => a.trim().toLowerCase() === address);
+    if (has(ingestSenders)) return true;
+    const subject = new RegExp(calcioSubject.source, calcioSubject.flags.replace(/[gy]/g, ''));
+    return has(selfEmails) && subject.test(msg.subject.trim());
   }
 
   /** Parse and turn the events into new suggestions or links. Nothing is written here. */
@@ -559,6 +566,10 @@ export class SyncService {
     nearMiss: boolean,
   ): Promise<Suggestion> {
     const { suggester } = this.deps;
+    // Storage reads first (both cached per run): if one fails, the message is retried without having paid for an
+    // AI call that would then be made again.
+    const rulesVersion = await this.rulesVersion(run);
+    await this.loadPending(run);
     const req = enrichmentRequest(event, this.settings.build);
     let enrichment: Enrichment | undefined;
     if (req?.kind === 'purchase') enrichment = { kind: 'purchase', value: await suggester.enrichPurchase(req.request) };
@@ -587,7 +598,7 @@ export class SyncService {
       opStatus: draft.operations.map((_, index) => ({ index, state: 'todo' })),
       warnings,
       confidence: draft.confidence,
-      rulesVersion: await this.rulesVersion(run),
+      rulesVersion,
       modelId: suggester.modelId,
       parsedEvent: event,
       createdAt: now,
@@ -600,9 +611,8 @@ export class SyncService {
     return run.rulesVersion;
   }
 
-  /** Pending suggestions' appends (listed once per run, plus this run's) and the last rows of each tab in `tabs`. */
-  private async existingEntries(tabs: TabKey[], run: RunState): Promise<ExistingEntry[]> {
-    if (tabs.length === 0) return [];
+  /** Pending suggestions' appends as they were when the run started (listed once per run). */
+  private async loadPending(run: RunState): Promise<ExistingEntry[]> {
     if (run.pending === undefined) {
       const entries: ExistingEntry[] = [];
       let cursor: string | undefined;
@@ -613,11 +623,18 @@ export class SyncService {
       } while (cursor !== undefined);
       run.pending = entries;
     }
+    return run.pending;
+  }
+
+  /** Pending suggestions' appends (listed once per run, plus this run's) and the last rows of each tab in `tabs`. */
+  private async existingEntries(tabs: TabKey[], run: RunState): Promise<ExistingEntry[]> {
+    if (tabs.length === 0) return [];
+    const pending = await this.loadPending(run);
     const fromRun = [...run.touched.values()]
       .filter((s) => s.status === 'pending')
       .flatMap((s) => pendingEntries(s.operations));
     const sheet = await Promise.all(tabs.map((t) => this.sheetEntries(t, run)));
-    return [...run.pending, ...fromRun, ...sheet.flat()];
+    return [...pending, ...fromRun, ...sheet.flat()];
   }
 
   /** The tab's last rows (dates and amounts only). A read failure skips the sheet check for that tab this run. */

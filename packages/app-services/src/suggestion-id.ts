@@ -1,12 +1,12 @@
 /**
  * Deterministic suggestion IDs. A suggestion's ID is derived from the message (and event) it was created from, so
- * reprocessing a message after a crash (suggestion created, email not yet stored) recreates the SAME ID: the create
- * hits `AlreadyExistsError` and sync reuses the stored suggestion instead of making a second one (which, for an
- * adjust-only reimbursement, would reduce the original row twice).
+ * reprocessing a message after a crash (suggestion created, email not yet stored) yields the SAME ID: sync looks it
+ * up first and reuses the stored suggestion instead of making a second one (which, for an adjust-only reimbursement,
+ * would reduce the original row twice). Only a hash collision would make the create fail with `AlreadyExistsError`.
  *
- * Still a ULID (CLAUDE.md conventions): the time part is the message's receive time, the 80 "random" bits are a
- * 128-bit FNV-1a hash of `messageId#eventIndex`. Not a security property, just a stable spread; Gmail message IDs
- * are unique per mailbox.
+ * Still a ULID (CLAUDE.md conventions): the time part is the message's receive time (so IDs sort by email time, not
+ * creation time), the 80 "random" bits are the low bits of two 64-bit FNV-1a hashes (different seeds) of
+ * `messageId#eventIndex`. Not a security property, just a stable spread; Gmail message IDs are unique per mailbox.
  */
 
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';

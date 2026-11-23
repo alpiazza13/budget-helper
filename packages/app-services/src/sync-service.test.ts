@@ -411,6 +411,17 @@ describe('SyncService.run', () => {
     expect(suggester.purchaseCalls.length).toBe(callsBefore);
   });
 
+  it('after the same crash, a card purchase is reused without a second AI call', async () => {
+    listing([wf('p')]);
+    emails.failCreate = () => new Error('crashed before the email was stored');
+    await service().run();
+    expect(suggester.purchaseCalls).toHaveLength(1);
+    emails.failCreate = undefined;
+    expect(await service().run()).toMatchObject({ stored: 1, suggestionsCreated: 0 });
+    expect(all()).toHaveLength(1);
+    expect(suggester.purchaseCalls).toHaveLength(1);
+  });
+
   it('retries (does not mark unparsed) a message whose storage read failed during processing', async () => {
     const listByStatus = suggestions.listByStatus.bind(suggestions);
     let throttled = true;
@@ -424,6 +435,27 @@ describe('SyncService.run', () => {
     throttled = false;
     const second = await service().run();
     expect(second).toMatchObject({ suggested: 1, suggestionsCreated: 1, cursorAdvanced: true });
+  });
+
+  it('a storage read failure costs no AI call (the reads happen first)', async () => {
+    suggestions.listByStatus = () => Promise.reject(new Error('ThrottlingException'));
+    listing([wf('m1')]);
+    expect(await service().run()).toMatchObject({ notStored: 1 });
+    expect(suggester.purchaseCalls).toEqual([]);
+  });
+
+  it('keeps an allowlisted email that can’t be unwrapped (as unparsed), and still never stores other mail', async () => {
+    // A non-string body makes unwrapping throw, standing in for a bug in the unwrapper.
+    const broken = (m: DecodedMessage) => ({ ...m, text: 42 as unknown as string });
+    listing([
+      broken(wf('bank')),
+      broken({ id: 'mine', internalDate: NOON_NY, from: SELF, subject: 'groceries list' }),
+      broken({ id: 'news', internalDate: NOON_NY, from: 'news@shop.example.com', subject: 'Sale!' }),
+    ]);
+    const summary = await service().run();
+    expect(summary).toMatchObject({ stored: 1, unparsed: 1, processingErrors: 1, notIngested: 2 });
+    expect(emails.items.get('bank')).toMatchObject({ disposition: 'unparsed', suggestionIds: [] });
+    expect(emails.items.has('mine')).toBe(false);
   });
 
   it('stores the email as unparsed when processing fails after the fetch, and moves on', async () => {
