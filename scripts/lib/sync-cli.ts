@@ -102,6 +102,9 @@ export function formatSummary(s: SyncSummary): string[] {
   ];
   if (s.trashed + s.wouldTrash > 0) lines.push(`  trashed ${s.trashed}, would trash ${s.wouldTrash} (trash disabled)`);
   if (s.processingErrors > 0) lines.push(`  ${s.processingErrors} stored as unparsed after a processing error`);
+  if (s.gaveUp.length > 0) {
+    lines.push(`  gave up on ${s.gaveUp.join(', ')} after repeated failures (RUNBOOK: "sync gave up on a message")`);
+  }
   if (s.duplicateCheckSkipped.length > 0) {
     lines.push(`  duplicate check skipped the sheet for: ${s.duplicateCheckSkipped.join(', ')} (couldn't read it)`);
   }

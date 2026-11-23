@@ -95,6 +95,7 @@ const summary = (over: Partial<SyncSummary> = {}): SyncSummary => ({
   wouldTrash: 0,
   processingErrors: 0,
   notStored: 0,
+  gaveUp: [],
   cursorAdvanced: true,
   duplicateCheckSkipped: [],
   ...over,
@@ -105,6 +106,7 @@ describe('formatSummary', () => {
     expect(formatSummary(summary()).join('\n')).toMatch(/suggestions created 1, Venmo copies linked 1[\s\S]*advanced/);
     expect(formatSummary(summary({ cursorAdvanced: false, notStored: 2 })).at(-1)).toMatch(/NOT advanced: 2/);
     expect(formatSummary(summary({ outcome: 'not_initialized' }))[0]).toMatch(/sync:init/);
+    expect(formatSummary(summary({ gaveUp: ['abc123'] })).join('\n')).toMatch(/gave up on abc123/);
   });
 });
 

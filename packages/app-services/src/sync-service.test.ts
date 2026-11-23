@@ -2,6 +2,7 @@ import type { DecodedMessage, Suggestion } from '@budget-helper/contracts';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GoogleApiError, WrongMailboxError } from './ports/google.js';
 import {
+  MAX_MESSAGE_RUNS,
   SHEET_LOOKBACK_ROWS,
   SYNC_LOCK,
   SYNC_LOCK_TTL_MS,
@@ -309,6 +310,36 @@ describe('SyncService.run', () => {
     const second = await service().run();
     expect(second).toMatchObject({ alreadyStored: 1, stored: 1, cursorAdvanced: true });
     expect(meta.cursor?.historyId).toBe('20');
+  });
+
+  it(`gives up on a message that fails ${MAX_MESSAGE_RUNS} runs in a row, so it can't freeze the cursor`, async () => {
+    listing([wf('good'), wf('poison', '$1.00')]);
+    mail.fail.get = (id) =>
+      id === 'poison' ? new GoogleApiError('gmail', 'messages.get', 500, 'INCOMPLETE_MESSAGE') : undefined;
+    for (let i = 1; i < MAX_MESSAGE_RUNS; i++) {
+      expect(await service().run()).toMatchObject({ cursorAdvanced: false, gaveUp: [] });
+      expect(meta.cursor?.failing).toEqual([{ messageId: 'poison', runs: i }]);
+    }
+    const last = await service().run();
+    expect(last).toMatchObject({ cursorAdvanced: true, gaveUp: ['poison'] });
+    expect(meta.cursor).toMatchObject({
+      historyId: '20',
+      lastError: expect.stringMatching(/gave up.*poison/) as unknown,
+    });
+    expect(meta.cursor?.failing).toBeUndefined();
+    expect(logger.lines.some((l) => l.event === 'sync.message.gave_up')).toBe(true);
+  });
+
+  it('keeps counting a given-up message while another one still holds the cursor', async () => {
+    meta.cursor = { historyId: '10', failing: [{ messageId: 'poison', runs: MAX_MESSAGE_RUNS }] };
+    listing([wf('poison'), wf('flaky', '$1.00')]);
+    mail.fail.get = () => new GoogleApiError('gmail', 'messages.get', 503, 'UNAVAILABLE');
+    const summary = await service().run();
+    expect(summary).toMatchObject({ cursorAdvanced: false, gaveUp: ['poison'] });
+    expect((await meta.getSyncCursor())?.failing).toEqual([
+      { messageId: 'poison', runs: MAX_MESSAGE_RUNS + 1 },
+      { messageId: 'flaky', runs: 1 },
+    ]);
   });
 
   it('does not advance the cursor when storing the email fails', async () => {

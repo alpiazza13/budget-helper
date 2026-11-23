@@ -126,6 +126,14 @@ export const SyncCursor = z.strictObject({
   lastSuccessAt: IsoDateTime.optional(),
   /** Short error code/message from the last failed run. Never email content. */
   lastError: z.string().max(500).optional(),
+  /**
+   * Messages that couldn't be fetched or stored, holding the cursor back, with how many runs they've failed. After a
+   * few runs sync gives up on one (logs it, names it in `lastError`) so a poison message can't freeze the cursor.
+   */
+  failing: z
+    .array(z.strictObject({ messageId: z.string().min(1), runs: z.number().int().min(1) }))
+    .max(100)
+    .optional(),
 });
 export type SyncCursor = z.infer<typeof SyncCursor>;
 

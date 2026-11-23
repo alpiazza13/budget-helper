@@ -68,6 +68,8 @@ export const SYNC_LOCK = 'sync';
 export const SYNC_LOCK_TTL_MS = 5 * 60_000;
 /** The expired-history fallback lists mail since the last success minus this margin (ARCHITECTURE §6.2). */
 export const FALLBACK_MARGIN_MS = 24 * 60 * 60_000;
+/** Runs a message may fail to be fetched/stored before sync gives up on it and lets the cursor move on. */
+export const MAX_MESSAGE_RUNS = 3;
 /** How many of a tab's last rows the duplicate check reads. */
 export const SHEET_LOOKBACK_ROWS = 200;
 /** Gmail labels of messages that are never ingested (matches the adapter's history filter). */
@@ -120,8 +122,10 @@ export interface SyncSummary {
   wouldTrash: number;
   /** Stored as `unparsed` because processing failed after the fetch. */
   processingErrors: number;
-  /** Couldn't be fetched or stored; retried next run (the cursor didn't advance). */
+  /** Couldn't be fetched or stored; retried next run (the cursor didn't advance) unless given up on. */
   notStored: number;
+  /** Message IDs that failed for the MAX_MESSAGE_RUNS-th run: no longer retried (RUNBOOK). */
+  gaveUp: string[];
   cursorAdvanced: boolean;
   /** Tabs whose sheet rows couldn't be read, so the duplicate check only used pending suggestions. */
   duplicateCheckSkipped: TabKey[];
@@ -197,6 +201,8 @@ class RunState {
   pending: ExistingEntry[] | undefined;
   readonly sheetEntries = new Map<TabKey, ExistingEntry[]>();
   rulesVersion: number | undefined;
+  /** Messages that couldn't be fetched or stored this run. */
+  readonly failed = new Set<string>();
 
   constructor(usedFallback: boolean, listed: number) {
     this.summary = {
@@ -216,6 +222,7 @@ class RunState {
       wouldTrash: 0,
       processingErrors: 0,
       notStored: 0,
+      gaveUp: [],
       cursorAdvanced: false,
       duplicateCheckSkipped: [],
     };
@@ -257,17 +264,12 @@ export class SyncService {
           lease = await this.keepLease(lease);
           await this.processMessage(id, run);
         }
-        run.summary.cursorAdvanced = run.summary.notStored === 0;
-        await meta.putSyncCursor(
-          run.summary.cursorAdvanced
-            ? { historyId: listing.nextHistoryId, lastRunAt: runAt, lastSuccessAt: runAt }
-            : {
-                ...cursor,
-                lastRunAt: runAt,
-                lastError: `${run.summary.notStored} message(s) could not be stored; the cursor was not advanced`,
-              },
-        );
-        logger.info('sync.run', { ...run.summary, duplicateCheckSkipped: run.summary.duplicateCheckSkipped.join(',') });
+        await meta.putSyncCursor(this.nextCursor(cursor, listing.nextHistoryId, runAt, run));
+        logger.info('sync.run', {
+          ...run.summary,
+          duplicateCheckSkipped: run.summary.duplicateCheckSkipped.join(','),
+          gaveUp: run.summary.gaveUp.join(','),
+        });
         return run.summary;
       } catch (e) {
         await meta.putSyncCursor({ ...cursor, lastRunAt: runAt, lastError: describeError(e) }).catch(() => undefined);
@@ -276,6 +278,45 @@ export class SyncService {
     } finally {
       await lock.release(lease).catch(() => false);
     }
+  }
+
+  /**
+   * Advance to `nextHistoryId` unless a message failed this run and hasn't yet failed MAX_MESSAGE_RUNS runs; then
+   * keep the old cursor and remember the failures. Messages given up on are logged and named in `lastError`.
+   */
+  private nextCursor(cursor: SyncCursor, nextHistoryId: string, runAt: string, run: RunState): SyncCursor {
+    const prior = new Map((cursor.failing ?? []).map((f) => [f.messageId, f.runs]));
+    const failing = [...run.failed].map((messageId) => ({ messageId, runs: (prior.get(messageId) ?? 0) + 1 }));
+    const holding = failing.filter((f) => f.runs < MAX_MESSAGE_RUNS);
+    run.summary.gaveUp = failing.filter((f) => f.runs >= MAX_MESSAGE_RUNS).map((f) => f.messageId);
+    for (const messageId of run.summary.gaveUp) {
+      this.deps.logger.warn('sync.message.gave_up', { messageId, runs: MAX_MESSAGE_RUNS });
+    }
+    run.summary.cursorAdvanced = holding.length === 0;
+    if (!run.summary.cursorAdvanced) {
+      return {
+        ...cursor,
+        lastRunAt: runAt,
+        lastError: `${holding.length} message(s) could not be stored; the cursor was not advanced`,
+        // All of them, given-up ones included, so a given-up message doesn't start counting again from 1.
+        failing: failing.slice(0, 100),
+      };
+    }
+    const gaveUp = run.summary.gaveUp;
+    return {
+      historyId: nextHistoryId,
+      lastRunAt: runAt,
+      lastSuccessAt: runAt,
+      ...(gaveUp.length === 0
+        ? {}
+        : {
+            lastError:
+              `gave up on ${gaveUp.length} message(s) after ${MAX_MESSAGE_RUNS} runs: ${gaveUp.join(',')}`.slice(
+                0,
+                500,
+              ),
+          }),
+    };
   }
 
   private async list(cursor: SyncCursor): Promise<{ ids: string[]; nextHistoryId: string; usedFallback: boolean }> {
@@ -313,6 +354,7 @@ export class SyncService {
     } catch (e) {
       if (isFatal(e)) throw e;
       s.notStored++;
+      run.failed.add(id);
       logger.warn('sync.message.not_stored', { messageId: id, step: 'fetch', error: describeError(e) });
       return;
     }
@@ -342,6 +384,7 @@ export class SyncService {
       if (isFatal(e)) throw e;
       if (e instanceof RetryableError) {
         s.notStored++;
+        run.failed.add(id);
         logger.warn('sync.message.not_stored', { messageId: id, step: 'process', error: describeError(e.cause) });
         return;
       }
@@ -356,6 +399,7 @@ export class SyncService {
     } catch (e) {
       if (isFatal(e)) throw e;
       s.notStored++;
+      run.failed.add(id);
       logger.warn('sync.message.not_stored', { messageId: id, step: 'store', error: describeError(e) });
       return;
     }
