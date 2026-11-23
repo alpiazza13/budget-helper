@@ -10,17 +10,21 @@ import { parseEnv } from 'node:util';
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 
-/** `.env` merged under `process.env` (process wins), or a clear error if live tests aren't enabled. */
+/**
+ * The repo's `.env`, or a clear error if live tests aren't enabled. Only `LIVE_TESTS` may come from the shell
+ * (`LIVE_TESTS=1 pnpm test:live`): every other value, the spreadsheet ID included, comes from `.env` alone, so an
+ * exported variable in your terminal can't point live tests somewhere else.
+ */
 export function liveEnv(): Record<string, string | undefined> {
   let file: Record<string, string | undefined> = {};
   try {
     file = parseEnv(readFileSync(resolve(REPO_ROOT, '.env'), 'utf8'));
   } catch {
-    // No .env: only process.env counts.
+    // No .env: the config loaders then report every key as missing.
   }
-  const env = { ...file, ...process.env };
-  if (env.LIVE_TESTS !== '1') throw new Error('Live tests need LIVE_TESTS=1 (in .env or the environment).');
-  return env;
+  const flag = process.env.LIVE_TESTS ?? file.LIVE_TESTS;
+  if (flag !== '1') throw new Error('Live tests need LIVE_TESTS=1 (in .env or the environment).');
+  return { ...file, LIVE_TESTS: flag };
 }
 
 /** A config path from `.env` (relative paths are relative to the repo root, as for the CLIs). */

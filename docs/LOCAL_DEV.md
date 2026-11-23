@@ -86,7 +86,7 @@ pnpm sync:watch             # sync every 15 min in the foreground
 Commands for later stages (sync, rules, e2e, eval, openapi) appear as those stages land. For the data commands (`db:*`, `migrate`, `users:*`, `meta:unlock`) and how tests use DynamoDB Local, see [Local database](#local-database).
 
 ## Live Google tests
-`LIVE_TESTS=1 pnpm test:live` (or `LIVE_TESTS=1` in `.env`) runs `packages/*/src/**/*.live.test.ts` against the real APIs, using the repo's `.env` only (there's no `--env`). It takes about 10 s. Run it after changing a Google adapter, after Google setup (SETUP §2), or when you suspect Google changed something.
+`LIVE_TESTS=1 pnpm test:live` (or `LIVE_TESTS=1` in `.env`) runs `packages/*/src/**/*.live.test.ts` against the real APIs, using the repo's `.env` only (there's no `--env`, and apart from `LIVE_TESTS` itself, variables exported in your shell are ignored). It takes about 10 s. Run it after changing a Google adapter, after Google setup (SETUP §2), or when you suspect Google changed something.
 - **Sheets**: aborts unless the spreadsheet title contains `(dev)`. It creates a throwaway tab `bh-live-<id>` in the dev copy, writes and reads test rows there, and deletes the tab at the end. The real tabs are only read (header check, category vocabulary). If a run is killed midway, delete the leftover `bh-live-…` tab by hand.
 - **Gmail**: read-only against the budget inbox (history, the fallback query, decoding the newest few ingest messages, Trash included). Nothing is trashed: trashing is forced off.
 - Output shows pass/fail only: no email content, sheet values or tab titles.
