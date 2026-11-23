@@ -8,19 +8,37 @@
 import type { DecodedMessage, SpendingTabKey, TabKey } from '@budget-helper/contracts';
 import type { RowFor, SheetRowResult } from '@budget-helper/domain';
 
-/** A Google API call failed. `status` is the HTTP status (absent for network errors); `reason` a short code. */
+/** What a `GoogleApiError` may say beyond status and reason: never free text. */
+export interface GoogleErrorContext {
+  /** The tab a Sheets call was about: its KEY, never its (possibly private) title. */
+  tabKey?: TabKey | undefined;
+  /** Google's machine-readable cause (`ErrorInfo.reason`), e.g. `RATE_LIMIT_EXCEEDED`, `SERVICE_DISABLED`. */
+  detail?: string | undefined;
+}
+
+/**
+ * A Google API call failed. `status` is the HTTP status (absent for network errors); `reason` a short code.
+ * Example message: `sheets readHeader(partner_spending) failed: HTTP 403 PERMISSION_DENIED [SERVICE_DISABLED]`.
+ */
 export class GoogleApiError extends Error {
   override readonly name = 'GoogleApiError';
+  readonly tabKey: TabKey | undefined;
+  readonly detail: string | undefined;
   constructor(
     readonly api: 'gmail' | 'sheets',
     readonly operation: string,
     readonly status: number | undefined,
     /** Google's error status (`PERMISSION_DENIED`), OAuth error (`invalid_grant`) or network code (`ECONNRESET`). */
     readonly reason: string | undefined,
+    context: GoogleErrorContext = {},
   ) {
+    const where = context.tabKey ? `${operation}(${context.tabKey})` : operation;
+    const what = status === undefined ? 'no response' : `HTTP ${status}`;
     super(
-      `${api} ${operation} failed: ${status === undefined ? 'no response' : `HTTP ${status}`}${reason ? ` ${reason}` : ''}`,
+      `${api} ${where} failed: ${what}${reason ? ` ${reason}` : ''}${context.detail ? ` [${context.detail}]` : ''}`,
     );
+    this.tabKey = context.tabKey;
+    this.detail = context.detail;
   }
 }
 

@@ -413,7 +413,7 @@ describe('SheetsAdapter', () => {
     expect(calls[1]?.url.searchParams.get('ranges')).toBe("'Spending'!A201:F700");
   });
 
-  it('errors never contain the tab title or Google’s message', async () => {
+  it('errors name the tab by key, never by title, and drop Google’s message', async () => {
     const { sheets } = adapter([
       {
         path: /\/values\//,
@@ -423,8 +423,38 @@ describe('SheetsAdapter', () => {
     ]);
     const err: unknown = await sheets.readHeader('partner_spending').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(GoogleApiError);
-    expect((err as Error).message).toBe('sheets readHeader failed: HTTP 400 INVALID_ARGUMENT');
+    expect(err).toMatchObject({ tabKey: 'partner_spending', status: 400, reason: 'INVALID_ARGUMENT' });
+    expect((err as Error).message).toBe('sheets readHeader(partner_spending) failed: HTTP 400 INVALID_ARGUMENT');
     expect(JSON.stringify(err)).not.toContain('Partner');
     expect((err as Error).cause).toBeUndefined();
+  });
+
+  it('keeps Google’s structured cause (ErrorInfo.reason), but not its metadata', async () => {
+    const body = apiError(403, 'PERMISSION_DENIED', 'Google Sheets API has not been used in project Sentinel');
+    const details = [
+      { '@type': 'type.googleapis.com/google.rpc.Help', links: [{ url: 'https://example.test/Sentinel' }] },
+      {
+        '@type': 'type.googleapis.com/google.rpc.ErrorInfo',
+        reason: 'SERVICE_DISABLED',
+        domain: 'googleapis.com',
+        metadata: { consumer: 'projects/Sentinel' },
+      },
+    ];
+    const { sheets } = adapter([{ path: /\/values\//, status: 403, body: { error: { ...body.error, details } } }]);
+    const err: unknown = await sheets.readHeader('spending').catch((e: unknown) => e);
+    expect(err).toMatchObject({ detail: 'SERVICE_DISABLED' });
+    expect((err as Error).message).toBe(
+      'sheets readHeader(spending) failed: HTTP 403 PERMISSION_DENIED [SERVICE_DISABLED]',
+    );
+    expect(JSON.stringify(err)).not.toContain('Sentinel');
+  });
+
+  it('drops a structured cause that is not a code', async () => {
+    const details = [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'free text Sentinel' }];
+    const body = { error: { ...apiError(403, 'PERMISSION_DENIED', 'x').error, details } };
+    const { sheets } = adapter([{ path: /\/values\//, status: 403, body }]);
+    const err: unknown = await sheets.readHeader('spending').catch((e: unknown) => e);
+    expect(err).toMatchObject({ detail: undefined });
+    expect((err as Error).message).not.toContain('Sentinel');
   });
 });

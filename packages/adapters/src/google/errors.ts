@@ -6,6 +6,7 @@
  * purpose: no `cause`, because log serializers follow it.
  */
 import { GoogleApiError } from '@budget-helper/app-services';
+import type { TabKey } from '@budget-helper/contracts';
 
 type Api = GoogleApiError['api'];
 
@@ -34,25 +35,45 @@ function code(v: unknown): string | undefined {
 }
 
 /** The HTTP status and short reason of a thrown client error, without anything else from it. */
-export function describeGoogleError(e: unknown): { status: number | undefined; reason: string | undefined } {
+export function describeGoogleError(e: unknown): {
+  status: number | undefined;
+  reason: string | undefined;
+  detail: string | undefined;
+} {
   const err = record(e);
   const response = record(err?.response);
   const rawStatus = err?.status ?? response?.status;
   const status = typeof rawStatus === 'number' && Number.isInteger(rawStatus) ? rawStatus : undefined;
   const data = record(response?.data);
-  // API errors: { error: { code, status: 'PERMISSION_DENIED', message } }. OAuth errors: { error: 'invalid_grant' }.
+  // API errors: { error: { code, status: 'PERMISSION_DENIED', message, details } }. OAuth: { error: 'invalid_grant' }.
   const apiError = record(data?.error);
   const reason = code(apiError?.status) ?? code(data?.error) ?? code(err?.code);
-  return { status, reason };
+  // The structured cause, if Google sent one: details[] holds a google.rpc.ErrorInfo with an upper-case `reason`
+  // (its `metadata` and `domain` are not kept). Same filter as `reason`, so free text never survives.
+  const details = Array.isArray(apiError?.details) ? (apiError.details as unknown[]) : [];
+  const info = details.map(record).find((d) => {
+    const type = d?.['@type'];
+    return typeof type === 'string' && type.endsWith('google.rpc.ErrorInfo');
+  });
+  const detail = code(info?.reason);
+  return { status, reason, detail };
 }
 
-/** Rethrow any error from `fn` as a value-free `GoogleApiError`. */
-export async function callGoogle<T>(api: Api, operation: string, fn: () => Promise<T>): Promise<T> {
+/**
+ * Rethrow any error from `fn` as a value-free `GoogleApiError`. `context.tabKey` names the tab (by key) in the error,
+ * so "which tab's title is wrong" is answerable without the title.
+ */
+export async function callGoogle<T>(
+  api: Api,
+  operation: string,
+  fn: () => Promise<T>,
+  context: { tabKey?: TabKey } = {},
+): Promise<T> {
   try {
     return await fn();
   } catch (e) {
-    const { status, reason } = describeGoogleError(e);
-    throw new GoogleApiError(api, operation, status, reason);
+    const { status, reason, detail } = describeGoogleError(e);
+    throw new GoogleApiError(api, operation, status, reason, { tabKey: context.tabKey, detail });
   }
 }
 

@@ -85,8 +85,17 @@ export class SheetsAdapter implements SheetPort {
     return a1(this.opts.titles[tabKey], range);
   }
 
+  /** Every Sheets call names its tab (by key) in errors: `sheets readHeader(partner_spending) failed: …`. */
+  private call<T>(tabKey: TabKey, operation: string, fn: () => Promise<T>): Promise<T> {
+    return callGoogle('sheets', operation, fn, { tabKey });
+  }
+
+  private fail(tabKey: TabKey, operation: string, status: number, reason: string): GoogleApiError {
+    return new GoogleApiError('sheets', operation, status, reason, { tabKey });
+  }
+
   async readHeader(tabKey: TabKey): Promise<string[]> {
-    const res = await callGoogle('sheets', 'readHeader', () =>
+    const res = await this.call(tabKey, 'readHeader', () =>
       this.api.values.get({
         spreadsheetId: this.opts.spreadsheetId,
         range: this.range(tabKey, 'A1:F1'),
@@ -108,7 +117,7 @@ export class SheetsAdapter implements SheetPort {
     if (!Number.isSafeInteger(toRow) || toRow < fromRow || toRow - fromRow >= MAX_READ_ROWS) {
       throw new RangeError(`toRow must be >= fromRow and the range at most ${MAX_READ_ROWS} rows`);
     }
-    const res = await callGoogle('sheets', 'readRows', () =>
+    const res = await this.call(tabKey, 'readRows', () =>
       this.api.get({
         spreadsheetId: this.opts.spreadsheetId,
         ranges: [this.range(tabKey, `A${fromRow}:F${toRow}`)],
@@ -132,7 +141,7 @@ export class SheetsAdapter implements SheetPort {
   }
 
   async findNextEmptyRow(tabKey: TabKey): Promise<number> {
-    const res = await callGoogle('sheets', 'findNextEmptyRow', () =>
+    const res = await this.call(tabKey, 'findNextEmptyRow', () =>
       this.api.values.get({
         spreadsheetId: this.opts.spreadsheetId,
         range: this.range(tabKey, 'A:A'),
@@ -149,7 +158,7 @@ export class SheetsAdapter implements SheetPort {
 
   /** The tab's numeric ID and grid height (rows that exist, filled or not). */
   private async grid(tabKey: TabKey): Promise<Grid> {
-    const res = await callGoogle('sheets', 'grid', () =>
+    const res = await this.call(tabKey, 'grid', () =>
       this.api.get({
         spreadsheetId: this.opts.spreadsheetId,
         ranges: [this.range(tabKey, 'A1')],
@@ -160,7 +169,7 @@ export class SheetsAdapter implements SheetPort {
     const sheetId = props?.sheetId;
     const rowCount = props?.gridProperties?.rowCount;
     if (typeof sheetId !== 'number' || typeof rowCount !== 'number') {
-      throw new GoogleApiError('sheets', 'grid', res.status, 'MISSING_GRID');
+      throw this.fail(tabKey, 'grid', res.status, 'MISSING_GRID');
     }
     return { sheetId, rowCount };
   }
@@ -171,7 +180,7 @@ export class SheetsAdapter implements SheetPort {
    */
   private async rowState(tabKey: TabKey, rowNumber: number): Promise<'empty' | 'filled' | { pastGrid: Grid }> {
     try {
-      const existing = await callGoogle('sheets', 'writeRow.check', () =>
+      const existing = await this.call(tabKey, 'writeRow.check', () =>
         this.api.values.get({
           spreadsheetId: this.opts.spreadsheetId,
           range: this.range(tabKey, `A${rowNumber}:F${rowNumber}`),
@@ -197,7 +206,7 @@ export class SheetsAdapter implements SheetPort {
   private async growTo(tabKey: TabKey, rowNumber: number, grid: Grid): Promise<void> {
     const missing = rowNumber - grid.rowCount;
     if (missing > MAX_GROW_ROWS) throw new RangeError(`row ${rowNumber} is ${missing} rows past the end of the tab`);
-    await callGoogle('sheets', 'writeRow.grow', () =>
+    await this.call(tabKey, 'writeRow.grow', () =>
       this.api.batchUpdate({
         spreadsheetId: this.opts.spreadsheetId,
         requestBody: {
@@ -224,7 +233,7 @@ export class SheetsAdapter implements SheetPort {
     if (state === 'filled') throw new RowNotEmptyError(tabKey, rowNumber);
     if (state !== 'empty') await this.growTo(tabKey, rowNumber, state.pastGrid);
 
-    const res = await callGoogle('sheets', 'writeRow', () =>
+    const res = await this.call(tabKey, 'writeRow', () =>
       this.api.values.update({
         spreadsheetId: this.opts.spreadsheetId,
         range: target,
@@ -232,7 +241,7 @@ export class SheetsAdapter implements SheetPort {
         requestBody: { range: target, majorDimension: 'ROWS', values: [values] },
       }),
     );
-    if (res.data.updatedRows !== 1) throw new GoogleApiError('sheets', 'writeRow', res.status, 'UNEXPECTED_UPDATE');
+    if (res.data.updatedRows !== 1) throw this.fail(tabKey, 'writeRow', res.status, 'UNEXPECTED_UPDATE');
   }
 
   async writeCell(tabKey: TabKey, rowNumber: number, column: SheetColumn, value: number | string): Promise<void> {
@@ -244,7 +253,7 @@ export class SheetsAdapter implements SheetPort {
     const cell = typeof value === 'string' ? textCell(value) : value;
     await this.assertHeader(tabKey);
     const target = this.range(tabKey, `${column}${rowNumber}`);
-    const res = await callGoogle('sheets', 'writeCell', () =>
+    const res = await this.call(tabKey, 'writeCell', () =>
       this.api.values.update({
         spreadsheetId: this.opts.spreadsheetId,
         range: target,
@@ -252,7 +261,7 @@ export class SheetsAdapter implements SheetPort {
         requestBody: { range: target, majorDimension: 'ROWS', values: [[cell]] },
       }),
     );
-    if (res.data.updatedCells !== 1) throw new GoogleApiError('sheets', 'writeCell', res.status, 'UNEXPECTED_UPDATE');
+    if (res.data.updatedCells !== 1) throw this.fail(tabKey, 'writeCell', res.status, 'UNEXPECTED_UPDATE');
   }
 
   async readCategoryVocab(tabKey: SpendingTabKey): Promise<string[]> {
