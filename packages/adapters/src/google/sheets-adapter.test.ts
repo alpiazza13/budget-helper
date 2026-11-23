@@ -1,0 +1,340 @@
+import { GoogleApiError, RowNotEmptyError, SchemaMismatchError } from '@budget-helper/app-services';
+import type { SpendingRow } from '@budget-helper/contracts';
+import { generateKeyPairSync, verify } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { apiError, fakeGoogle, type FakeCall, type FakeRoute } from './fake-google.js';
+import { parseServiceAccountKey, readServiceAccountKeyFile, ServiceAccountKeyError } from './service-account.js';
+import { a1, createSheetsAdapter, createSheetsClient, SheetsAdapter } from './sheets-adapter.js';
+
+// A throwaway key generated per run: synthetic, never a real credential.
+const { privateKey, publicKey } = generateKeyPairSync('rsa', {
+  modulusLength: 2048,
+  privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  publicKeyEncoding: { type: 'spki', format: 'pem' },
+});
+const key = {
+  type: 'service_account' as const,
+  client_email: 'sheets@project.iam.gserviceaccount.com',
+  private_key: privateKey,
+};
+
+const titles = { spending: 'Spending', partner_spending: "Partner's Tab", calcio: 'calcio' };
+const SPENDING_HEADER = ['Date', 'Description', 'Category', 'Method', 'Price', 'Period'];
+
+const adapter = (routes: FakeRoute[]) => {
+  const fake = fakeGoogle(routes);
+  const client = createSheetsClient(key, { fetchImplementation: fake.fetch, retries: 0 });
+  return { sheets: new SheetsAdapter({ client, spreadsheetId: 'SHEET', titles }), ...fake };
+};
+
+/** A quoted tab title in A1 notation (`'It''s'`). */
+const TITLE = "'(?:[^']|'')*'";
+const header = (values = SPENDING_HEADER): FakeRoute => ({
+  path: new RegExp(`/values/${TITLE}!A1:F1\\?`),
+  body: { values: [values] },
+});
+const emptyRow = (n: number): FakeRoute => ({ path: new RegExp(`/values/${TITLE}!A${n}:F${n}\\?`), body: {} });
+const updated = (cells = 6): FakeRoute => ({
+  method: 'PUT',
+  path: /\/values\/.*valueInputOption=USER_ENTERED/,
+  body: { updatedRows: 1, updatedColumns: cells, updatedCells: cells },
+});
+
+const row: SpendingRow = {
+  date: '2026-11-20',
+  description: '=HYPERLINK("x")',
+  category: 'Restaurants',
+  method: 'Credit Card',
+  priceCents: 1250,
+  period: '3/4',
+};
+
+/** One cell of grid data. */
+const cell = (effectiveValue: Record<string, unknown> | undefined, formattedValue?: string) => ({
+  ...(effectiveValue ? { effectiveValue } : {}),
+  ...(formattedValue === undefined ? {} : { formattedValue }),
+});
+const n = (v: number, f = String(v)) => cell({ numberValue: v }, f);
+const s = (v: string) => cell({ stringValue: v }, v);
+
+const gridRoute = (startRow: number, rowData: unknown[]): FakeRoute => ({
+  path: /\/spreadsheets\/SHEET\?/,
+  body: { sheets: [{ data: [{ startRow, rowData }] }] },
+});
+
+const target = (c: FakeCall | undefined) => (c ? decodeURIComponent(c.url.pathname) : '');
+
+describe('a1', () => {
+  it('always quotes the tab title and doubles apostrophes', () => {
+    expect(a1('Spending', 'A1:F1')).toBe("'Spending'!A1:F1");
+    expect(a1("Partner's Tab", 'A2')).toBe("'Partner''s Tab'!A2");
+  });
+});
+
+describe('service account', () => {
+  it('signs an RS256 JWT for the spreadsheets scope and reuses the access token', async () => {
+    const { sheets, tokenRequests } = adapter([header(), header()]);
+    await sheets.readHeader('spending');
+    await sheets.readHeader('spending');
+    expect(tokenRequests).toHaveLength(1);
+    const body = tokenRequests[0]?.body as Record<string, string>;
+    expect(body.grant_type).toBe('urn:ietf:params:oauth:grant-type:jwt-bearer');
+    const [h, p, sig] = (body.assertion ?? '').split('.');
+    const claims = JSON.parse(Buffer.from(p ?? '', 'base64url').toString()) as Record<string, unknown>;
+    expect(claims).toMatchObject({ iss: key.client_email, scope: 'https://www.googleapis.com/auth/spreadsheets' });
+    const signed = verify('RSA-SHA256', Buffer.from(`${h}.${p}`), publicKey, Buffer.from(sig ?? '', 'base64url'));
+    expect(signed).toBe(true);
+  });
+
+  it('rejects malformed key JSON without echoing it', () => {
+    expect(() => parseServiceAccountKey('{"private_key": "Sentinel')).toThrow('service-account key is not valid JSON');
+    let err: unknown;
+    try {
+      parseServiceAccountKey(JSON.stringify({ type: 'service_account', client_email: 'Sentinel', private_key: 'x' }));
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(ServiceAccountKeyError);
+    expect((err as Error).message).toBe(
+      'service-account key is missing or has invalid fields: client_email, private_key',
+    );
+  });
+
+  describe('key file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bh-sa-'));
+    afterAll(() => {
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('reads a key file and builds the adapter from config', () => {
+      const file = join(dir, 'sa.json');
+      writeFileSync(file, JSON.stringify({ ...key, project_id: 'p' }), { mode: 0o600 });
+      expect(readServiceAccountKeyFile(file).client_email).toBe(key.client_email);
+      const built = createSheetsAdapter({
+        GOOGLE_SERVICE_ACCOUNT_KEY_FILE: file,
+        BUDGET_SPREADSHEET_ID: 'SheetId_0123456789abcdef',
+        TAB_SPENDING_TITLE: 'Spending',
+        TAB_PARTNER_SPENDING_TITLE: 'Partner',
+        TAB_CALCIO_TITLE: 'calcio',
+      });
+      expect(built).toBeInstanceOf(SheetsAdapter);
+    });
+
+    it('names only the error code for a missing file', () => {
+      expect(() => readServiceAccountKeyFile(join(dir, 'missing.json'))).toThrow(
+        'cannot read GOOGLE_SERVICE_ACCOUNT_KEY_FILE (ENOENT); see docs/SETUP.md §2.7',
+      );
+    });
+  });
+});
+
+describe('SheetsAdapter', () => {
+  it('reads the header row as displayed, from the configured tab title', async () => {
+    const { sheets, calls } = adapter([header([...SPENDING_HEADER, 'Parent Category'].slice(0, 6))]);
+    expect(await sheets.readHeader('partner_spending')).toEqual(SPENDING_HEADER);
+    expect(target(calls[0])).toBe("/v4/spreadsheets/SHEET/values/'Partner''s Tab'!A1:F1");
+    expect(calls[0]?.url.searchParams.get('valueRenderOption')).toBe('FORMATTED_VALUE');
+  });
+
+  describe('readRows', () => {
+    it('reads values and displayed text in one request and skips empty rows', async () => {
+      const { sheets, calls } = adapter([
+        gridRoute(9, [
+          // 11/20/2026 as a date serial; the price format hides cents; a hand-typed period that Sheets made a date.
+          {
+            values: [
+              n(46346, '11/20/2026'),
+              s('Dinner'),
+              s('Restaurants'),
+              s('Venmo'),
+              n(12.5, '$13'),
+              n(46343, '11/17'),
+            ],
+          },
+          {},
+          { values: [cell(undefined, ''), s('no date')] },
+          { values: [n(46347, '11/21/2026'), s('Lunch'), cell(undefined), cell(undefined), n(8)] },
+        ]),
+      ]);
+      const rows = await sheets.readRows('spending', { fromRow: 10, toRow: 20 });
+      expect(rows).toEqual([
+        {
+          rowNumber: 10,
+          result: {
+            ok: true,
+            row: {
+              date: '2026-11-20',
+              description: 'Dinner',
+              category: 'Restaurants',
+              method: 'Venmo',
+              priceCents: 1250,
+              period: '11/17',
+            },
+          },
+        },
+        { rowNumber: 12, result: { ok: false, reason: 'invalid_date' } },
+        {
+          rowNumber: 13,
+          result: {
+            ok: true,
+            row: { date: '2026-11-21', description: 'Lunch', category: '', method: '', priceCents: 800 },
+          },
+        },
+      ]);
+      const params = calls[0]?.url.searchParams;
+      expect(calls).toHaveLength(1);
+      expect(params?.get('ranges')).toBe("'Spending'!A10:F20");
+      expect(params?.get('includeGridData')).toBe('true');
+      expect(params?.get('fields')).toContain('effectiveValue,formattedValue');
+    });
+
+    it('counts from the requested row when Sheets omits startRow, and returns [] for an empty range', async () => {
+      const { sheets } = adapter([
+        {
+          path: /\/spreadsheets\/SHEET\?/,
+          body: { sheets: [{ data: [{ rowData: [{ values: [n(46346), s('x'), s('c'), s('m'), n(1)] }] }] }] },
+        },
+        { path: /\/spreadsheets\/SHEET\?/, body: { sheets: [{ data: [{}] }] } },
+      ]);
+      expect((await sheets.readRows('spending', { fromRow: 2, toRow: 2 }))[0]?.rowNumber).toBe(2);
+      expect(await sheets.readRows('spending', { fromRow: 2, toRow: 9 })).toEqual([]);
+    });
+
+    it('rejects ranges that include the header, are reversed, or are huge, without a request', async () => {
+      const { sheets, calls } = adapter([]);
+      await expect(sheets.readRows('spending', { fromRow: 1, toRow: 5 })).rejects.toThrow(RangeError);
+      await expect(sheets.readRows('spending', { fromRow: 5, toRow: 4 })).rejects.toThrow(RangeError);
+      await expect(sheets.readRows('spending', { fromRow: 2, toRow: 6000 })).rejects.toThrow(RangeError);
+      expect(calls).toHaveLength(0);
+    });
+  });
+
+  describe('findNextEmptyRow', () => {
+    it('is the row after the last non-empty cell in column A, gaps included', async () => {
+      const { sheets, calls } = adapter([
+        { path: /!A:A\?/, body: { values: [['Date'], ['11/1/2026'], [], ['11/3/2026']] } },
+      ]);
+      expect(await sheets.findNextEmptyRow('spending')).toBe(5);
+      expect(target(calls[0])).toBe("/v4/spreadsheets/SHEET/values/'Spending'!A:A");
+    });
+
+    it('is 2 for a tab with only a header, or nothing at all', async () => {
+      const { sheets } = adapter([
+        { path: /!A:A\?/, body: { values: [['Date']] } },
+        { path: /!A:A\?/, body: {} },
+      ]);
+      expect(await sheets.findNextEmptyRow('calcio')).toBe(2);
+      expect(await sheets.findNextEmptyRow('calcio')).toBe(2);
+    });
+  });
+
+  describe('writeRow', () => {
+    it('checks the header, checks the row is empty, then writes A–F with USER_ENTERED and plain-text cells', async () => {
+      const { sheets, calls } = adapter([header(), emptyRow(42), updated(), emptyRow(43), updated()]);
+      await sheets.writeRow('spending', 42, row);
+      const put = calls[2];
+      expect(put?.method).toBe('PUT');
+      expect(target(put)).toBe("/v4/spreadsheets/SHEET/values/'Spending'!A42:F42");
+      expect(put?.body).toEqual({
+        range: "'Spending'!A42:F42",
+        majorDimension: 'ROWS',
+        values: [['11/20/2026', '\'=HYPERLINK("x")', "'Restaurants", "'Credit Card", 12.5, "'3/4"]],
+      });
+      // The header matched once; the next write doesn't re-read it.
+      await sheets.writeRow('spending', 43, row);
+      expect(calls.filter((c) => target(c).endsWith('A1:F1'))).toHaveLength(1);
+    });
+
+    it('refuses to write when the header does not match (schema_mismatch)', async () => {
+      const { sheets, calls } = adapter([header(['Date', 'Description', 'Category', 'Method', 'Price', 'period'])]);
+      await expect(sheets.writeRow('spending', 42, row)).rejects.toBeInstanceOf(SchemaMismatchError);
+      expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    });
+
+    it('refuses to overwrite a row that has content in any of A–F', async () => {
+      const { sheets, calls } = adapter([
+        header(),
+        { path: /!A42:F42\?/, body: { values: [['', '', 'Typed by hand']] } },
+      ]);
+      const err: unknown = await sheets.writeRow('spending', 42, row).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(RowNotEmptyError);
+      expect(err).toMatchObject({ tabKey: 'spending', rowNumber: 42 });
+      expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    });
+
+    it('never writes the header row, and validates the row before any request', async () => {
+      const { sheets, calls } = adapter([]);
+      await expect(sheets.writeRow('spending', 1, row)).rejects.toThrow(RangeError);
+      await expect(sheets.writeRow('spending', 5, { ...row, category: '' })).rejects.toThrow();
+      expect(calls).toHaveLength(0);
+    });
+
+    it('fails if Sheets reports anything but one updated row', async () => {
+      const { sheets } = adapter([
+        header(),
+        emptyRow(9),
+        { method: 'PUT', path: /\/values\//, body: { updatedRows: 0 } },
+      ]);
+      await expect(sheets.writeRow('spending', 9, row)).rejects.toMatchObject({ reason: 'UNEXPECTED_UPDATE' });
+    });
+  });
+
+  describe('writeCell', () => {
+    it('writes one number or plain-text cell after the header check', async () => {
+      const { sheets, calls } = adapter([header(), updated(1), updated(1)]);
+      await sheets.writeCell('spending', 7, 'E', 21.25);
+      await sheets.writeCell('spending', 7, 'B', '=1+1');
+      const puts = calls.filter((c) => c.method === 'PUT');
+      expect(puts.map(target)).toEqual([
+        "/v4/spreadsheets/SHEET/values/'Spending'!E7",
+        "/v4/spreadsheets/SHEET/values/'Spending'!B7",
+      ]);
+      expect(puts.map((c) => (c.body as { values: unknown }).values)).toEqual([[[21.25]], [["'=1+1"]]]);
+    });
+
+    it('only writes columns A–F of data rows', async () => {
+      const { sheets, calls } = adapter([]);
+      await expect(sheets.writeCell('spending', 7, 'H' as 'A', 1)).rejects.toThrow(RangeError);
+      await expect(sheets.writeCell('spending', 1, 'E', 1)).rejects.toThrow(RangeError);
+      await expect(sheets.writeCell('spending', 7, 'E', Number.NaN)).rejects.toThrow(RangeError);
+      expect(calls).toHaveLength(0);
+    });
+  });
+
+  it('readCategoryVocab: distinct categories of the last 500 rows, most used first, in their most used spelling', async () => {
+    const r = (category: string) => ({ values: [n(46346), s('x'), s(category), s('m'), n(1)] });
+    const { sheets, calls } = adapter([
+      { path: /!A:A\?/, body: { values: Array.from({ length: 700 }, () => ['x']) } },
+      gridRoute(200, [
+        r('Restaurants'),
+        r('restaurants'),
+        r('Groceries'),
+        r('Restaurants'),
+        r(''),
+        r('Travel'),
+        r('Groceries'),
+        r('Groceries'),
+      ]),
+    ]);
+    expect(await sheets.readCategoryVocab('spending')).toEqual(['Groceries', 'Restaurants', 'Travel']);
+    expect(calls[1]?.url.searchParams.get('ranges')).toBe("'Spending'!A201:F700");
+  });
+
+  it('errors never contain the tab title or Google’s message', async () => {
+    const { sheets } = adapter([
+      {
+        path: /\/values\//,
+        status: 400,
+        body: apiError(400, 'INVALID_ARGUMENT', "Unable to parse range: 'Partner''s Tab'!A1:F1"),
+      },
+    ]);
+    const err: unknown = await sheets.readHeader('partner_spending').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GoogleApiError);
+    expect((err as Error).message).toBe('sheets readHeader failed: HTTP 400 INVALID_ARGUMENT');
+    expect(JSON.stringify(err)).not.toContain('Partner');
+    expect((err as Error).cause).toBeUndefined();
+  });
+});
