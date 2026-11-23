@@ -10,17 +10,43 @@
 
 Then `pnpm install && pnpm hooks:install`. `pnpm install` fails on the wrong Node major (`engineStrict`). See [ADR-0013](adr/0013-toolchain.md).
 
-## First run (local database)
+## Local database
+Everything about the local DynamoDB lives here. What to do when something breaks (stuck lock, `SchemaVersionError`) is in [RUNBOOK](RUNBOOK.md); the AWS database is in [DEPLOY](DEPLOY.md); the design (tables, versions, leases) is in [ARCHITECTURE §4](ARCHITECTURE.md#4-data-model-dynamodb-on-demand) and [ADR-0015](adr/0015-schema-versions-and-migrations.md).
+
+**First run**
 ```bash
 docker compose up -d                                       # DynamoDB Local on :8000
-pnpm db:create-tables                                      # creates bh-dev-* tables (safe to re-run)
-pnpm users:add you@example.com --perms read,write,admin   # allowlist yourself
+pnpm db:create-tables                                      # creates the 7 bh-dev-* tables (safe to re-run: existing ones say "exists")
+pnpm users:add you@example.com --perms read,write,admin   # allowlist yourself (needed to sign in from Stage 6)
 ```
-Local work needs no AWS account: with `DYNAMODB_ENDPOINT` set, the app uses dummy credentials for DynamoDB Local. The data lives in the `dynamodb-data` Docker volume and survives restarts. `pnpm db:reset --yes` starts over.
+No AWS account is needed: with `DYNAMODB_ENDPOINT` set, the app uses dummy credentials for DynamoDB Local and ignores `AWS_PROFILE`. Tables are named `TABLE_PREFIX` + table (`bh-dev-Users`, …).
+
+**Start, stop, and where the data lives**
+- `docker compose up -d` starts it; `docker compose stop` stops it. Data is kept in the `dynamodb-data` Docker volume, so it survives restarts and reboots.
+- `pnpm db:reset --yes` deletes and recreates the `bh-dev-*` tables: all local data is lost, including your user (re-run `users:add`). It refuses without `--yes` and refuses any non-localhost endpoint. Raw email files in `.data/blobs/` are not touched.
+- `docker compose down -v` also deletes the volume, wiping everything, including tables. Rarely what you want; prefer `db:reset`.
+
+**Look at the data**
+```bash
+docker compose --profile admin up -d   # dynamodb-admin UI at http://localhost:8001
+docker compose stop dynamodb-admin     # stop just the UI when done
+```
+Browse and edit items in each table. Every item has a `schemaVersion`; Meta items are keyed `sync#gmail`, `vocab#<tab>`, `migration#<id>` and `lock#<name>`. Editing items by hand bypasses validation: a malformed item makes the app refuse to read it.
+
+**Data commands**: `db:create-tables`, `db:reset`, `migrate`, `users:*`, `meta:unlock` (one-liners in [Useful commands](#useful-commands)).
+- They take `--env <file>` (default `.env`) and need only the AWS/data keys from it (`AWS_REGION`, `AWS_PROFILE`, `DYNAMODB_ENDPOINT`, `TABLE_PREFIX`, `BLOB_*`), so they work before Google login, Sheets or Bedrock are configured.
+- Each first prints what it is about to touch, e.g. `(tables bh-dev-* on http://localhost:8000)`. Check that line before anything destructive.
+- `db:create-tables` and `db:reset` only ever run against localhost; AWS tables are created by CDK.
+
+**Tests and DynamoDB Local**
+- `pnpm test` runs the DynamoDB integration tests when DynamoDB Local is up. Otherwise it skips them and prints `⚠ DynamoDB Local not reachable … SKIPPED`, and the rest still passes. No notice means they ran.
+- Each test file creates its own `bhtest-<id>-*` tables and deletes them afterwards; your `bh-dev-*` data is never touched.
+- Leftover `bhtest-*` tables mean a test run was interrupted (Ctrl-C, crash). They're harmless; delete them in the admin UI if you like.
+- `DYNAMODB_TESTS=required pnpm test` fails instead of skipping (CI sets this). `DYNAMODB_TEST_ENDPOINT` points the tests at another local port (default `http://localhost:8000`); non-localhost values are refused.
 
 ## Daily loop
 ```bash
-docker compose up -d        # DynamoDB Local on :8000 (add --profile admin for dynamodb-admin on :8001)
+docker compose up -d        # DynamoDB Local on :8000 (see Local database)
 pnpm dev                    # api (:8787, watch) + web (:5173, HMR); web proxies /api → api
 pnpm sync                   # one sync run; prints a summary
 pnpm sync:watch             # sync every 15 min in the foreground
@@ -55,9 +81,7 @@ pnpm sync:watch             # sync every 15 min in the foreground
 | `pnpm eval`                                               | run the AI suggester over fixtures/history and report agreement (costs Bedrock tokens)                                  |
 | `pnpm secrets:gitleaks`                                   | regenerate private gitleaks rules after changing `.env`                                                                 |
 
-Commands for later stages (sync, rules, e2e, eval, openapi) appear as those stages land. The data commands (`db:*`, `migrate`, `users:*`, `meta:unlock`) take `--env <file>` and need only the AWS/data keys from it, so they work before Google login, Sheets or Bedrock are configured. Each prints the table prefix and endpoint it is about to use.
-
-**Tests and DynamoDB Local**: `pnpm test` runs the DynamoDB integration tests when DynamoDB Local is up (`docker compose up -d`). Otherwise it skips them and prints a notice. They use throwaway `bhtest-*` tables, never your `bh-dev-*` data. CI always runs them.
+Commands for later stages (sync, rules, e2e, eval, openapi) appear as those stages land. For the data commands (`db:*`, `migrate`, `users:*`, `meta:unlock`) and how tests use DynamoDB Local, see [Local database](#local-database).
 
 ## Git hooks and secret scanning
 - **pre-commit**: gitleaks scans the staged changes, then `pnpm typecheck` runs (incremental, about a second; it checks the whole working tree, so unstaged type errors also block the commit), then lint-staged runs Prettier on staged files. Lint and tests stay in CI and the `pnpm typecheck && pnpm lint && pnpm test` gate.
