@@ -167,6 +167,8 @@ export class SheetsAdapter implements SheetPort {
     assertRowNumber(rowNumber);
     if (!COLUMNS.includes(column)) throw new RangeError('column must be A-F');
     if (typeof value === 'number' && !Number.isFinite(value)) throw new RangeError('value must be a finite number');
+    // Clearing cells isn't a v1 operation (and its update count is unverified); refuse rather than guess.
+    if (value === '') throw new RangeError('value must not be empty');
     const cell = typeof value === 'string' ? textCell(value) : value;
     await this.assertHeader(tabKey);
     const target = this.range(tabKey, `${column}${rowNumber}`);

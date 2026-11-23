@@ -107,8 +107,9 @@ export interface SheetPort {
    */
   writeRow<K extends TabKey>(tabKey: K, rowNumber: number, row: RowFor<K>): Promise<void>;
   /**
-   * Write one cell in A–F (e.g. an adjusted price). Text is written as plain text (leading apostrophe).
-   * @throws SchemaMismatchError, GoogleApiError
+   * Write one cell in A–F (e.g. an adjusted price). Text is always written as plain text (leading apostrophe), so a
+   * date can't be written through this; an empty string (clearing a cell) is refused.
+   * @throws SchemaMismatchError, GoogleApiError, RangeError
    */
   writeCell(tabKey: TabKey, rowNumber: number, column: SheetColumn, value: number | string): Promise<void>;
   /** Distinct Category values (column C) in the last 500 rows, most used first. */

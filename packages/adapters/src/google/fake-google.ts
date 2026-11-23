@@ -25,7 +25,13 @@ const TOKEN_HOST = 'oauth2.googleapis.com';
  * A fake that answers token requests itself and serves `routes` in order: each request takes the first unused route
  * that matches. An unmatched request fails the test with a 599 the client won't retry (retries are off in tests).
  */
-export function fakeGoogle(routes: FakeRoute[]): { fetch: FetchImpl; calls: FakeCall[]; tokenRequests: FakeCall[] } {
+export function fakeGoogle(routes: FakeRoute[]): {
+  fetch: FetchImpl;
+  calls: FakeCall[];
+  tokenRequests: FakeCall[];
+  /** Routes not requested yet: assert it's empty to prove every expected request (e.g. a header check) happened. */
+  pending: FakeRoute[];
+} {
   const pending = [...routes];
   const calls: FakeCall[] = [];
   const tokenRequests: FakeCall[] = [];
@@ -62,7 +68,7 @@ export function fakeGoogle(routes: FakeRoute[]): { fetch: FetchImpl; calls: Fake
     return json(route?.status ?? 200, route?.body ?? {});
   };
   const fetch: FetchImpl = (input, init) => Promise.resolve(respond(input, init));
-  return { fetch, calls, tokenRequests };
+  return { fetch, calls, tokenRequests, pending };
 }
 
 /** Google's error body for an API error, e.g. `apiError(403, 'PERMISSION_DENIED', '...')`. */

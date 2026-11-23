@@ -23,6 +23,7 @@ const key = {
 
 const titles = { spending: 'Spending', partner_spending: "Partner's Tab", calcio: 'calcio' };
 const SPENDING_HEADER = ['Date', 'Description', 'Category', 'Method', 'Price', 'Period'];
+const WRONG_HEADER = ['Date', 'Description', 'Category', 'Method', 'Price', 'period'];
 
 const adapter = (routes: FakeRoute[]) => {
   const fake = fakeGoogle(routes);
@@ -203,6 +204,23 @@ describe('SheetsAdapter', () => {
       expect(await sheets.readRows('spending', { fromRow: 2, toRow: 9 })).toEqual([]);
     });
 
+    it('treats error cells (#REF!) as missing values and booleans as text', async () => {
+      const ref = cell({ errorValue: { type: 'REF', message: 'x' } }, '#REF!');
+      const { sheets } = adapter([
+        gridRoute(1, [
+          { values: [n(46346), s('x'), s('c'), s('m'), ref] },
+          { values: [ref, s('x'), s('c'), s('m'), n(1)] },
+          { values: [n(46346), cell({ boolValue: true }, 'TRUE'), s('c'), s('m'), n(1)] },
+        ]),
+      ]);
+      const rows = await sheets.readRows('spending', { fromRow: 2, toRow: 4 });
+      expect(rows.map((r) => (r.result.ok ? r.result.row.description : r.result.reason))).toEqual([
+        'invalid_price',
+        'invalid_date',
+        'TRUE',
+      ]);
+    });
+
     it('rejects ranges that include the header, are reversed, or are huge, without a request', async () => {
       const { sheets, calls } = adapter([]);
       await expect(sheets.readRows('spending', { fromRow: 1, toRow: 5 })).rejects.toThrow(RangeError);
@@ -233,8 +251,12 @@ describe('SheetsAdapter', () => {
 
   describe('writeRow', () => {
     it('checks the header, checks the row is empty, then writes A–F with USER_ENTERED and plain-text cells', async () => {
-      const { sheets, calls } = adapter([header(), emptyRow(42), updated(), emptyRow(43), updated()]);
+      const { sheets, calls, pending } = adapter([header(), emptyRow(42), updated(), emptyRow(43), updated()]);
       await sheets.writeRow('spending', 42, row);
+      expect(calls.map(target).slice(0, 2)).toEqual([
+        "/v4/spreadsheets/SHEET/values/'Spending'!A1:F1",
+        "/v4/spreadsheets/SHEET/values/'Spending'!A42:F42",
+      ]);
       const put = calls[2];
       expect(put?.method).toBe('PUT');
       expect(target(put)).toBe("/v4/spreadsheets/SHEET/values/'Spending'!A42:F42");
@@ -246,12 +268,16 @@ describe('SheetsAdapter', () => {
       // The header matched once; the next write doesn't re-read it.
       await sheets.writeRow('spending', 43, row);
       expect(calls.filter((c) => target(c).endsWith('A1:F1'))).toHaveLength(1);
+      expect(pending).toEqual([]);
     });
 
-    it('refuses to write when the header does not match (schema_mismatch)', async () => {
-      const { sheets, calls } = adapter([header(['Date', 'Description', 'Category', 'Method', 'Price', 'period'])]);
+    it('refuses to write when the header does not match (schema_mismatch), and re-checks next time', async () => {
+      const { sheets, calls, pending } = adapter([header(WRONG_HEADER), header(), emptyRow(42), updated()]);
       await expect(sheets.writeRow('spending', 42, row)).rejects.toBeInstanceOf(SchemaMismatchError);
       expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+      // A mismatch isn't cached: once the header is fixed, the same adapter writes.
+      await sheets.writeRow('spending', 42, row);
+      expect(pending).toEqual([]);
     });
 
     it('refuses to overwrite a row that has content in any of A–F', async () => {
@@ -284,9 +310,11 @@ describe('SheetsAdapter', () => {
 
   describe('writeCell', () => {
     it('writes one number or plain-text cell after the header check', async () => {
-      const { sheets, calls } = adapter([header(), updated(1), updated(1)]);
+      const { sheets, calls, pending } = adapter([header(), updated(1), updated(1)]);
       await sheets.writeCell('spending', 7, 'E', 21.25);
       await sheets.writeCell('spending', 7, 'B', '=1+1');
+      expect(target(calls[0])).toBe("/v4/spreadsheets/SHEET/values/'Spending'!A1:F1");
+      expect(pending).toEqual([]);
       const puts = calls.filter((c) => c.method === 'PUT');
       expect(puts.map(target)).toEqual([
         "/v4/spreadsheets/SHEET/values/'Spending'!E7",
@@ -295,11 +323,18 @@ describe('SheetsAdapter', () => {
       expect(puts.map((c) => (c.body as { values: unknown }).values)).toEqual([[[21.25]], [["'=1+1"]]]);
     });
 
-    it('only writes columns A–F of data rows', async () => {
+    it('refuses to write when the header does not match', async () => {
+      const { sheets, calls } = adapter([header(WRONG_HEADER)]);
+      await expect(sheets.writeCell('spending', 7, 'E', 21.25)).rejects.toBeInstanceOf(SchemaMismatchError);
+      expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    });
+
+    it('only writes non-empty values to columns A–F of data rows', async () => {
       const { sheets, calls } = adapter([]);
       await expect(sheets.writeCell('spending', 7, 'H' as 'A', 1)).rejects.toThrow(RangeError);
       await expect(sheets.writeCell('spending', 1, 'E', 1)).rejects.toThrow(RangeError);
       await expect(sheets.writeCell('spending', 7, 'E', Number.NaN)).rejects.toThrow(RangeError);
+      await expect(sheets.writeCell('spending', 7, 'F', '')).rejects.toThrow(RangeError);
       expect(calls).toHaveLength(0);
     });
   });
