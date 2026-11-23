@@ -4,7 +4,9 @@
  *
  * Write safety (CLAUDE.md rule 6): only columns A–F are ever written, every write first checks the tab's header row
  * (cached per adapter instance once it matched), `writeRow` refuses a row that already has content, and the next row
- * comes from column A (never `values.append`: summary formulas sit to the right of the data).
+ * comes from column A (never `values.append`: summary formulas sit to the right of the data). The one structural
+ * change: when the next row is past the end of a full tab, `writeRow` adds the missing blank rows (at most
+ * `MAX_GROW_ROWS`) at the bottom first, as you would by hand; no existing cell changes.
  *
  * Reads use one `spreadsheets.get` with grid data, which returns each cell's value (`effectiveValue`: dates as
  * serials, prices with all their cents) AND its displayed text (`formattedValue`: a typed `11/17` period stays
@@ -30,7 +32,15 @@ export const VOCAB_ROWS = 500;
 /** Upper bound for one `readRows` call, so a typo can't request the whole sheet. */
 export const MAX_READ_ROWS = 5000;
 
+/** Most blank rows `writeRow` adds to a full tab in one go (normally 1: the next row is just past the grid). */
+export const MAX_GROW_ROWS = 10;
+
 const COLUMNS: readonly SheetColumn[] = ['A', 'B', 'C', 'D', 'E', 'F'];
+
+interface Grid {
+  sheetId: number;
+  rowCount: number;
+}
 
 export interface SheetsAdapterOptions {
   client: sheets_v4.Sheets;
@@ -137,20 +147,71 @@ export class SheetsAdapter implements SheetPort {
     return Math.max(last + 1, 2);
   }
 
+  /** The tab's numeric ID and grid height (rows that exist, filled or not). */
+  private async grid(tabKey: TabKey): Promise<{ sheetId: number; rowCount: number }> {
+    const res = await callGoogle('sheets', 'grid', () =>
+      this.api.get({
+        spreadsheetId: this.opts.spreadsheetId,
+        ranges: [this.range(tabKey, 'A1')],
+        fields: 'sheets(properties(sheetId,gridProperties(rowCount)))',
+      }),
+    );
+    const props = res.data.sheets?.[0]?.properties;
+    const sheetId = props?.sheetId;
+    const rowCount = props?.gridProperties?.rowCount;
+    if (typeof sheetId !== 'number' || typeof rowCount !== 'number') {
+      throw new GoogleApiError('sheets', 'grid', res.status, 'MISSING_GRID');
+    }
+    return { sheetId, rowCount };
+  }
+
+  /**
+   * Whether A–F of the row hold anything. A row past the grid (a tab with no spare rows left) doesn't exist yet,
+   * so it's empty, but Sheets refuses to read or write it (400): on a 400 the grid height decides.
+   */
+  private async rowState(tabKey: TabKey, rowNumber: number): Promise<'empty' | 'filled' | { pastGrid: Grid }> {
+    try {
+      const existing = await callGoogle('sheets', 'writeRow.check', () =>
+        this.api.values.get({
+          spreadsheetId: this.opts.spreadsheetId,
+          range: this.range(tabKey, `A${rowNumber}:F${rowNumber}`),
+          valueRenderOption: 'FORMATTED_VALUE',
+        }),
+      );
+      return (existing.data.values?.[0] ?? []).some(nonBlank) ? 'filled' : 'empty';
+    } catch (e) {
+      if (!(e instanceof GoogleApiError) || e.status !== 400) throw e;
+      const grid = await this.grid(tabKey);
+      if (rowNumber <= grid.rowCount) throw e;
+      return { pastGrid: grid };
+    }
+  }
+
+  /**
+   * Add blank rows at the bottom of the tab so `rowNumber` exists (owner decision, Stage 4; CLAUDE.md rule 6): the
+   * same as adding rows by hand. No existing cell changes. Only a few rows at a time: a bigger gap means the next row
+   * was computed wrongly, so the write is refused instead.
+   */
+  private async growTo(tabKey: TabKey, rowNumber: number, grid: Grid): Promise<void> {
+    const missing = rowNumber - grid.rowCount;
+    if (missing > MAX_GROW_ROWS) throw new RangeError(`row ${rowNumber} is ${missing} rows past the end of the tab`);
+    await callGoogle('sheets', 'writeRow.grow', () =>
+      this.api.batchUpdate({
+        spreadsheetId: this.opts.spreadsheetId,
+        requestBody: { requests: [{ appendDimension: { sheetId: grid.sheetId, dimension: 'ROWS', length: missing } }] },
+      }),
+    );
+  }
+
   async writeRow<K extends TabKey>(tabKey: K, rowNumber: number, row: RowFor<K>): Promise<void> {
     assertRowNumber(rowNumber);
     const values = rowToSheetValues(tabKey, row);
     await this.assertHeader(tabKey);
     const target = this.range(tabKey, `A${rowNumber}:F${rowNumber}`);
 
-    const existing = await callGoogle('sheets', 'writeRow.check', () =>
-      this.api.values.get({
-        spreadsheetId: this.opts.spreadsheetId,
-        range: target,
-        valueRenderOption: 'FORMATTED_VALUE',
-      }),
-    );
-    if ((existing.data.values?.[0] ?? []).some(nonBlank)) throw new RowNotEmptyError(tabKey, rowNumber);
+    const state = await this.rowState(tabKey, rowNumber);
+    if (state === 'filled') throw new RowNotEmptyError(tabKey, rowNumber);
+    if (state !== 'empty') await this.growTo(tabKey, rowNumber, state.pastGrid);
 
     const res = await callGoogle('sheets', 'writeRow', () =>
       this.api.values.update({

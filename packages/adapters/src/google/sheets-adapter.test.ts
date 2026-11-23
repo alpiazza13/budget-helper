@@ -298,6 +298,42 @@ describe('SheetsAdapter', () => {
       expect(calls).toHaveLength(0);
     });
 
+    describe('a full tab (the next row is past the grid)', () => {
+      const pastGrid = (n: number): FakeRoute => ({
+        path: new RegExp(`/values/${TITLE}!A${n}:F${n}\\?`),
+        status: 400,
+        body: apiError(400, 'INVALID_ARGUMENT', 'Range exceeds grid limits'),
+      });
+      const grid = (rowCount: number): FakeRoute => ({
+        path: /\/spreadsheets\/SHEET\?.*fields=sheets\(properties\(sheetId/,
+        body: { sheets: [{ properties: { sheetId: 77, gridProperties: { rowCount } } }] },
+      });
+      const grow: FakeRoute = { method: 'POST', path: /\/spreadsheets\/SHEET:batchUpdate$/, body: { replies: [{}] } };
+
+      it('adds the missing blank row at the bottom, then writes', async () => {
+        const { sheets, calls, pending } = adapter([header(), pastGrid(1001), grid(1000), grow, updated()]);
+        await sheets.writeRow('spending', 1001, row);
+        expect(pending).toEqual([]);
+        const post = calls.find((c) => c.method === 'POST');
+        expect(post?.body).toEqual({
+          requests: [{ appendDimension: { sheetId: 77, dimension: 'ROWS', length: 1 } }],
+        });
+        expect(calls.map((c) => c.method)).toEqual(['GET', 'GET', 'GET', 'POST', 'PUT']);
+      });
+
+      it('refuses to add more than a few rows (the next row must be wrong)', async () => {
+        const { sheets, calls } = adapter([header(), pastGrid(1500), grid(1000)]);
+        await expect(sheets.writeRow('spending', 1500, row)).rejects.toThrow('500 rows past the end of the tab');
+        expect(calls.some((c) => c.method !== 'GET')).toBe(false);
+      });
+
+      it('passes on a 400 for a row inside the grid: that is a real error', async () => {
+        const { sheets, calls } = adapter([header(), pastGrid(50), grid(1000)]);
+        await expect(sheets.writeRow('spending', 50, row)).rejects.toMatchObject({ status: 400 });
+        expect(calls.some((c) => c.method !== 'GET')).toBe(false);
+      });
+    });
+
     it('fails if Sheets reports anything but one updated row', async () => {
       const { sheets } = adapter([
         header(),
