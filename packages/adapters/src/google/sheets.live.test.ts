@@ -158,14 +158,24 @@ describe('Sheets adapter, live (dev spreadsheet)', () => {
     }
   });
 
-  it('appends into a full tab: the next row is just past the grid', async () => {
+  it('appends into a full tab: adds the row past the grid, with the last row’s formatting', async () => {
+    // Never fall back to another sheet ID: that would resize a real tab of the dev copy.
+    const sheetId = scratchSheetId;
+    if (sheetId === undefined) throw new Error('scratch tab was not created');
     const sheets = scratchAdapter();
     const next = await sheets.findNextEmptyRow('spending');
-    // Shrink the tab so its last grid row is the last data row, like a sheet with no spare rows.
-    await batchUpdate('resize', [
+    // Give the last data row a currency Price, then shrink the tab so that row is the grid's last: no spare rows.
+    await batchUpdate('format', [
+      {
+        repeatCell: {
+          range: { sheetId, startRowIndex: next - 2, endRowIndex: next - 1, startColumnIndex: 4, endColumnIndex: 5 },
+          cell: { userEnteredFormat: { numberFormat: { type: 'CURRENCY', pattern: '"$"#,##0.00' } } },
+          fields: 'userEnteredFormat.numberFormat',
+        },
+      },
       {
         updateSheetProperties: {
-          properties: { sheetId: scratchSheetId ?? 0, gridProperties: { rowCount: next - 1 } },
+          properties: { sheetId, gridProperties: { rowCount: next - 1 } },
           fields: 'gridProperties.rowCount',
         },
       },
@@ -180,5 +190,14 @@ describe('Sheets adapter, live (dev spreadsheet)', () => {
     await sheets.writeRow('spending', next, row);
     const [read] = await sheets.readRows('spending', { fromRow: next, toRow: next });
     expect(read).toEqual({ rowNumber: next, result: { ok: true, row } });
+    // The added row inherited the currency format from the row above.
+    const formatted = await callGoogle('sheets', 'live.get', () =>
+      client.spreadsheets.values.get({
+        spreadsheetId,
+        range: a1(scratch, `E${next}`),
+        valueRenderOption: 'FORMATTED_VALUE',
+      }),
+    );
+    expect(formatted.data.values?.[0]?.[0]).toBe('$0.05');
   });
 });
