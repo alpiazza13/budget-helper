@@ -204,7 +204,7 @@ pending ──approve──▶ publishing ──ok──▶ published
 - Publishing runs operations **in order** and records per-operation status (`todo`, `writing`, `done`, `failed`), so a retry resumes where it stopped.
 - **No double appends**: an append marks itself `writing` with its intended row before calling Sheets. On retry, an op in `writing` first checks the last rows of the tab for that exact content. If it's found, the op is marked `done` without writing again.
 - **Per-tab lock** (a DynamoDB lease item) serializes appends so two approvals can't claim the same "next row".
-- **Header check** before every write: row 1, columns A–F must exactly equal the tab registry's headers, or the publish fails with `schema_mismatch`.
+- **Header check** before every write: row 1, columns A–F must exactly equal the tab registry's headers, or the publish fails with `schema_mismatch`. A match is cached for one invocation (one Sheets adapter instance); a mismatch is never cached.
 - Values are written with `valueInputOption=USER_ENTERED` as real numbers and dates. A text price would be skipped by the sheet's `SUM` total. Text cells (description, category, method, location, notes, period) are written with a leading apostrophe so Sheets keeps them as plain text: a merchant name from an email can never become a formula, and values like `3/4` aren't turned into dates.
 - The "next row" is found from the last non-empty cell in column A, never with `values.append`, because summary formulas sit to the right of the data.
 

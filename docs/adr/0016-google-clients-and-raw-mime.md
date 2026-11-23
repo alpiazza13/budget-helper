@@ -23,5 +23,6 @@ Stage 4 builds the Gmail and Sheets adapters. Two choices shape them:
 ## Consequences
 - Production parsers see mail exactly as their golden tests do. A `postal-mime` upgrade changes both at once and must be checked against the fixtures.
 - The Lambda bundle grows by a few MB (Stage 9 bundling); cold starts may be slightly slower, which doesn't matter for a 15-minute sync.
-- Code must never call a Google client outside `callGoogle`, or log a raw client error.
+- Code must never call a Google client outside `callGoogle` (live tests included), or log a raw client error.
+- **Never set `GOOGLE_SDK_NODE_LOGGING`** (locally or in the Lambda environment): it makes the client libraries log requests and responses (URLs with tab titles, rows, message content) themselves, which `callGoogle` can't stop.
 - `format=raw` downloads the whole message, attachments included; budget alerts are small.

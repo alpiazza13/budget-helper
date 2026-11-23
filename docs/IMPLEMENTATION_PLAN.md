@@ -68,7 +68,7 @@ Stages 0–8 run **entirely locally**. AWS starts in Stage 9.
 - `trash` returns `'disabled'` when `GMAIL_TRASH_ENABLED=false`: log `would trash <id>`.
 - Catch `GoogleApiError` with `reason: 'invalid_grant'` to point at RUNBOOK (re-authorize).
 
-For Stage 6b: `SchemaMismatchError` → `schema_mismatch`, `RowNotEmptyError` → `publish_failed` with a "next row isn't empty" message. Create one `SheetsAdapter` per invocation, since the header check is cached for the adapter's lifetime.
+For Stage 6b: `SchemaMismatchError` → `schema_mismatch`, `RowNotEmptyError` → `publish_failed` with a "next row isn't empty" message. An append op in `writing` must first look for its own content (DESIGN §10) **before** calling `writeRow`: if a write landed but its response was lost, the retry would otherwise hit `RowNotEmptyError` on its own row. Create one `SheetsAdapter` per invocation, since the header check is cached for the adapter's lifetime.
 
 ## Stage 5 — Suggestion engine and sync (CLI end-to-end)
 Three PRs. Together they reach the original goal: `pnpm sync` against the real inbox (trash disabled) creates sensible pending suggestions in local DynamoDB, and re-running it creates no duplicates.

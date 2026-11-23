@@ -56,6 +56,7 @@ pnpm sync:watch             # sync every 15 min in the foreground
 - `BUDGET_SPREADSHEET_ID` = **dev copy**.
 - `GMAIL_TRASH_ENABLED=false`: the app logs `would trash <messageId>` instead.
 - `SUGGESTER=fake` when you're offline or don't want Bedrock charges; suggestions are deterministic placeholders.
+- Never set `GOOGLE_SDK_NODE_LOGGING`: the Google client libraries would then log full requests and responses, including email content, rows and tab titles (ADR-0016).
 
 ## Useful commands
 | Command                                                   | What it does                                                                                                            |
