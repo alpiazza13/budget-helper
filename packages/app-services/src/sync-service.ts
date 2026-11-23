@@ -234,6 +234,8 @@ const emptySummary = (outcome: SyncSummary['outcome']): SyncSummary => ({ ...new
 
 export class SyncService {
   private readonly registry: readonly EmailParser[];
+  /** `lock#sync` while `run` holds it. */
+  private lease: Lease | undefined;
 
   constructor(
     private readonly deps: SyncDeps,
@@ -249,8 +251,9 @@ export class SyncService {
    */
   async run(): Promise<SyncSummary> {
     const { lock, meta, logger } = this.deps;
-    let lease = await lock.acquire(SYNC_LOCK, SYNC_LOCK_TTL_MS);
-    if (!lease) return emptySummary('locked');
+    const acquired = await lock.acquire(SYNC_LOCK, SYNC_LOCK_TTL_MS);
+    if (!acquired) return emptySummary('locked');
+    this.lease = acquired;
     try {
       const cursor = await meta.getSyncCursor();
       if (!cursor || (cursor.historyId === undefined && cursor.startFrom === undefined)) {
@@ -262,9 +265,11 @@ export class SyncService {
         if (listing.usedFallback) logger.warn('sync.history_expired', { fallback: 'messages.list' });
         const run = new RunState(listing.usedFallback, listing.ids.length);
         for (const id of listing.ids) {
-          lease = await this.keepLease(lease);
+          await this.keepLease();
           await this.processMessage(id, run);
         }
+        // Prove the lease is still ours right before the cursor write: another run may have taken an expired one.
+        await this.keepLease({ force: true });
         await meta.putSyncCursor(this.nextCursor(cursor, listing.nextHistoryId, runAt, run));
         logger.info('sync.run', {
           ...run.summary,
@@ -273,11 +278,15 @@ export class SyncService {
         });
         return run.summary;
       } catch (e) {
-        await meta.putSyncCursor({ ...cursor, lastRunAt: runAt, lastError: describeError(e) }).catch(() => undefined);
+        // After losing the lock another run owns the cursor: don't overwrite it with this run's stale copy.
+        if (!(e instanceof SyncLockLostError)) {
+          await meta.putSyncCursor({ ...cursor, lastRunAt: runAt, lastError: describeError(e) }).catch(() => undefined);
+        }
         throw e;
       }
     } finally {
-      await lock.release(lease).catch(() => false);
+      const held = this.takeLease();
+      if (held) await lock.release(held).catch(() => false);
     }
   }
 
@@ -332,12 +341,25 @@ export class SyncService {
     return mail.listNewMessageIds({ historyId: cursor.historyId, fallbackSince });
   }
 
-  /** Renew the lease once less than half of it is left; a lost lease stops the run. */
-  private async keepLease(lease: Lease): Promise<Lease> {
-    if (lease.expiresAt - this.deps.clock.now().getTime() > SYNC_LOCK_TTL_MS / 2) return lease;
+  /** The current lease (renewals replace it), cleared for the next run. */
+  private takeLease(): Lease | undefined {
+    const held = this.lease;
+    this.lease = undefined;
+    return held;
+  }
+
+  /**
+   * Renew the lease once less than half of it is left (or always, with `force`); a lost lease stops the run. Called
+   * before each message, before a message's writes (a slow fetch or AI call may have eaten the lease), and, forced,
+   * before the cursor write.
+   */
+  private async keepLease(opts: { force?: boolean } = {}): Promise<void> {
+    const lease = this.lease;
+    if (!lease) throw new SyncLockLostError();
+    if (opts.force !== true && lease.expiresAt - this.deps.clock.now().getTime() > SYNC_LOCK_TTL_MS / 2) return;
     const renewed = await this.deps.lock.renew(lease, SYNC_LOCK_TTL_MS);
     if (!renewed) throw new SyncLockLostError();
-    return renewed;
+    this.lease = renewed;
   }
 
   // ---------- One message ----------
@@ -394,6 +416,8 @@ export class SyncService {
       processed = { disposition: 'unparsed', created: [], linkTo: [], linkOwners: new Map(), resumed: new Set() };
     }
 
+    // A slow fetch or AI call may have outlasted the lease: never write without holding it (lost → run stops).
+    await this.keepLease();
     let email: SourceEmail;
     try {
       email = await this.persist(fetched, processed, run);

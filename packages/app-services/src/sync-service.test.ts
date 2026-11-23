@@ -483,14 +483,33 @@ describe('SyncService.run', () => {
       };
       await service().run();
       expect(emails.items.size).toBe(3);
-      // 0.6 of the TTL passes per message: renewed before messages 2 and 3, never before the first.
-      expect(renewals).toBe(2);
+      // 0.6 of the TTL passes per message (during the fetch): renewed before each message's writes, then once more
+      // (forced) before the cursor write.
+      expect(renewals).toBe(4);
 
       listing([wf('m4', '$3.00'), wf('m5', '$4.00')], '30');
       lock.loseOnRenew = true;
       await expect(service().run()).rejects.toBeInstanceOf(SyncLockLostError);
       expect(meta.cursor?.historyId).toBe('20');
     });
+  });
+
+  it('a message slower than the lease: if another run took the lock, nothing is written and its cursor is kept', async () => {
+    listing([wf('slow')]);
+    const getMessage = mail.getMessage.bind(mail);
+    mail.getMessage = async (id) => {
+      clock.advance(SYNC_LOCK_TTL_MS + 1);
+      // Another run takes the expired lock and records its own cursor.
+      await lock.acquire(SYNC_LOCK, SYNC_LOCK_TTL_MS);
+      meta.cursor = { historyId: '99', lastSuccessAt: clock.now().toISOString() };
+      return getMessage(id);
+    };
+    await expect(service().run()).rejects.toBeInstanceOf(SyncLockLostError);
+    expect(emails.items.size).toBe(0);
+    expect(all()).toEqual([]);
+    expect(meta.cursor).toEqual({ historyId: '99', lastSuccessAt: clock.now().toISOString() });
+    // The other run's lease is left alone.
+    expect(lock.held.has(SYNC_LOCK)).toBe(true);
   });
 
   it('re-checks a link after a write conflict', async () => {
