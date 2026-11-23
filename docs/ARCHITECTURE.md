@@ -94,10 +94,13 @@ interface SheetPort     { readHeader(tab): Promise<string[]>; readRows(tab, rang
                           writeRow(tab, rowNumber, values): Promise<void>; writeCell(tab, a1, value): Promise<void> }
 interface SuggesterPort { enrichPurchase(input): Promise<PurchaseEnrichment>; extractCalcio(input): Promise<CalcioExtraction>;
                           fallbackExtract(input): Promise<FallbackExtraction> }
-interface BlobPort      { put(key, body): Promise<void>; get(key): Promise<Buffer> }
+interface BlobPort      { put(key, body: Uint8Array | string): Promise<void>; get(key): Promise<Uint8Array | undefined> }
+interface LockPort      { acquire(name, ttlMs): Promise<Lease | undefined>; renew(lease, ttlMs): Promise<Lease | undefined>;
+                          release(lease): Promise<boolean>; forceRelease(name): Promise<boolean> }
 interface Clock         { now(): Date }
 // + repositories: UsersRepo, EmailsRepo, SuggestionsRepo, InteractionsRepo, MemoryRepo, RulesRepo, MetaRepo
 ```
+Persistence ports live in `packages/app-services/src/ports/persistence.ts`, with the shared `VersionConflictError` and `AlreadyExistsError`. `BlobPort` uses `Uint8Array`, not Node's `Buffer`, because app-services does no I/O. `get` returns `undefined` for a missing key.
 
 ## 3. Tab registry (code)
 
@@ -141,17 +144,27 @@ Money is **integer cents** everywhere internally (`packages/domain/src/money.ts`
 
 ## 4. Data model (DynamoDB, on-demand)
 
-Every item has `schemaVersion` (number). Items are validated with zod on read and write ([ADR-0003](adr/0003-dynamodb.md)).
+Every item has `schemaVersion` (number). Items are validated with zod on read and write ([ADR-0003](adr/0003-dynamodb.md)). Record schemas are in `packages/contracts/src/entities.ts` (and `suggestion.ts`). Repositories (`packages/adapters/src/dynamo/*-repo.ts`) add `schemaVersion` and key attributes on write, and strip them on read. A repository reads only its current `*_SCHEMA_VERSION`; any other version is refused with "run `pnpm migrate`" ([ADR-0015](adr/0015-schema-versions-and-migrations.md)). Validation errors name attribute paths and zod issue codes, never values.
+
+Table names are `TABLE_PREFIX` + the name below (`bh-dev-Users` locally; prod gets its own prefix in Stage 9).
 
 | Table | Keys | Main attributes | GSIs |
 |---|---|---|---|
-| `Users` | PK `email` | `permissions: ('read'\|'write'\|'admin')[]`, `createdAt`, `addedBy`, `lastLoginAt` | — |
-| `SourceEmails` | PK `messageId` | `threadId`, `from`, `to`, `subject`, `internalDate`, `historyId`, `blobKeyHtml`, `blobKeyText`, `parserId`, `disposition` (`suggested`\|`ignored`\|`unparsed`), `suggestionIds[]`, `trashedAt?`, `dismissedAt?`, `ingestedAt` | `byDisposition` (PK `disposition`, SK `internalDate`) |
-| `Suggestions` | PK `id` (ULID) | `kind` (`purchase`\|`venmo_payment`\|`reimbursement`\|`calcio`\|`fallback`), `status`, `version`, `sourceMessageIds[]`, `dedupeKey?`, `aiOperations`, `operations`, `opStatus[]`, `warnings[]`, `confidence`, `rulesVersion`, `modelId`, `parsedEvent`, `createdAt`, `updatedAt`, `publishedAt?`, `publishError?` | `byStatus` (PK `status`, SK `createdAt`), `byDedupeKey` (PK `dedupeKey`) |
-| `Interactions` | PK `suggestionId`, SK `at#ulid` | `action` (`edit`\|`approve`\|`reject`\|`retry`\|`dismiss`), `userEmail`, `before`, `after`, `note?` | — |
-| `Memory` | PK `key` (`merchant#<normalized>` or `calcio-team#<team>`), SK `at` | `tabKey`, `row` (final approved values), `suggestionId` | — |
-| `ParsingRules` | PK `ruleset` (`default`), SK `version` (zero-padded) | `text`, `createdBy`, `createdAt`, `active` | — |
-| `Meta` | PK `pk` | sync cursor (`pk=sync#gmail`: `historyId`, `lastRunAt`, `lastSuccessAt`, `lastError`), locks (`pk=lock#<name>`: `owner`, `expiresAt`), applied migrations (`pk=migration#<id>`), category vocab cache (`pk=vocab#<tab>`) | — |
+| `Users` | PK `email` (lowercased) | `permissions: ('read'\|'write'\|'admin')[]`, `createdAt`, `addedBy`, `lastLoginAt` | — |
+| `SourceEmails` | PK `messageId` | `threadId`, `from`, `to`, `subject`, `internalDate`, `historyId`, `blobKeyHtml`, `blobKeyText`, `blobKeyHeaders`, `parserId`, `disposition` (`suggested`\|`ignored`\|`unparsed`), `suggestionIds[]`, `version`, `trashedAt?`, `dismissedAt?`, `ingestedAt` | `byDisposition` (PK `disposition`, SK `internalDate`) |
+| `Suggestions` | PK `id` (ULID) | `kind` (`purchase`\|`venmo_payment`\|`reimbursement`\|`calcio`\|`fallback`), `status`, `version`, `sourceMessageIds[]`, `dedupeKey?`, `aiOperations`, `operations`, `opStatus[]`, `warnings[]`, `confidence`, `rulesVersion`, `modelId`, `parsedEvent`, `createdAt`, `updatedAt`, `publishedAt?`, `publishError?` | `byStatus` (PK `status`, SK `createdAt`), `byDedupeKey` (PK `dedupeKey`, sparse) |
+| `Interactions` | PK `suggestionId`, SK `sk` = `<at>#<id>` | `id` (ULID), `at`, `action` (`edit`\|`approve`\|`reject`\|`retry`\|`dismiss`), `userEmail`, `before`, `after`, `note?` | — |
+| `Memory` | PK `key` (`merchant#<normalized>` or `calcio-team#<team>`), SK `sk` = `<at>#<suggestionId>` | `at`, `tabKey`, `row` (final approved values), `suggestionId` | — |
+| `ParsingRules` | PK `ruleset` (`default`), SK `sk` = version zero-padded to 6 digits | `version`, `text`, `createdBy`, `createdAt`, `active` | — |
+| `Meta` | PK `pk` | sync cursor (`pk=sync#gmail`: `historyId`, `lastRunAt`, `lastSuccessAt`, `lastError`), locks (`pk=lock#<name>`: `owner`, `expiresAt`), applied migrations (`pk=migration#<id>`: `appliedAt`), category vocab cache (`pk=vocab#<tab>`: `categories`, `fetchedAt`) | — |
+
+Repository behavior worth knowing:
+- **Suggestions**: `create` fails if the id exists. `update(next, expectedVersion)` is a conditional put (`version = expectedVersion`). It stores `expectedVersion + 1`, and throws `VersionConflictError` if the item changed or `NotFoundError` if it was never stored, so of two concurrent edits only one wins. `listByStatus` and `SourceEmails.listByDisposition` page newest first with an opaque cursor.
+- **Dedupe lookups read a GSI, which is eventually consistent**: a suggestion created a moment ago may not be found yet. Sync (Stage 5a) must also remember the dedupe keys it created in the current run.
+- **SourceEmails**: `create` fails if the message is already stored (`AlreadyExistsError`), which keeps ingest idempotent. `update(next, expectedVersion)` works like Suggestions' update, because sync, dismiss and trash can each update the same email.
+- **ParsingRules**: `createVersion` writes version N+1 and turns the previous active version off in one transaction. A concurrent creator gets `VersionConflictError`, so exactly one version is active.
+- **Leases** (`DynamoLeaseLock`, `lock#<name>`): `acquire` is a conditional put that succeeds only if the item is missing or `expiresAt <= now`. Every acquisition gets a fresh random owner id. `renew`/`release` act only while that owner still holds the lease, and `forceRelease` (`pnpm meta:unlock`) removes it unconditionally. Expiry compares the caller's clock with `expiresAt`, which assumes NTP-synced hosts. Long work should `renew` before expiry.
+- **Migrations**: `pnpm migrate` runs `scripts/migrations/NNNN-*.ts` not yet recorded as `migration#<id>`, in order, under `lock#migrate` ([ADR-0015](adr/0015-schema-versions-and-migrations.md), `scripts/migrations/README.md`).
 
 **Operation shape** (`packages/contracts`):
 ```ts
@@ -163,9 +176,9 @@ type Operation =
 type OpStatus = { index: number; state: 'todo' | 'writing' | 'done' | 'failed'; rowNumber?: number; error?: string };
 ```
 
-**Blob keys**: `emails/<messageId>/body.html`, `emails/<messageId>/body.txt`, `emails/<messageId>/headers.json`.
+**Blob keys**: `emails/<messageId>/body.html`, `emails/<messageId>/body.txt`, `emails/<messageId>/headers.json` (`emailBlobKeys()`). Keys are validated: `/`-separated segments of letters, digits, `.`, `_` and `-`, with no segment starting with `.`. So the filesystem store (`BLOB_STORE=fs`, `.data/blobs/`, written atomically, files mode 600) can't be steered outside its directory. The S3 store (`BLOB_STORE=s3`) uses the same keys in `BLOB_S3_BUCKET`.
 
-**Table definitions** live in one module (`packages/adapters/src/dynamo/tables.ts`) imported by both CDK and `scripts/create-local-tables.ts`, so local and cloud tables never drift apart.
+**Table definitions** live in one module (`packages/adapters/src/dynamo/tables.ts`) imported by both CDK and `scripts/create-local-tables.ts`, so local and cloud tables never drift apart. All tables are on-demand, and every GSI projects all attributes. `pnpm db:create-tables` and `pnpm db:reset` refuse any endpoint that isn't localhost. AWS tables are CDK's.
 
 ## 5. API (OpenAPI 3.1, generated from zod)
 
@@ -290,3 +303,5 @@ All config is read once by `packages/adapters/src/config.ts`, validated with zod
 | Web | Vitest + React Testing Library + MSW | components, forms, optimistic updates |
 | E2E | Playwright against the local stack with fake Gmail/Sheets/Suggester | sign-in (test-mode auth bypass, only allowed when `NODE_ENV=test`), approve, edit, reject, reimbursement |
 | AI eval | `pnpm eval` | runs the suggester over scrubbed fixtures + the approval history; reports field-level agreement. Not part of CI (costs money). |
+
+**DynamoDB integration tests** (`packages/adapters/src/dynamo/testing.ts`) run against `DYNAMODB_TEST_ENDPOINT` (default `http://localhost:8000`, must be localhost), with dummy credentials and never `.env`. Each test file creates its own tables under a random `bhtest-<ulid>-` prefix and drops them afterwards, so `bh-dev-` data is never touched. If DynamoDB Local isn't running, `pnpm test` skips them and prints one notice. CI runs DynamoDB Local as a service container with `DYNAMODB_TESTS=required`, where an unreachable endpoint fails the run.

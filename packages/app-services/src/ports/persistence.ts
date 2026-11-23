@@ -1,0 +1,168 @@
+/*
+ * Persistence ports (ARCHITECTURE §2). Implemented by packages/adapters (DynamoDB, filesystem/S3); the services in
+ * this package only ever see these interfaces, so their tests use in-memory fakes.
+ *
+ * Every method validates with zod (in the adapter) on write and on read; a stored item whose `schemaVersion` isn't
+ * the current one is refused (ADR-0015).
+ */
+import type {
+  AppliedMigration,
+  EmailDisposition,
+  Interaction,
+  MemoryEntry,
+  ParsingRules,
+  SourceEmail,
+  Suggestion,
+  SuggestionStatus,
+  SyncCursor,
+  TabKey,
+  User,
+  VocabCache,
+} from '@budget-helper/contracts';
+
+/** One page of a listing. Pass `cursor` back to get the next page; absent on the last page. */
+export interface Page<T> {
+  items: T[];
+  cursor?: string;
+}
+
+export interface PageRequest {
+  limit?: number | undefined;
+  /** From a previous page; `undefined` means the first page. */
+  cursor?: string | undefined;
+}
+
+/** A conditional write lost: the item changed since it was read (optimistic concurrency, DESIGN §10). */
+export class VersionConflictError extends Error {
+  override readonly name = 'VersionConflictError';
+  constructor(readonly entity: string) {
+    super(`${entity} was changed by someone else`);
+  }
+}
+
+/** An update targeted an item that isn't stored. */
+export class NotFoundError extends Error {
+  override readonly name = 'NotFoundError';
+  constructor(readonly entity: string) {
+    super(`${entity} not found`);
+  }
+}
+
+/** A create found an item with the same key already stored. */
+export class AlreadyExistsError extends Error {
+  override readonly name = 'AlreadyExistsError';
+  constructor(readonly entity: string) {
+    super(`${entity} already exists`);
+  }
+}
+
+export interface UsersRepo {
+  get(email: string): Promise<User | undefined>;
+  /** Insert or replace. */
+  put(user: User): Promise<void>;
+  /** Returns whether a user was removed. */
+  remove(email: string): Promise<boolean>;
+  list(): Promise<User[]>;
+}
+
+export interface EmailsRepo {
+  get(messageId: string): Promise<SourceEmail | undefined>;
+  exists(messageId: string): Promise<boolean>;
+  /** @throws AlreadyExistsError if the message is already stored (idempotent ingest relies on this). */
+  create(email: SourceEmail): Promise<void>;
+  /**
+   * Store `next` only if the stored `version` still equals `expectedVersion`; the stored version becomes
+   * `expectedVersion + 1` and the stored email is returned.
+   * @throws VersionConflictError if it changed, NotFoundError if it isn't stored.
+   */
+  update(next: SourceEmail, expectedVersion: number): Promise<SourceEmail>;
+  /** Newest `internalDate` first. */
+  listByDisposition(disposition: EmailDisposition, page?: PageRequest): Promise<Page<SourceEmail>>;
+}
+
+export interface SuggestionsRepo {
+  get(id: string): Promise<Suggestion | undefined>;
+  /** @throws AlreadyExistsError */
+  create(suggestion: Suggestion): Promise<void>;
+  /**
+   * Store `next` only if the stored `version` still equals `expectedVersion`. The stored version becomes
+   * `expectedVersion + 1` (whatever `next.version` says); the stored suggestion is returned.
+   * @throws VersionConflictError if it changed, NotFoundError if it isn't stored.
+   */
+  update(next: Suggestion, expectedVersion: number): Promise<Suggestion>;
+  /** Newest `createdAt` first. */
+  listByStatus(status: SuggestionStatus, page?: PageRequest): Promise<Page<Suggestion>>;
+  /**
+   * Suggestions with this dedupe key. Reads a secondary index, which can lag a write by a moment: a caller that
+   * creates and looks up keys in the same run must also remember what it created.
+   */
+  findByDedupeKey(dedupeKey: string): Promise<Suggestion[]>;
+}
+
+export interface InteractionsRepo {
+  append(interaction: Interaction): Promise<void>;
+  /** Oldest first. */
+  listForSuggestion(suggestionId: string): Promise<Interaction[]>;
+}
+
+export interface MemoryRepo {
+  put(entry: MemoryEntry): Promise<void>;
+  /** Newest first. */
+  latest(key: string, limit?: number): Promise<MemoryEntry[]>;
+}
+
+export interface RulesRepo {
+  /** The active version, or undefined if no rules were ever set (suggestions then record `rulesVersion: 0`). */
+  getActive(): Promise<ParsingRules | undefined>;
+  getVersion(version: number): Promise<ParsingRules | undefined>;
+  /** Newest first. */
+  list(): Promise<ParsingRules[]>;
+  /**
+   * Store `text` as the next version and make it the only active one, atomically.
+   * @throws VersionConflictError if another version was created concurrently.
+   */
+  createVersion(input: { text: string; createdBy: string; createdAt: string }): Promise<ParsingRules>;
+}
+
+export interface MetaRepo {
+  getSyncCursor(): Promise<SyncCursor | undefined>;
+  putSyncCursor(cursor: SyncCursor): Promise<void>;
+  getVocab(tabKey: TabKey): Promise<VocabCache | undefined>;
+  putVocab(vocab: VocabCache): Promise<void>;
+  listMigrations(): Promise<AppliedMigration[]>;
+  /** @throws AlreadyExistsError if this migration is already recorded. */
+  recordMigration(migration: AppliedMigration): Promise<void>;
+}
+
+/** Raw email content (ARCHITECTURE §4 "Blob keys"). Keys are `/`-separated relative paths. */
+export interface BlobPort {
+  put(key: string, body: Uint8Array | string): Promise<void>;
+  /** `undefined` if there is no blob under `key`. */
+  get(key: string): Promise<Uint8Array | undefined>;
+}
+
+/** A held lease. Expires at `expiresAt` (epoch ms) whether or not it is released. */
+export interface Lease {
+  name: string;
+  owner: string;
+  expiresAt: number;
+}
+
+/**
+ * Named, time-limited locks (DESIGN §10 per-tab lock, ARCHITECTURE §6.2 `lock#sync`). A crashed holder's lease just
+ * expires.
+ */
+export interface LockPort {
+  /** Take the lease if it is free or expired; `undefined` if someone else holds it. */
+  acquire(name: string, ttlMs: number): Promise<Lease | undefined>;
+  /** Extend a lease this holder still owns; `undefined` if it was lost (expired and taken). */
+  renew(lease: Lease, ttlMs: number): Promise<Lease | undefined>;
+  /** Release a lease this holder still owns. Returns false if it had already been lost. */
+  release(lease: Lease): Promise<boolean>;
+  /** Remove the lease whoever holds it (`pnpm meta:unlock`). Returns whether one existed. */
+  forceRelease(name: string): Promise<boolean>;
+}
+
+export interface Clock {
+  now(): Date;
+}

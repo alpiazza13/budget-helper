@@ -17,4 +17,4 @@ DynamoDB (on-demand), a handful of plain tables (not single-table design), zod v
 ## Consequences
 - Access patterns must be designed up front (they are few: by id, by status, by message, by dedupe key).
 - No ad-hoc SQL; analytics stay in the spreadsheet.
-- Schema evolution is handled in code (see ADR on migrations in ARCHITECTURE §4 and `scripts/migrations/`), plus CDK for tables and indexes.
+- Schema evolution is handled in code (strict `schemaVersion` reads plus `scripts/migrations/`, [ADR-0015](0015-schema-versions-and-migrations.md)), plus CDK for tables and indexes.

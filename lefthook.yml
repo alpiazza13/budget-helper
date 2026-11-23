@@ -4,6 +4,10 @@ pre-commit:
   jobs:
     - name: gitleaks
       run: sh scripts/hooks/gitleaks.sh staged
+    # Incremental (tsc -b), ~1 s when little changed. Vitest doesn't typecheck, so without this a commit whose tests
+    # pass can still fail `pnpm typecheck`. Checks the working tree, not only the staged files.
+    - name: typecheck
+      run: pnpm -s typecheck
     - name: format
       run: pnpm exec lint-staged
 

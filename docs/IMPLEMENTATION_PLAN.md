@@ -53,6 +53,8 @@ Stages 0–8 run **entirely locally**. AWS starts in Stage 9.
 - CLI: `pnpm users:add <email> --perms read,write[,admin]`, `users:list`, `users:remove`.
 - Integration tests against DynamoDB Local.
 
+*Done; notes for later stages:* `db:reset --yes` and `meta:unlock <name>` were added (LOCAL_DEV and RUNBOOK already referred to them). Strict `schemaVersion` reads plus migrations ([ADR-0015](adr/0015-schema-versions-and-migrations.md)). DynamoDB integration tests are skipped locally when DynamoDB Local is down and required in CI. Data CLIs need only the AWS/data config keys (`loadDataConfig`). For Stage 5a: `findByDedupeKey` reads an eventually consistent GSI, so sync must also track dedupe keys it created in the current run. For Stage 9a: the S3 blob store has only been tested with a stubbed client; verify it against the bucket (see 9a). For Stages 5–6: `SourceEmail` and `Suggestion` updates carry `expectedVersion`; on `VersionConflictError`, re-read and retry (sync) or return `version_conflict` (API); `NotFoundError` maps to `not_found`.
+
 ## Stage 4 — Google adapters
 - ~~`scripts/gmail-authorize.ts`~~: done in Stage 2 (needed to capture fixtures); writes the refresh token into `.env`. Before sync relies on it, move the OAuth app to *In production* (SETUP §2) so the token stops expiring after ~7 days, and re-authorize.
 - Gmail adapter: `history.list` paging, 404 fallback to `messages.list(q, after:)`, `messages.get(full)` → MIME decode (HTML, text, headers), `trash` guarded by `GMAIL_TRASH_ENABLED`.
@@ -146,6 +148,7 @@ Two PRs: the infrastructure is reviewed (and diffed) before anything is deployed
 - **No VPC.** Secrets and private config in SSM (SecureString with the AWS-managed key), read once per cold start.
 - Bedrock model access enabled in the chosen region; IAM scoped to `bedrock:InvokeModel` on that model ID only.
 - CDK assertion tests (no VPC, no public bucket, reserved concurrency, log retention, scoped IAM).
+- `Data` stack builds tables with `toCreateTableInput`/`TABLES` from `packages/adapters/src/dynamo/tables.ts` (prod `TABLE_PREFIX`, e.g. `bh-prod-`). Grant the Lambda roles `s3:ListBucket` on the raw-email bucket (plus Get/Put on its objects): without it, S3 answers a missing key with 403 AccessDenied instead of `NoSuchKey`, and `S3BlobStore.get` would throw instead of returning `undefined`. After deploy, verify the S3 blob store with a real put, get, and get of a missing key (only stub-tested in Stage 3), and run `pnpm migrate --env <prod env file>`.
 
 **Prerequisites**: AWS account with the `budget-helper` profile, CDK bootstrapped in the region, the $5 budget alarm (SETUP §4).
 

@@ -2,10 +2,12 @@
   "name": "@budget-helper/scripts",
   "version": "0.0.0",
   "private": true,
-  "description": "Developer CLIs: config:check, secrets:gitleaks, and later users/fixtures/migrations.",
+  "description": "Developer CLIs: config, secrets, Gmail/fixtures, DynamoDB tables, migrations and users.",
   "type": "module",
   "dependencies": {
     "@budget-helper/adapters": "workspace:*",
+    "@budget-helper/app-services": "workspace:*",
+    "@budget-helper/contracts": "workspace:*",
     "postal-mime": "4.1.1",
     "zod": "catalog:"
   }

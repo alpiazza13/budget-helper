@@ -1,0 +1,152 @@
+import { z } from 'zod';
+import { IsoDateTime, Ulid } from './primitives.js';
+import { CalcioRow, SpendingRow, SpendingTabKey, TabKey } from './rows.js';
+
+/*
+ * Records the app stores in DynamoDB (ARCHITECTURE §4) and that the API may show. `Suggestion` lives in
+ * suggestion.ts. The repositories add `schemaVersion` (and table keys) on write and strip them on read, so these
+ * schemas describe the record itself.
+ */
+
+/** Lowercased email address: the Users key, and the identity in audit records. */
+export const UserEmail = z.email().transform((s) => s.toLowerCase());
+export type UserEmail = z.infer<typeof UserEmail>;
+
+export const Permission = z.enum(['read', 'write', 'admin']);
+export type Permission = z.infer<typeof Permission>;
+
+/** An allowlisted user (DESIGN §13). */
+export const User = z.strictObject({
+  email: UserEmail,
+  /** Non-empty, no duplicates. */
+  permissions: z
+    .array(Permission)
+    .min(1)
+    .refine((p) => new Set(p).size === p.length, 'must not repeat a permission'),
+  createdAt: IsoDateTime,
+  /** Who added the user: an email, or `cli` for the users CLI. */
+  addedBy: z.string().min(1),
+  lastLoginAt: IsoDateTime.optional(),
+});
+export type User = z.infer<typeof User>;
+
+export const EmailDisposition = z.enum(['suggested', 'ignored', 'unparsed']);
+export type EmailDisposition = z.infer<typeof EmailDisposition>;
+
+/** One ingested Gmail message (DESIGN §5). The raw content is in the blob store under `blobKey*`. */
+export const SourceEmail = z.strictObject({
+  messageId: z.string().min(1),
+  threadId: z.string().min(1),
+  from: z.string(),
+  to: z.string().optional(),
+  subject: z.string(),
+  /** When Gmail received the message, epoch milliseconds. */
+  internalDate: z.number().int().nonnegative(),
+  historyId: z.string().min(1).optional(),
+  blobKeyHtml: z.string().min(1).optional(),
+  blobKeyText: z.string().min(1).optional(),
+  blobKeyHeaders: z.string().min(1).optional(),
+  /** The parser that handled it; absent when no parser matched. */
+  parserId: z.string().min(1).optional(),
+  disposition: EmailDisposition,
+  suggestionIds: z.array(Ulid),
+  /** Optimistic-concurrency version: sync, dismiss and trash may all update one email. Starts at 0. */
+  version: z.number().int().min(0),
+  trashedAt: IsoDateTime.optional(),
+  dismissedAt: IsoDateTime.optional(),
+  ingestedAt: IsoDateTime,
+});
+export type SourceEmail = z.infer<typeof SourceEmail>;
+
+export const InteractionAction = z.enum(['edit', 'approve', 'reject', 'retry', 'dismiss']);
+export type InteractionAction = z.infer<typeof InteractionAction>;
+
+/** Audit record of one user action on a suggestion (DESIGN §5, F8). `before`/`after` are suggestion snapshots. */
+export const Interaction = z.strictObject({
+  suggestionId: Ulid,
+  /** Unique id; together with `at` it orders interactions of the same suggestion. */
+  id: Ulid,
+  at: IsoDateTime,
+  action: InteractionAction,
+  userEmail: UserEmail,
+  before: z.unknown().optional(),
+  after: z.unknown().optional(),
+  note: z.string().max(2000).optional(),
+});
+export type Interaction = z.infer<typeof Interaction>;
+
+/** `merchant#<normalized>` (normalizeMerchant) or `calcio-team#<team>`. */
+export const MemoryKey = z.string().regex(/^(merchant|calcio-team)#.+$/, 'must be merchant#… or calcio-team#…');
+export type MemoryKey = z.infer<typeof MemoryKey>;
+
+/** Final approved values for a merchant or calcio team (DESIGN §12 "Learning"). */
+const memoryBase = { key: MemoryKey, at: IsoDateTime, suggestionId: Ulid };
+
+/** The row must match the tab, as in `AppendOperation`: spending rows on spending tabs, calcio rows on `calcio`. */
+export const MemoryEntry = z.discriminatedUnion('tabKey', [
+  z.strictObject({ ...memoryBase, tabKey: SpendingTabKey, row: SpendingRow }),
+  z.strictObject({ ...memoryBase, tabKey: z.literal('calcio'), row: CalcioRow }),
+]);
+export type MemoryEntry = z.infer<typeof MemoryEntry>;
+
+export const MAX_RULES_BYTES = 200_000;
+
+/** UTF-8 byte length, computed without TextEncoder (contracts has no DOM or Node types). */
+export function utf8Length(s: string): number {
+  let bytes = 0;
+  for (const ch of s) {
+    const cp = ch.codePointAt(0) ?? 0;
+    bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+
+/** One version of the owner's plain-English parsing rules (F11). Version 0 means "no rules yet". */
+export const ParsingRules = z.strictObject({
+  ruleset: z.literal('default'),
+  version: z.number().int().min(1),
+  /** Capped in UTF-8 bytes, well under DynamoDB's 400 KB item limit. */
+  text: z.string().refine((s) => utf8Length(s) <= MAX_RULES_BYTES, `must be at most ${MAX_RULES_BYTES} bytes`),
+  createdBy: z.string().min(1),
+  createdAt: IsoDateTime,
+  active: z.boolean(),
+});
+export type ParsingRules = z.infer<typeof ParsingRules>;
+
+/** Gmail sync state (`Meta` item `sync#gmail`). */
+export const SyncCursor = z.strictObject({
+  historyId: z.string().min(1).optional(),
+  lastRunAt: IsoDateTime.optional(),
+  lastSuccessAt: IsoDateTime.optional(),
+  /** Short error code/message from the last failed run. Never email content. */
+  lastError: z.string().max(500).optional(),
+});
+export type SyncCursor = z.infer<typeof SyncCursor>;
+
+/** Category vocabulary cached per tab (`Meta` item `vocab#<tab>`). */
+export const VocabCache = z.strictObject({
+  tabKey: TabKey,
+  categories: z.array(z.string()),
+  fetchedAt: IsoDateTime,
+});
+export type VocabCache = z.infer<typeof VocabCache>;
+
+/**
+ * A migration id: `NNNN-kebab-name`, the migration's file name without `.ts` (`0001-suggestion-source`). Words are
+ * lowercase letters/digits separated by single hyphens. The one rule for both file names (scripts/lib/migrations.ts)
+ * and stored records, so they can't disagree. Part of the frozen record below: never make it stricter.
+ */
+export const MigrationId = z.string().regex(/^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*$/, 'must be NNNN-kebab-name');
+export type MigrationId = z.infer<typeof MigrationId>;
+
+/**
+ * A data migration recorded as applied (`Meta` item `migration#<id>`).
+ * FROZEN (ADR-0015): `pnpm migrate` must read these records before any migration can run, so neither this shape nor
+ * the primitives it uses (`IsoDateTime`) may change in a way that rejects records already stored. If a primitive must
+ * change, give `appliedAt` its own inline schema first.
+ */
+export const AppliedMigration = z.strictObject({
+  id: MigrationId,
+  appliedAt: IsoDateTime,
+});
+export type AppliedMigration = z.infer<typeof AppliedMigration>;

@@ -21,6 +21,12 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # DynamoDB Local for the integration tests (same image as docker-compose.yml; in-memory by default).
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local:3.3.2
+        ports:
+          - 8000:8000
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,4 +82,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
+        env:
+          # Fail (rather than skip) the DynamoDB integration tests if DynamoDB Local isn't reachable.
+          DYNAMODB_TESTS: required
       - run: pnpm build
