@@ -130,9 +130,19 @@ describe('venmo', () => {
           note: 'Rent $100 share',
           // Venmo's own "Date" line says Nov 21; it was 22:30 on Nov 20 in New York.
           date: '2026-11-20',
-          envelope: { kind: 'direct' },
+          envelope: { kind: 'direct', to: [] },
         },
       ],
+    });
+  });
+  it('records the To addresses of a direct (auto-forwarded) copy', () => {
+    const out = parse({
+      from: 'Venmo <venmo@venmo.com>',
+      to: '"Last, First" <Someone@Example.com>, other@example.com',
+      subject: 'You paid Pal Person $8.00',
+    });
+    expect(out).toMatchObject({
+      events: [{ envelope: { kind: 'direct', to: ['someone@example.com', 'other@example.com'] } }],
     });
   });
   it('handles "paid $N to your Venmo account" and "You paid"', () => {

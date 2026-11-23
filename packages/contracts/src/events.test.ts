@@ -30,10 +30,14 @@ describe('ParsedEvent', () => {
       purchase,
       { ...purchase, last4: '1111' },
       venmo,
-      { ...venmo, envelope: { kind: 'direct' } },
+      { ...venmo, envelope: { kind: 'direct', to: ['someone@example.com'] } },
+      { ...venmo, envelope: { kind: 'direct', to: [] } },
       calcio,
     ])
       expect(ParsedEvent.safeParse(e).success).toBe(true);
+  });
+  it('requires the To addresses on a direct envelope', () => {
+    expect(ParsedEvent.safeParse({ ...venmo, envelope: { kind: 'direct' } }).success).toBe(false);
   });
   it('requires positive integer cents and a valid last 4', () => {
     expect(ParsedEvent.safeParse({ ...purchase, amountCents: 0 }).success).toBe(false);

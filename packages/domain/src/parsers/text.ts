@@ -75,6 +75,22 @@ export function parseMailbox(header: string): { address: string; name?: string }
   return bare?.[1] ? { address: bare[1].toLowerCase() } : undefined;
 }
 
+/**
+ * The addresses in an address-list header (`To:`), lowercased, without duplicates: `A <a@x>, "Last, First" <b@y>,
+ * c@z` → `[a@x, b@y, c@z]`. Quoted display names are dropped first, so a comma or `@` inside one can't split or fake
+ * an address.
+ */
+export function parseAddressList(header: string | undefined): string[] {
+  if (header === undefined) return [];
+  const unquoted = header.replace(/"(?:[^"\\]|\\.)*"/g, ' ');
+  const found = new Set<string>();
+  for (const m of unquoted.matchAll(/<\s*([^<>\s]+@[^<>\s]+)\s*>|([^\s<>",;:()]+@[^\s<>",;:()]+)/g)) {
+    const address = (m[1] ?? m[2] ?? '').toLowerCase();
+    if (address !== '') found.add(address);
+  }
+  return [...found];
+}
+
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 /**

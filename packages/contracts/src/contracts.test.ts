@@ -127,6 +127,10 @@ describe('Operation', () => {
   it('accepts an adjust on a spending-style tab', () => {
     expect(Operation.safeParse(adjust).success).toBe(true);
   });
+  it('accepts an adjust whose row has not been picked yet', () => {
+    const { rowRef: _picked, ...unpicked } = adjust;
+    expect(Operation.safeParse(unpicked).success).toBe(true);
+  });
   it('rejects adjusts on calcio, on the header row, or by zero', () => {
     expect(Operation.safeParse({ ...adjust, tabKey: 'calcio' }).success).toBe(false);
     expect(Operation.safeParse({ ...adjust, rowRef: { ...adjust.rowRef, rowNumber: 1 } }).success).toBe(false);

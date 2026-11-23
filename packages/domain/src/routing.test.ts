@@ -1,3 +1,4 @@
+import type { Envelope } from '@budget-helper/contracts';
 import { describe, expect, it } from 'vitest';
 import { venmoDedupeKey } from './dedupe.js';
 import { classifyCounterparty, normalizePersonName, routeCard, venmoOwner, type CardRoutes } from './routing.js';
@@ -43,9 +44,14 @@ const identity = {
 describe('venmoOwner', () => {
   it('forwarded by self → self; direct → VENMO_DIRECT_OWNER; forwarded by anyone else → unknown', () => {
     expect(venmoOwner({ kind: 'forwarded', by: 'alt@example.com' }, identity)).toBe('self');
-    expect(venmoOwner({ kind: 'direct' }, identity)).toBe('partner');
-    expect(venmoOwner({ kind: 'direct' }, { ...identity, venmoDirectOwner: 'self' })).toBe('self');
+    const direct: Envelope = { kind: 'direct', to: ['someone@example.com'] };
+    expect(venmoOwner(direct, identity)).toBe('partner');
+    expect(venmoOwner({ kind: 'direct', to: [] }, identity)).toBe('partner');
+    expect(venmoOwner(direct, { ...identity, venmoDirectOwner: 'self' })).toBe('self');
     expect(venmoOwner({ kind: 'forwarded', by: 'stranger@example.com' }, identity)).toBe('unknown');
+  });
+  it('a direct (auto-forwarded) copy addressed to one of SELF_EMAILS is the owner’s', () => {
+    expect(venmoOwner({ kind: 'direct', to: ['someone@example.com', 'alt@example.com'] }, identity)).toBe('self');
   });
 });
 

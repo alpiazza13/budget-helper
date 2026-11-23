@@ -10,7 +10,8 @@
       "note": "$26 of groceries",
       "date": "2026-11-10",
       "envelope": {
-        "kind": "direct"
+        "kind": "direct",
+        "to": ["someone@example.com"]
       }
     }
   ]

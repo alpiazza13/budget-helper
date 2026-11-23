@@ -10,6 +10,11 @@ export interface MessageView {
   internalDate: number;
   /** Envelope sender address, lowercased. For a forward this is whoever forwarded it. */
   envelopeFrom: string;
+  /**
+   * The envelope's `To:` addresses, lowercased. A Gmail auto-forward keeps the original `To:`, so for a "direct"
+   * Venmo email this is the address the Venmo account notifies (DESIGN §7).
+   */
+  envelopeTo: string[];
   forwarded: boolean;
   /** Original sender address (lowercased) and display name. */
   from: string;

@@ -1,5 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { bodyText, decodeEntities, htmlToText, monthNameDate, parseMailbox, tidyLines } from './text.js';
+import {
+  bodyText,
+  decodeEntities,
+  htmlToText,
+  monthNameDate,
+  parseAddressList,
+  parseMailbox,
+  tidyLines,
+} from './text.js';
+
+describe('parseAddressList', () => {
+  it('reads angle and bare addresses, lowercased, once each', () => {
+    expect(parseAddressList('A <A@X.com>, b@y.com, "A again" <a@x.com>')).toEqual(['a@x.com', 'b@y.com']);
+  });
+  it('is not fooled by commas or @ inside quoted display names', () => {
+    expect(parseAddressList('"Last, First (fake@evil.com)" <real@example.com>')).toEqual(['real@example.com']);
+  });
+  it('returns nothing for a missing or empty header', () => {
+    expect(parseAddressList(undefined)).toEqual([]);
+    expect(parseAddressList('undisclosed-recipients:;')).toEqual([]);
+  });
+});
 
 describe('decodeEntities', () => {
   it('decodes numeric and common named references, leaving unknown ones', () => {

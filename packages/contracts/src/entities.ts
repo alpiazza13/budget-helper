@@ -116,6 +116,12 @@ export type ParsingRules = z.infer<typeof ParsingRules>;
 /** Gmail sync state (`Meta` item `sync#gmail`). */
 export const SyncCursor = z.strictObject({
   historyId: z.string().min(1).optional(),
+  /**
+   * Where mail processing starts (`pnpm sync:init`): "now" for `--from-now`, or the start of a day for `--since`.
+   * Without a `historyId`, sync lists mail received since this instant (Trash excluded). With one, it is the floor
+   * for the expired-history fallback until a run has succeeded.
+   */
+  startFrom: IsoDateTime.optional(),
   lastRunAt: IsoDateTime.optional(),
   lastSuccessAt: IsoDateTime.optional(),
   /** Short error code/message from the last failed run. Never email content. */

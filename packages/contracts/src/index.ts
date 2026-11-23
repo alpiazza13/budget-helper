@@ -5,5 +5,6 @@ export * from './operations.js';
 export * from './email.js';
 export * from './events.js';
 export * from './suggestion.js';
+export * from './enrichment.js';
 export * from './entities.js';
 export * from './errors.js';
