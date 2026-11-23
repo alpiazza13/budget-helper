@@ -13,9 +13,24 @@ function record(v: unknown): Record<string, unknown> | undefined {
   return v !== null && typeof v === 'object' ? (v as Record<string, unknown>) : undefined;
 }
 
-/** A value safe to keep: an upper-case status, a lower-case OAuth error, or a Node network code. Never free text. */
+/** OAuth 2.0 token-endpoint errors (RFC 6749 §5.2), the only lower-case codes kept. */
+const OAUTH_ERRORS = new Set([
+  'invalid_request',
+  'invalid_client',
+  'invalid_grant',
+  'unauthorized_client',
+  'unsupported_grant_type',
+  'invalid_scope',
+  'access_denied',
+]);
+
+/**
+ * A value safe to keep: an upper-case API status / Node network code (`PERMISSION_DENIED`, `ECONNRESET`) or a known
+ * OAuth error. Never free text: an arbitrary lower-case word could be a name or a tab title.
+ */
 function code(v: unknown): string | undefined {
-  return typeof v === 'string' && /^(?:[A-Z][A-Z0-9_]{1,63}|[a-z][a-z_]{1,63})$/.test(v) ? v : undefined;
+  if (typeof v !== 'string') return undefined;
+  return /^[A-Z][A-Z0-9_]{1,63}$/.test(v) || OAUTH_ERRORS.has(v) ? v : undefined;
 }
 
 /** The HTTP status and short reason of a thrown client error, without anything else from it. */

@@ -1,6 +1,7 @@
 import { GoogleApiError } from '@budget-helper/app-services';
 import { describe, expect, it } from 'vitest';
 import { loadGmailConfig } from '../config.js';
+import { describeGoogleError } from './errors.js';
 import { apiError, fakeGoogle, type FakeRoute } from './fake-google.js';
 import { createGmailAdapter, ingestQuery } from './gmail-adapter.js';
 
@@ -245,5 +246,19 @@ describe('GmailAdapter', () => {
     expect((err as Error).message).toBe('gmail getProfile failed: HTTP 403 PERMISSION_DENIED');
     expect((err as Error).cause).toBeUndefined();
     expect(JSON.stringify(err)).not.toMatch(/Sentinel|token|googleapis/);
+  });
+});
+
+describe('describeGoogleError', () => {
+  const withData = (status: number, data: unknown) => ({ status, response: { status, data } });
+  it('keeps known OAuth errors and upper-case codes only', () => {
+    expect(describeGoogleError(withData(400, { error: 'invalid_grant', error_description: 'x' }))).toEqual({
+      status: 400,
+      reason: 'invalid_grant',
+    });
+    expect(describeGoogleError({ code: 'ECONNRESET' })).toEqual({ status: undefined, reason: 'ECONNRESET' });
+    // A lower-case word that isn't an OAuth error could be a name or a tab title.
+    expect(describeGoogleError(withData(400, { error: 'sentinelname' })).reason).toBeUndefined();
+    expect(describeGoogleError(withData(400, { error: { status: 'Free text here' } })).reason).toBeUndefined();
   });
 });
