@@ -1,0 +1,153 @@
+/**
+ * Live Sheets tests (`pnpm test:live`, LIVE_TESTS=1). Run against the DEV spreadsheet only (CLAUDE.md rule 3):
+ * - abort unless the spreadsheet's title contains "(dev)" (SETUP §1 names the copy `Budget (dev)`);
+ * - all writes go to a throwaway tab `bh-live-<ulid>`, created here and deleted afterwards;
+ * - the real tabs are only read (header check).
+ * Assertions compare booleans and synthetic values only: no sheet content or tab title is printed.
+ */
+import { RowNotEmptyError, SchemaMismatchError } from '@budget-helper/app-services';
+import type { SpendingRow, TabKey } from '@budget-helper/contracts';
+import { headersMatch, TABS } from '@budget-helper/domain';
+import type { sheets_v4 } from '@googleapis/sheets';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { loadSheetsConfig, type SheetsConfig } from '../config.js';
+import { newId } from '../ids.js';
+import { liveEnv, repoPath } from './live-env.js';
+import { readServiceAccountKeyFile } from './service-account.js';
+import { a1, createSheetsClient, SheetsAdapter } from './sheets-adapter.js';
+
+let config: SheetsConfig;
+let client: sheets_v4.Sheets;
+let spreadsheetId: string;
+const scratch = `bh-live-${newId()}`;
+let scratchSheetId: number | undefined;
+
+const realTitles = (): Record<TabKey, string> => ({
+  spending: config.TAB_SPENDING_TITLE,
+  partner_spending: config.TAB_PARTNER_SPENDING_TITLE,
+  calcio: config.TAB_CALCIO_TITLE,
+});
+const scratchAdapter = () =>
+  new SheetsAdapter({
+    client,
+    spreadsheetId,
+    titles: { spending: scratch, partner_spending: scratch, calcio: scratch },
+  });
+
+/** Test-only raw access to the scratch tab (bypasses the adapter on purpose, e.g. to "type by hand"). */
+async function put(range: string, values: unknown[][], valueInputOption: 'RAW' | 'USER_ENTERED') {
+  await client.spreadsheets.values.update({
+    spreadsheetId,
+    range: a1(scratch, range),
+    valueInputOption,
+    requestBody: { values },
+  });
+}
+async function getUnformatted(range: string): Promise<unknown[][]> {
+  const res = await client.spreadsheets.values.get({
+    spreadsheetId,
+    range: a1(scratch, range),
+    valueRenderOption: 'UNFORMATTED_VALUE',
+    dateTimeRenderOption: 'SERIAL_NUMBER',
+  });
+  return res.data.values ?? [];
+}
+
+beforeAll(async () => {
+  config = loadSheetsConfig(liveEnv());
+  spreadsheetId = config.BUDGET_SPREADSHEET_ID;
+  client = createSheetsClient(readServiceAccountKeyFile(repoPath(config.GOOGLE_SERVICE_ACCOUNT_KEY_FILE)));
+
+  const meta = await client.spreadsheets.get({ spreadsheetId, fields: 'properties.title' });
+  if (!meta.data.properties?.title?.includes('(dev)')) {
+    throw new Error(
+      'BUDGET_SPREADSHEET_ID is not the dev copy (its title has no "(dev)"): refusing to run live tests.',
+    );
+  }
+  const added = await client.spreadsheets.batchUpdate({
+    spreadsheetId,
+    requestBody: { requests: [{ addSheet: { properties: { title: scratch } } }] },
+  });
+  scratchSheetId = added.data.replies?.[0]?.addSheet?.properties?.sheetId ?? undefined;
+  await put('A1:F1', [[...TABS.spending.headers]], 'RAW');
+}, 60_000);
+
+afterAll(async () => {
+  if (scratchSheetId === undefined) return;
+  await client.spreadsheets.batchUpdate({
+    spreadsheetId,
+    requestBody: { requests: [{ deleteSheet: { sheetId: scratchSheetId } }] },
+  });
+}, 60_000);
+
+describe('Sheets adapter, live (dev spreadsheet)', () => {
+  it('the dev copy’s real tabs have the registry headers (read-only)', async () => {
+    const sheets = new SheetsAdapter({ client, spreadsheetId, titles: realTitles() });
+    for (const tabKey of ['spending', 'partner_spending', 'calcio'] as const) {
+      const matches = headersMatch(tabKey, await sheets.readHeader(tabKey));
+      expect({ tabKey, matches }).toEqual({ tabKey, matches: true });
+    }
+    expect((await sheets.readCategoryVocab('spending')).length).toBeGreaterThan(0);
+  });
+
+  it('writes a row as real date + number + plain text, and reads it back exactly (ARCHITECTURE §3)', async () => {
+    const sheets = scratchAdapter();
+    expect(await sheets.findNextEmptyRow('spending')).toBe(2);
+    const row: SpendingRow = {
+      date: '2026-11-20',
+      description: '=1+1',
+      category: '3/4',
+      method: "'Tis",
+      priceCents: 1234,
+      period: 'Mar 5',
+    };
+    await sheets.writeRow('spending', 2, row);
+
+    const [read] = await sheets.readRows('spending', { fromRow: 2, toRow: 2 });
+    expect(read).toEqual({ rowNumber: 2, result: { ok: true, row } });
+    // The date and price are real values (a serial and a number) that SUM and date math use; text stayed text.
+    const [[date, description, category, method, price, period] = []] = await getUnformatted('A2:F2');
+    expect(typeof date).toBe('number');
+    expect(price).toBe(12.34);
+    expect([description, category, method, period]).toEqual(['=1+1', '3/4', "'Tis", 'Mar 5']);
+  });
+
+  it('a hand-typed 11/17 period (which Sheets turns into a date) reads back as 11/17', async () => {
+    await put('A3:F3', [['11/21/2026', 'Typed', 'Groceries', 'Card', '8', '11/17']], 'USER_ENTERED');
+    const [[, , , , , periodValue] = []] = await getUnformatted('A3:F3');
+    expect(typeof periodValue).toBe('number'); // the case worth testing: Sheets did make it a date
+    const [read] = await scratchAdapter().readRows('spending', { fromRow: 3, toRow: 3 });
+    expect(read?.result.ok && read.result.row.period).toBe('11/17');
+  });
+
+  it('finds the next row from column A, refuses non-empty rows, writes single cells and reads the vocab', async () => {
+    const sheets = scratchAdapter();
+    expect(await sheets.findNextEmptyRow('spending')).toBe(4);
+    await expect(
+      sheets.writeRow('spending', 3, {
+        date: '2026-11-22',
+        description: 'x',
+        category: 'x',
+        method: 'x',
+        priceCents: 1,
+      }),
+    ).rejects.toBeInstanceOf(RowNotEmptyError);
+
+    await sheets.writeCell('spending', 2, 'E', 10.5);
+    const [read] = await sheets.readRows('spending', { fromRow: 2, toRow: 2 });
+    expect(read?.result.ok && read.result.row.priceCents).toBe(1050);
+
+    expect(await sheets.readCategoryVocab('spending')).toEqual(['3/4', 'Groceries']);
+  });
+
+  it('refuses to write once the header no longer matches', async () => {
+    await put('F1', [['period']], 'RAW');
+    try {
+      await expect(scratchAdapter().writeCell('spending', 5, 'A', '11/23/2026')).rejects.toBeInstanceOf(
+        SchemaMismatchError,
+      );
+    } finally {
+      await put('F1', [['Period']], 'RAW');
+    }
+  });
+});

@@ -8,7 +8,8 @@ const dirs = (parent: string) =>
     .filter((d) => d.isDirectory())
     .map((d) => `${parent}/${d.name}`);
 
-const base = { exclude: [...configDefaults.exclude, '**/dist/**'] };
+// Live tests (`*.live.test.ts`) call real Google APIs: only `pnpm test:live` runs them (vitest.live.config.ts).
+const base = { exclude: [...configDefaults.exclude, '**/dist/**', '**/*.live.test.ts'] };
 
 // Domain dates must resolve in America/New_York whatever the host time zone is. The domain tests run twice, in
 // host zones where the local date differs from New York's for most of the day, so any accidental use of

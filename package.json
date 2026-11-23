@@ -15,6 +15,7 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:live": "vitest run --config vitest.live.config.ts",
     "config:check": "tsx scripts/config-check.ts",
     "secrets:gitleaks": "tsx scripts/gen-private-gitleaks.ts",
     "hooks:install": "lefthook install",
