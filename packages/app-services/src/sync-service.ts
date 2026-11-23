@@ -72,6 +72,10 @@ export const SYNC_LOCK_TTL_MS = 5 * 60_000;
 export const FALLBACK_MARGIN_MS = 24 * 60 * 60_000;
 /** Runs a message may fail to be fetched/stored before sync gives up on it and lets the cursor move on. */
 export const MAX_MESSAGE_RUNS = 3;
+/** …and only once its first failure is at least this old, so an outage doesn't make sync give up on good mail. */
+export const GIVE_UP_AFTER_MS = 24 * 60 * 60_000;
+/** Cap on remembered failing messages (the cursor is one DynamoDB item). */
+const MAX_FAILING = 500;
 /** How many of a tab's last rows the duplicate check reads. */
 export const SHEET_LOOKBACK_ROWS = 200;
 /** Gmail labels of messages that are never ingested (matches the adapter's history filter). */
@@ -124,7 +128,7 @@ export interface SyncSummary {
   processingErrors: number;
   /** Couldn't be fetched or stored; retried next run (the cursor didn't advance) unless given up on. */
   notStored: number;
-  /** Message IDs that failed for the MAX_MESSAGE_RUNS-th run: no longer retried (RUNBOOK). */
+  /** Message IDs given up on in this run (MAX_MESSAGE_RUNS failed runs over GIVE_UP_AFTER_MS): no longer retried. */
   gaveUp: string[];
   cursorAdvanced: boolean;
   /** Tabs whose sheet rows couldn't be read, so the duplicate check only used pending suggestions. */
@@ -294,16 +298,27 @@ export class SyncService {
   }
 
   /**
-   * Advance to `nextHistoryId` unless a message failed this run and hasn't yet failed MAX_MESSAGE_RUNS runs; then
-   * keep the old cursor and remember the failures. Messages given up on are logged and named in `lastError`.
+   * Advance to `nextHistoryId` unless a message failed this run and sync hasn't given up on it; then keep the old
+   * cursor and remember the failures. Sync gives up on a message only after it failed MAX_MESSAGE_RUNS runs AND its
+   * first failure is GIVE_UP_AFTER_MS old: a poison message stops blocking after about a day, while an outage
+   * (Gmail 5xx, S3 down) only delays mail. A message is logged and named in `lastError` once, when given up on.
    */
   private nextCursor(cursor: SyncCursor, nextHistoryId: string, runAt: string, run: RunState): SyncCursor {
-    const prior = new Map((cursor.failing ?? []).map((f) => [f.messageId, f.runs]));
-    const failing = [...run.failed].map((messageId) => ({ messageId, runs: (prior.get(messageId) ?? 0) + 1 }));
-    const holding = failing.filter((f) => f.runs < MAX_MESSAGE_RUNS);
-    run.summary.gaveUp = failing.filter((f) => f.runs >= MAX_MESSAGE_RUNS).map((f) => f.messageId);
+    const now = new Date(runAt).getTime();
+    const prior = new Map((cursor.failing ?? []).map((f) => [f.messageId, f]));
+    const failing = [...run.failed].map((messageId) => {
+      const before = prior.get(messageId);
+      const entry = { messageId, runs: (before?.runs ?? 0) + 1, firstFailedAt: before?.firstFailedAt ?? runAt };
+      const due = entry.runs >= MAX_MESSAGE_RUNS && now - new Date(entry.firstFailedAt).getTime() >= GIVE_UP_AFTER_MS;
+      return before?.gaveUp || due ? { ...entry, gaveUp: true as const } : entry;
+    });
+    const holding = failing.filter((f) => !('gaveUp' in f));
+    // Newly given up only (a given-up message that keeps failing is logged once).
+    run.summary.gaveUp = failing
+      .filter((f) => 'gaveUp' in f && !prior.get(f.messageId)?.gaveUp)
+      .map((f) => f.messageId);
     for (const messageId of run.summary.gaveUp) {
-      this.deps.logger.warn('sync.message.gave_up', { messageId, runs: MAX_MESSAGE_RUNS });
+      this.deps.logger.warn('sync.message.gave_up', { messageId });
     }
     run.summary.cursorAdvanced = holding.length === 0;
     if (!run.summary.cursorAdvanced) {
@@ -311,8 +326,8 @@ export class SyncService {
         ...cursor,
         lastRunAt: runAt,
         lastError: `${holding.length} message(s) could not be stored; the cursor was not advanced`,
-        // All of them, given-up ones included, so a given-up message doesn't start counting again from 1.
-        failing: failing.slice(0, 100),
+        // Given-up ones are kept too (so they don't count from 1 again); oldest failures first if over the cap.
+        failing: failing.sort((a, b) => a.firstFailedAt.localeCompare(b.firstFailedAt)).slice(0, MAX_FAILING),
       };
     }
     const gaveUp = run.summary.gaveUp;
@@ -322,13 +337,7 @@ export class SyncService {
       lastSuccessAt: runAt,
       ...(gaveUp.length === 0
         ? {}
-        : {
-            lastError:
-              `gave up on ${gaveUp.length} message(s) after ${MAX_MESSAGE_RUNS} runs: ${gaveUp.join(',')}`.slice(
-                0,
-                500,
-              ),
-          }),
+        : { lastError: `gave up on ${gaveUp.length} message(s): ${gaveUp.join(',')}`.slice(0, 500) }),
     };
   }
 

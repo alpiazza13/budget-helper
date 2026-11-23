@@ -2,6 +2,7 @@ import type { DecodedMessage, Suggestion } from '@budget-helper/contracts';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GoogleApiError, WrongMailboxError } from './ports/google.js';
 import {
+  GIVE_UP_AFTER_MS,
   MAX_MESSAGE_RUNS,
   SHEET_LOOKBACK_ROWS,
   SYNC_LOCK,
@@ -337,13 +338,15 @@ describe('SyncService.run', () => {
     expect(meta.cursor?.historyId).toBe('20');
   });
 
-  it(`gives up on a message that fails ${MAX_MESSAGE_RUNS} runs in a row, so it can't freeze the cursor`, async () => {
+  it(`gives up on a message that fails ${MAX_MESSAGE_RUNS} runs over a day, so it can't freeze the cursor`, async () => {
+    const firstFailedAt = clock.now().toISOString();
     listing([wf('good'), wf('poison', '$1.00')]);
     mail.fail.get = (id) =>
       id === 'poison' ? new GoogleApiError('gmail', 'messages.get', 500, 'INCOMPLETE_MESSAGE') : undefined;
     for (let i = 1; i < MAX_MESSAGE_RUNS; i++) {
       expect(await service().run()).toMatchObject({ cursorAdvanced: false, gaveUp: [] });
-      expect(meta.cursor?.failing).toEqual([{ messageId: 'poison', runs: i }]);
+      expect(meta.cursor?.failing).toEqual([{ messageId: 'poison', runs: i, firstFailedAt }]);
+      clock.advance(GIVE_UP_AFTER_MS / 2);
     }
     const last = await service().run();
     expect(last).toMatchObject({ cursorAdvanced: true, gaveUp: ['poison'] });
@@ -352,19 +355,36 @@ describe('SyncService.run', () => {
       lastError: expect.stringMatching(/gave up.*poison/) as unknown,
     });
     expect(meta.cursor?.failing).toBeUndefined();
-    expect(logger.lines.some((l) => l.event === 'sync.message.gave_up')).toBe(true);
+    expect(logger.lines.filter((l) => l.event === 'sync.message.gave_up')).toHaveLength(1);
   });
 
-  it('keeps counting a given-up message while another one still holds the cursor', async () => {
-    meta.cursor = { historyId: '10', failing: [{ messageId: 'poison', runs: MAX_MESSAGE_RUNS }] };
+  it('does not give up on mail during an outage: many quick failed runs only delay it', async () => {
+    listing([wf('a'), wf('b', '$1.00')]);
+    mail.fail.get = () => new GoogleApiError('gmail', 'messages.get', 503, 'UNAVAILABLE');
+    for (let i = 0; i < MAX_MESSAGE_RUNS + 3; i++) {
+      expect(await service().run()).toMatchObject({ cursorAdvanced: false, gaveUp: [] });
+      clock.advance(15 * 60_000);
+    }
+    expect(meta.cursor?.historyId).toBe('10');
+    mail.fail.get = undefined;
+    expect(await service().run()).toMatchObject({ stored: 2, cursorAdvanced: true });
+  });
+
+  it('keeps a given-up message on the list (logged once) while another one still holds the cursor', async () => {
+    const old = new Date(clock.ms - GIVE_UP_AFTER_MS).toISOString();
+    meta.cursor = {
+      historyId: '10',
+      failing: [{ messageId: 'poison', runs: MAX_MESSAGE_RUNS, firstFailedAt: old, gaveUp: true }],
+    };
     listing([wf('poison'), wf('flaky', '$1.00')]);
     mail.fail.get = () => new GoogleApiError('gmail', 'messages.get', 503, 'UNAVAILABLE');
     const summary = await service().run();
-    expect(summary).toMatchObject({ cursorAdvanced: false, gaveUp: ['poison'] });
+    expect(summary).toMatchObject({ cursorAdvanced: false, gaveUp: [] });
     expect((await meta.getSyncCursor())?.failing).toEqual([
-      { messageId: 'poison', runs: MAX_MESSAGE_RUNS + 1 },
-      { messageId: 'flaky', runs: 1 },
+      { messageId: 'poison', runs: MAX_MESSAGE_RUNS + 1, firstFailedAt: old, gaveUp: true },
+      { messageId: 'flaky', runs: 1, firstFailedAt: clock.now().toISOString() },
     ]);
+    expect(logger.lines.some((l) => l.event === 'sync.message.gave_up')).toBe(false);
   });
 
   it('does not advance the cursor when storing the email fails', async () => {
