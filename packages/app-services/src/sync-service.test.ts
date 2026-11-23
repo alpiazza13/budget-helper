@@ -184,7 +184,7 @@ describe('SyncService.run', () => {
     expect(s?.aiOperations).toEqual(s?.operations);
     expect(emails.items.get('m1')).toMatchObject({ disposition: 'suggested', suggestionIds: [s?.id], version: 0 });
     expect(emails.items.get('m2')).toMatchObject({ disposition: 'ignored', parserId: 'venmo', suggestionIds: [] });
-    // An allowlisted sender with no matching parser: stored for "Needs attention", no parser id.
+    // A known sender whose email no parser matches: stored for "Needs attention", no parser id.
     expect(emails.items.get('m4')).toMatchObject({ disposition: 'unparsed', suggestionIds: [] });
     expect(emails.items.get('m4')?.parserId).toBeUndefined();
     // Not from a known sender, and the owner's free-text note: stored for "Needs attention" (ADR-0018).

@@ -34,6 +34,7 @@ function alertsQuery(): string {
     .flatMap((v) => (v ?? '').split(','))
     .map((s) => s.trim().toLowerCase())
     .filter((s) => s !== '');
+  if (senders.length === 0) throw new Error('the live Gmail test needs INGEST_SENDERS or SELF_EMAILS in .env');
   return `{${[...new Set(senders)].map((s) => `from:${s}`).join(' ')}}`;
 }
 

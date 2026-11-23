@@ -92,7 +92,8 @@ const SKIPPED_LABELS = new Set(['DRAFT', 'SPAM', 'TRASH']);
 
 /**
  * Never stored: Spam, Trash and drafts, and mail the budget inbox itself sent (labelled Sent but not Inbox; a message
- * to itself has both and is kept).
+ * to itself has both and is kept). Edge: a message to itself that is archived before sync sees it has lost Inbox and
+ * is skipped too; accepted, since the budget inbox doesn't normally write to itself.
  */
 function isSkipped(labelIds: readonly string[]): boolean {
   if (labelIds.some((l) => SKIPPED_LABELS.has(l))) return true;

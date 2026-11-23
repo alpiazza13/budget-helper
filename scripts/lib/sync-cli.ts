@@ -95,7 +95,7 @@ export function formatSummary(s: SyncSummary): string[] {
     return ['No sync cursor yet. Run `pnpm sync:init --from-now` or `pnpm sync:init --since YYYY-MM-DD` first.'];
   }
   const lines = [
-    `Listed ${s.listed} message(s)${s.usedFallback ? ' (history expired: fell back to the ingest query)' : ''}.`,
+    `Listed ${s.listed} message(s)${s.usedFallback ? ' (history expired: fell back to listing all mail since the last success)' : ''}.`,
     `  stored ${s.stored}: ${s.suggested} suggested, ${s.ignored} ignored, ${s.unparsed} unparsed`,
     `  suggestions created ${s.suggestionsCreated}, Venmo copies linked ${s.linked}`,
     `  already stored ${s.alreadyStored}, skipped ${s.skipped} (deleted, spam/trash/draft, or sent by the inbox)`,

@@ -65,11 +65,11 @@ export interface FetchedMessage {
 }
 
 export interface NewMessageIds {
-  /** Message IDs added since the cursor, oldest first, without duplicates. Not yet filtered by sender. */
+  /** Message IDs added since the cursor, oldest first, without duplicates (Spam, Trash and drafts left out). */
   ids: string[];
   /** The cursor to store once these messages are processed. */
   nextHistoryId: string;
-  /** True when the history cursor had expired and `messages.list` (ingest query since `fallbackSince`) was used. */
+  /** True when the history cursor had expired and `messages.list` (all mail since `fallbackSince`) was used. */
   usedFallback: boolean;
 }
 
@@ -80,12 +80,12 @@ export interface MailPort {
   currentHistoryId(): Promise<string>;
   /**
    * Messages added since `historyId` (`history.list`, all pages). If Gmail no longer has that history (404), falls
-   * back to the ingest query for messages received after `fallbackSince`; callers pass their last success minus a
+   * back to listing all mail received after `fallbackSince`; callers pass their last success minus a
    * margin, since already-stored messages are skipped anyway.
    */
   listNewMessageIds(input: { historyId: string; fallbackSince: Date }): Promise<NewMessageIds>;
   /**
-   * The ingest query's messages received after `since` (Trash excluded), oldest first, with the mailbox's current
+   * All messages received after `since` (Spam, Trash and drafts excluded), oldest first, with the mailbox's current
    * history ID read BEFORE listing as the cursor to store. For a first run that starts from a date
    * (`pnpm sync:init --since`); also the expired-history fallback.
    */

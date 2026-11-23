@@ -147,7 +147,7 @@ describe('GmailAdapter', () => {
       });
     });
 
-    it('falls back to the ingest query when the history has expired (404), reading "now" first', async () => {
+    it('falls back to listing all mail when the history has expired (404), reading "now" first', async () => {
       const since = new Date('2026-11-20T15:00:00.000Z');
       const { gmail, calls } = adapter([
         profile('1'),
