@@ -27,7 +27,7 @@ Throughout: CLAUDE.md's hard rules apply (privacy, never touch the real spreadsh
    - **Stage / feature:** `docs/DESIGN.md` and `docs/ARCHITECTURE.md` **in full**. The cross-cutting rules (privacy, New York dates, sheet-write safety, trashing) are spread across them and not repeated in stage sections. If the two together grow past about 1,500 lines, read their headings instead, then every section that touches the areas this task changes (plus §13 Security and privacy), and say in the plan which sections you read.
    - **Bug:** don't read the design docs in full. Find the sections that describe the affected behavior (by headings or `grep`) and read those, plus the code and tests around the reported behavior.
    - **Other docs and ADRs:** only those the instructions or the sections you read point to (e.g. `docs/PARSERS.md` for parser work, `docs/SETUP.md` for Google/AWS setup, an ADR cited for a decision you're touching). Not all of them.
-4. `git fetch` and confirm the starting point: on `main`, clean working tree, up to date with `origin/main`. For a stage, confirm the previous stage or sub-stage in the plan is merged (its CHANGELOG "Stage N done" / "Stage 5a done" line is on `main`). If anything is off, report it and include it in the Phase 1 STOP.
+4. `git fetch` and confirm the starting point: on `main`, clean working tree, up to date with `origin/main`. For a stage, confirm the previous stage or sub-stage in the plan is merged (its CHANGELOG "Stage N done" / "Stage 5a done" line is on `main`). If anything is off, report it and include it in the Phase 2 STOP.
 
 ## Phase 1 — Prerequisites
 Work out what this task needs from the owner's machine or accounts **before** writing code, and check what you can:
@@ -37,7 +37,7 @@ Work out what this task needs from the owner's machine or accounts **before** wr
 - Data the task needs from the owner, e.g. captured email samples for parsers, parsing-rules text.
 - For a bug: only what's needed to reproduce it.
 
-If something is missing, give the owner a checklist: what's missing, why this task needs it, and the exact commands or doc steps to fix it (cite `docs/SETUP.md` / `docs/LOCAL_DEV.md` sections). Steps that need their own login or browser: suggest they run them with the `!` prefix (e.g. `! <the authorize script from SETUP.md>`). If a prerequisite is only needed for a later phase (e.g. live tests), say so and continue.
+This phase only **finds** what's missing; fixing it happens with the owner in Phase 2b, after the plan is approved (the decisions may change what's needed). In the Phase 2 message, include a short checklist: what's missing, why this task needs it, and which phase needs it (e.g. "only for the real-inbox run in Phase 4"). Don't ask the owner to act on it yet.
 
 ## Phase 2 — Plan (stage/feature) or reproduce (bug) — **STOP**
 **Stage / feature**: propose a plan:
@@ -54,6 +54,19 @@ If something is missing, give the owner a checklist: what's missing, why this ta
 3. Propose the fix, and say whether docs were wrong too.
 
 Then **STOP** and wait for approval. If the owner answers questions without explicitly approving, confirm the final plan before starting.
+
+## Phase 2b — Prerequisites, together with the owner — **STOP**
+Once the decisions are settled, and before any branch or code, go through the prerequisites with the owner one at a time. Re-derive the list first, because the answers may have added or removed some (e.g. a decision that makes sync read the sheet adds the Sheets credentials).
+1. **Do the safe local ones yourself and say so**: things that are local, non-destructive and easy to undo, e.g. `docker compose up -d dynamodb`, `pnpm db:create-tables`. Never do anything destructive (`db:reset`, deleting data) without asking.
+2. **Guide the owner through the rest**, one step per message when a step depends on the one before. For each step: why it's needed (where the value is used), the exact edit or command (e.g. "in `.env`, change `SUGGESTER=bedrock` to `SUGGESTER=fake`; leave `BEDROCK_REGION` as is"), and what they should see afterwards. Edits to `.env` and anything that needs their login or browser are the owner's to do: suggest commands with the `!` prefix (e.g. `! pnpm gmail:authorize`). Then wait.
+3. **Verify every prerequisite yourself** once the owner says it's done, and show the result as a table:
+   - `pnpm config:check` for key status.
+   - Value-free checks of the values that matter, printed only as booleans or counts (e.g. `suggesterIsFake true`, `trashDisabled true`). Write any temporary check script as a dotfile under `scripts/`, run it **from the repo root** (relative paths in `.env`, like the service-account key file, resolve against the working directory), and delete it in the same command. Import only packages that `scripts/package.json` depends on.
+   - Read-only calls to prove credentials work: e.g. Gmail `currentHistoryId()` (token valid for the inbox), a Sheets `readHeader` on each tab compared with the tab registry (dev sheet reachable, headers match). Never write, trash, or print content, addresses, titles or IDs.
+   - The state of the local data the task depends on (e.g. item counts per table, whether a sync cursor exists), so leftovers from earlier experiments don't surprise anyone later.
+4. If a check fails, work out whether it's a real problem or a problem with the check itself (wrong working directory, missing package dependency) before reporting it, and say which it was. Note anything that affects the implementation (e.g. "the CLI must resolve the key path against the repo root").
+
+Then **STOP**: report the table and anything learned, and wait for the owner's go-ahead before Phase 3. If the task needs nothing from the owner's machine or accounts, say so in one line and continue to Phase 3 without stopping.
 
 ## Phase 3 — Implement
 - Branch from up-to-date `main`: `stage-<n>-<short-name>`, `feature-<n>-<short-name>` (n = next unused feature number; check `git branch -a` and merged PR titles), or `fix-<short-name>`.
