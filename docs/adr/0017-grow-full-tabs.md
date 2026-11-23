@@ -16,6 +16,6 @@ When the target row is past the grid, `SheetsAdapter.writeRow` first adds the mi
 
 ## Consequences
 - Approvals never stall on a full tab, and no existing cell changes.
-- **Totals with a fixed range** (e.g. `SUM(E2:E4003)`) won't include a row added past their end, which is a silently wrong total. Whole-column ranges (`E2:E`) or `ARRAYFORMULA` don't have this problem. It's the same when adding rows by hand, but now it happens without anyone looking. The owner should check the real sheet's summary formulas once (noted in the Stage 4 hand-off).
-- A column that relies on a formula **copied down row by row** (e.g. Parent Category in H, if it isn't an `ARRAYFORMULA` or whole-column formula) won't have it in the added row. Adding rows by hand has the same effect.
+- **Totals with a fixed range** (e.g. `SUM(E2:E4003)`) won't include a row added past their end, which is a silently wrong total. Whole-column ranges (`E2:E`) or `ARRAYFORMULA` don't have this problem. It's the same when adding rows by hand, but now it happens without anyone looking. Checked by the owner (2026-11-23): the calcio tab's totals use whole-column ranges, and the spending and partner tabs hold only entries, no totals, so this doesn't apply today. Keep it in mind if a fixed-range total is ever added to a data tab.
+- A column that relies on a formula **copied down row by row** (e.g. Parent Category in H, if it isn't an `ARRAYFORMULA` or whole-column formula) won't have it in the added row. Adding rows by hand has the same effect. Checked by the owner (2026-11-23): after adding rows by hand, the existing formulas still worked, so this doesn't apply to the current sheet.
 - The service account needs Editor (it already has it) to change the grid.
