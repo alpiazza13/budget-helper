@@ -23,4 +23,7 @@ But the budget inbox is a dedicated mailbox: mail lands there because it may mat
 - Nothing that reaches the inbox is silently dropped; the price is a few non-budget emails (account notices, newsletters) to dismiss.
 - More raw email is stored and, from 5b, sent to the AI (redacted). Still well under $1/month at this volume (DESIGN §14). Raw emails remain sensitive data (N2) and are only visible to allowlisted users.
 - The first sync after `sync:init --since` stores every non-trashed email received since that date.
+- **Account-security mail** sent to the inbox (Google sign-in alerts, "app was granted access", verification codes, password-reset links) is now stored too. Owner decision: it is stored and shown so it can be dismissed, but **never sent to the AI**. In 5b, known account-security senders are excluded from the fallback, and redaction is extended to URLs and short numeric codes.
+- **Known senders keep parser-only amounts** (CLAUDE.md rule 4, owner decision): an `unparsed` email with a `parserId` (a known sender whose format drifted) gets an AI description and category only, with no amount or date, plus `needs_review` saying the parser needs updating.
+- **Forwards from unknown addresses**: a card alert forwarded by anyone but the owner reaches the parsers now, so it gets `needs_review` (like Venmo).
 - Stage 5b must handle a wide variety of unparsed emails gracefully (no suggestion is a valid outcome).
