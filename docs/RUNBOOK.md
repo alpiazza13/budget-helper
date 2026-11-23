@@ -8,6 +8,10 @@
 | `SchemaVersionError: … run pnpm migrate` | code expects a newer item shape than the table holds | `pnpm migrate --dry-run`, then `pnpm migrate` (with `--env` for prod). See ADR-0015. |
 | `pnpm migrate` says another run holds `lock#migrate` | a crashed migration run (lease lasts 15 min) | Wait, or `pnpm meta:unlock migrate` if no run is active; then re-run (migrations are idempotent). |
 | Publish fails `schema_mismatch` | A header in A–F of the tab was renamed or moved | Restore the header, or update the tab registry in `packages/domain/src/tabs.ts` (+ ADR if meaningful) and redeploy; then **Retry**. |
+| Sheets error `HTTP 403 PERMISSION_DENIED` | the spreadsheet isn't shared with the service account, or the wrong `BUDGET_SPREADSHEET_ID` | Share the spreadsheet with the service account's email as Editor (SETUP §2.7); check the ID. |
+| Sheets error `HTTP 404 NOT_FOUND` / `400 INVALID_ARGUMENT` on a range | wrong spreadsheet ID, or a `TAB_*_TITLE` that doesn't match the tab's title exactly | Fix `.env` / SSM; titles are case- and space-sensitive. Errors never print the title, so compare by hand. |
+| Publish fails with `RowNotEmptyError` | the "next row" (after the last date in column A) has content in B–F, e.g. a row typed without a date | Fill in or clear that row in the sheet, then **Retry**. |
+| `pnpm test:live` says the spreadsheet is not the dev copy | `BUDGET_SPREADSHEET_ID` points at a spreadsheet whose title lacks `(dev)` | Point `.env` at the dev copy (SETUP §1). Never run live tests against the real Budget. |
 | Publish fails `row_moved` | Reimbursement target row was edited, moved, or deleted after the suggestion was made | Open the suggestion, pick the row again from candidates, approve. |
 | Publish failed midway | crash/timeout between operations | Click **Retry**: completed ops are skipped; an append in `writing` state is checked for before re-writing. |
 | Duplicate row in the sheet | manual entry plus approval, or retry before the idempotency check existed | Delete the duplicate row in the sheet; consider rejecting `possible_duplicate` suggestions by default. |

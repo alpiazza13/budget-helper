@@ -62,6 +62,7 @@ pnpm sync:watch             # sync every 15 min in the foreground
 | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `pnpm typecheck` / `pnpm lint` / `pnpm test`              | the gate every change must pass (`lint` = ESLint incl. dependency boundaries + `prettier --check`)                      |
 | `pnpm test:watch`                                         | Vitest watch mode                                                                                                       |
+| `LIVE_TESTS=1 pnpm test:live`                             | live Google tests (see [Live Google tests](#live-google-tests)); never part of `pnpm test` or CI                        |
 | `pnpm build` / `pnpm format`                              | `tsc -b` all packages / Prettier write (Markdown is formatted by hand)                                                  |
 | `pnpm config:check [--env <file>]`                        | report which config keys are set / missing / invalid, without printing values. Run this first for any config problem   |
 | `pnpm hooks:install`                                      | install the lefthook git hooks                                                                                          |
@@ -82,6 +83,13 @@ pnpm sync:watch             # sync every 15 min in the foreground
 | `pnpm secrets:gitleaks`                                   | regenerate private gitleaks rules after changing `.env`                                                                 |
 
 Commands for later stages (sync, rules, e2e, eval, openapi) appear as those stages land. For the data commands (`db:*`, `migrate`, `users:*`, `meta:unlock`) and how tests use DynamoDB Local, see [Local database](#local-database).
+
+## Live Google tests
+`LIVE_TESTS=1 pnpm test:live` (or `LIVE_TESTS=1` in `.env`) runs `packages/*/src/**/*.live.test.ts` against the real APIs, using the repo's `.env` only (there's no `--env`). It takes about 10 s. Run it after changing a Google adapter, after Google setup (SETUP §2), or when you suspect Google changed something.
+- **Sheets**: aborts unless the spreadsheet title contains `(dev)`. It creates a throwaway tab `bh-live-<id>` in the dev copy, writes and reads test rows there, and deletes the tab at the end. The real tabs are only read (header check, category vocabulary). If a run is killed midway, delete the leftover `bh-live-…` tab by hand.
+- **Gmail**: read-only against the budget inbox (history, the fallback query, decoding the newest few ingest messages, Trash included). Nothing is trashed: trashing is forced off.
+- Output shows pass/fail only: no email content, sheet values or tab titles.
+- Needs `GMAIL_*`, `BUDGET_SPREADSHEET_ID`, `TAB_*_TITLE` and the service-account key file (`pnpm config:check`).
 
 ## Git hooks and secret scanning
 - **pre-commit**: gitleaks scans the staged changes, then `pnpm typecheck` runs (incremental, about a second; it checks the whole working tree, so unstaged type errors also block the commit), then lint-staged runs Prettier on staged files. Lint and tests stay in CI and the `pnpm typecheck && pnpm lint && pnpm test` gate.

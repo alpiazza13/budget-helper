@@ -89,9 +89,12 @@ The rule is enforced by tooling ([ADR-0013](adr/0013-toolchain.md)): `eslint.bou
 
 ### Ports
 ```ts
-interface MailPort      { listNewMessageIds(cursor): Promise<{ids, nextCursor}>; getMessage(id): Promise<RawMessage>; trash(id): Promise<void> }
-interface SheetPort     { readHeader(tab): Promise<string[]>; readRows(tab, range): Promise<Row[]>; findNextEmptyRow(tab): Promise<number>;
-                          writeRow(tab, rowNumber, values): Promise<void>; writeCell(tab, a1, value): Promise<void> }
+interface MailPort      { currentHistoryId(): Promise<string>;
+                          listNewMessageIds({historyId, fallbackSince}): Promise<{ids, nextHistoryId, usedFallback}>;
+                          getMessage(id): Promise<FetchedMessage | undefined>; trash(id): Promise<'trashed'|'disabled'|'not_found'> }
+interface SheetPort     { readHeader(tab): Promise<string[]>; readRows(tab, {fromRow, toRow}): Promise<{rowNumber, result}[]>;
+                          findNextEmptyRow(tab): Promise<number>; writeRow(tab, rowNumber, row): Promise<void>;
+                          writeCell(tab, rowNumber, column A–F, value): Promise<void>; readCategoryVocab(tab): Promise<string[]> }
 interface SuggesterPort { enrichPurchase(input): Promise<PurchaseEnrichment>; extractCalcio(input): Promise<CalcioExtraction>;
                           fallbackExtract(input): Promise<FallbackExtraction> }
 interface BlobPort      { put(key, body: Uint8Array | string): Promise<void>; get(key): Promise<Uint8Array | undefined> }
@@ -101,6 +104,10 @@ interface Clock         { now(): Date }
 // + repositories: UsersRepo, EmailsRepo, SuggestionsRepo, InteractionsRepo, MemoryRepo, RulesRepo, MetaRepo
 ```
 Persistence ports live in `packages/app-services/src/ports/persistence.ts`, with the shared `VersionConflictError` and `AlreadyExistsError`. `BlobPort` uses `Uint8Array`, not Node's `Buffer`, because app-services does no I/O. `get` returns `undefined` for a missing key.
+
+Google ports live in `packages/app-services/src/ports/google.ts`, with `GoogleApiError` (`api`, `operation`, HTTP `status`, short `reason` code such as `PERMISSION_DENIED` or `invalid_grant`), `SchemaMismatchError` and `RowNotEmptyError`. The adapters (`packages/adapters/src/google/`) use the official per-API clients, and every call goes through `callGoogle`, which drops Google's message and the request, so errors never carry a tab title or a row ([ADR-0016](adr/0016-google-clients-and-raw-mime.md)):
+- **Gmail** (`GmailAdapter`, OAuth refresh token): `history.list` pages from the stored history ID (`messageAdded` only, drafts skipped). On a 404 on the first page (history expired) it reads the current history ID **first**, then lists the ingest query `{from:<INGEST_SENDERS and SELF_EMAILS>} after:<epoch seconds>` (Trash excluded), oldest first. `getMessage` fetches `format=raw` and decodes it with `postal-mime` exactly like `pnpm fixtures:scrub`, and returns `undefined` for a deleted message. `trash` moves one message and makes no request when `GMAIL_TRASH_ENABLED=false`.
+- **Sheets** (`SheetsAdapter`, service account): tab titles from config, always quoted in A1 notation. `writeRow` and `writeCell` check the header first (cached per adapter instance once it matched) and only accept rows ≥ 2 and columns A–F. `writeRow` also refuses a row that already has content in A–F (`RowNotEmptyError`) and checks that Sheets reports one updated row. `findNextEmptyRow` uses the last non-empty cell of column A. `readCategoryVocab` returns the distinct Category values of the last 500 rows, most used first.
 
 ## 3. Tab registry (code)
 
@@ -132,9 +139,9 @@ export const TABS = {
 
 **Conversions** (`packages/domain/src/tabs.ts`, pure; the Sheets adapter is the only caller):
 - `rowToSheetValues(tabKey, row)` → exactly six A–F values. The date is tab-formatted text (Sheets parses it as a real date; this relies on the spreadsheet's locale being US). Price and duration are real numbers (`centsToSheetNumber`), so `SUM` totals include them. Text cells get a leading apostrophe, which Sheets stores as "plain text" rather than as part of the value, so `USER_ENTERED` never turns a description into a formula (`=…` from an email) or reinterprets `3/4`, `Mar 5` or `1-1`. A blank period is an empty cell.
-- `sheetValuesToRow(tabKey, values, formatted)` → `{ ok: true, row } | { ok: false, reason }`; never throws, and `reason` never contains cell contents. The adapter reads the range **twice** and passes both renders, because neither works for every column:
-  - `values` (`valueRenderOption=UNFORMATTED_VALUE`) supplies date, price and duration, so a price format that hides cents can't lose them. Dates come back as serials (or text with `dateTimeRenderOption=FORMATTED_STRING`). Formatted strings (`$12.34`, `11/20/2026`, `11/20/26`) are accepted too.
-  - `formatted` (`FORMATTED_VALUE`) supplies the text columns, because Sheets turns hand-typed text such as a weekly period `11/17` into a date whose unformatted value is a serial number.
+- `sheetValuesToRow(tabKey, values, formatted)` → `{ ok: true, row } | { ok: false, reason }`; never throws, and `reason` never contains cell contents. It needs two renders of each row, because neither works for every column. The adapter gets both from **one** `spreadsheets.get` with grid data (`effectiveValue` and `formattedValue` per cell), so they come from the same snapshot:
+  - `values` (the unformatted value) supplies date, price and duration, so a price format that hides cents can't lose them. Dates come back as serials. Formatted strings (`$12.34`, `11/20/2026`, `11/20/26`) are accepted too.
+  - `formatted` (the displayed text) supplies the text columns, because Sheets turns hand-typed text such as a weekly period `11/17` into a date whose unformatted value is a serial number.
   - Short rows are padded (the API omits trailing empty cells).
 - `headersMatch(tabKey, row1)`: exact comparison of A–F; columns after F are ignored.
 
@@ -257,6 +264,8 @@ sequenceDiagram
 ```
 Each message is processed independently. A failure on one is recorded (`disposition=unparsed`, warning `processing_error`) and does not block the others. The cursor only advances past messages that were stored.
 
+On the 404 fallback, `messages.list` excludes Trash: processed mail is in Trash, and mail trashed by hand before the app existed must not come back as suggestions. Pass `fallbackSince` = last success minus a margin (say a day); messages already stored are skipped.
+
 ### 6.3 Approve / publish
 1. Conditional update: `status=pending AND version=:v` → `status=publishing`, `version+1`, operations replaced by the edited ones (validated against the tab schemas). Write an `approve` Interaction with before/after.
 2. Acquire `lock#sheet:<tab>` for each tab touched.
@@ -298,10 +307,12 @@ All config is read once by `packages/adapters/src/config.ts`, validated with zod
 |---|---|---|
 | Domain | Vitest, run twice with host `TZ=Pacific/Kiritimati` (UTC+14) and `TZ=Australia/Lord_Howe` (half-hour DST), so any use of host-local time fails | parsers (golden tests on scrubbed fixtures, loaded with `import.meta.glob` since the domain does no file I/O; edge cases on synthetic messages), routing, dedupe keys, candidate ranking, money/date utils, tab row formatting |
 | App services | Vitest + in-memory fakes of all ports | sync idempotency, cursor fallback, publish resume, trash rules, version conflicts |
-| Adapters | Vitest + DynamoDB Local; Sheets/Gmail with recorded responses; optional live tests against the dev sheet behind `LIVE_TESTS=1` | repo behavior, sheet header/next-row/append/adjust |
+| Adapters | Vitest + DynamoDB Local; Gmail/Sheets through the real client libraries over a fake `fetch` with synthetic responses in Google's shapes (`google/fake-google.ts`); live tests (`*.live.test.ts`, `pnpm test:live`, `LIVE_TESTS=1`) | repo behavior; history paging and fallback, MIME decoding, trash guard; sheet header/next-row/write/read, no values in errors |
 | API | Vitest calling `app.request()` (Hono) | authz matrix, CSRF, validation, error codes |
 | Web | Vitest + React Testing Library + MSW | components, forms, optimistic updates |
 | E2E | Playwright against the local stack with fake Gmail/Sheets/Suggester | sign-in (test-mode auth bypass, only allowed when `NODE_ENV=test`), approve, edit, reject, reimbursement |
 | AI eval | `pnpm eval` | runs the suggester over scrubbed fixtures + the approval history; reports field-level agreement. Not part of CI (costs money). |
+
+**Live Google tests** run only via `pnpm test:live`, never in `pnpm test` or CI, and refuse to start unless `LIVE_TESTS=1`. They read the repo's `.env` only, never `--env` or `.env.prod-local`. The Sheets tests abort unless the spreadsheet's title contains `(dev)`, write only to a throwaway `bh-live-<ulid>` tab that they delete afterwards, and only read the real tabs (header check). The Gmail tests are read-only, with trashing forced off. Assertions compare booleans, counts and synthetic values, so no email or sheet content is printed.
 
 **DynamoDB integration tests** (`packages/adapters/src/dynamo/testing.ts`) run against `DYNAMODB_TEST_ENDPOINT` (default `http://localhost:8000`, must be localhost), with dummy credentials and never `.env`. Each test file creates its own tables under a random `bhtest-<ulid>-` prefix and drops them afterwards, so `bh-dev-` data is never touched. If DynamoDB Local isn't running, `pnpm test` skips them and prints one notice. CI runs DynamoDB Local as a service container with `DYNAMODB_TESTS=required`, where an unreachable endpoint fails the run.
