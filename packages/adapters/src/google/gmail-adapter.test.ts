@@ -184,6 +184,18 @@ describe('GmailAdapter', () => {
       );
     });
 
+    it('lists the ingest query since a date (sync:init --since), "now" read before listing', async () => {
+      const since = new Date('2026-11-01T04:00:00.000Z');
+      const { gmail, calls } = adapter([
+        profile('1'),
+        profile('7000'),
+        { path: /\/messages\?/, body: { messages: [{ id: 'b' }, { id: 'a' }] } },
+      ]);
+      expect(await gmail.listMessageIdsSince(since)).toEqual({ ids: ['a', 'b'], nextHistoryId: '7000' });
+      expect(calls.map((c) => c.url.pathname.split('/').pop())).toEqual(['profile', 'profile', 'messages']);
+      expect(calls[2]?.url.searchParams.get('q')).toMatch(new RegExp(` after:${since.getTime() / 1000}$`));
+    });
+
     it('treats a 404 on a later history page as an error, not an expired cursor', async () => {
       const { gmail } = adapter([
         profile('1'),

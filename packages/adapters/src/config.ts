@@ -377,3 +377,27 @@ export type SheetsConfig = z.infer<typeof SheetsConfigSchema>;
 export function loadSheetsConfig(env: RawEnv): SheetsConfig {
   return loadSubset(SheetsConfigSchema, SHEETS_CONFIG_KEYS, env);
 }
+
+/**
+ * What `pnpm sync` / `sync:init` need: data, Gmail, Sheets (the duplicate check reads the tabs), identity and routing,
+ * and the suggester choice. Not the login keys (Stage 6a). `BEDROCK_*` join when the Bedrock suggester does (5b).
+ */
+export const SYNC_CONFIG_KEYS = [
+  ...DATA_CONFIG_KEYS,
+  ...GMAIL_CONFIG_KEYS,
+  ...SHEETS_CONFIG_KEYS,
+  'SELF_NAMES',
+  'PARTNER_NAMES',
+  'VENMO_DIRECT_OWNER',
+  'AUTO_TRASH_IGNORED',
+  'CALCIO_SUBJECT_REGEX',
+  'CARD_ROUTES',
+  'SUGGESTER',
+] as const satisfies readonly ConfigKey[];
+export const SyncConfigSchema = subsetSchema(SYNC_CONFIG_KEYS);
+export type SyncConfig = z.infer<typeof SyncConfigSchema>;
+
+/** Like `loadConfig`, for `SYNC_CONFIG_KEYS` only. */
+export function loadSyncConfig(env: RawEnv): SyncConfig {
+  return loadSubset(SyncConfigSchema, SYNC_CONFIG_KEYS, env);
+}
