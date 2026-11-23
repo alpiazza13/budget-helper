@@ -12,6 +12,7 @@ import type { sheets_v4 } from '@googleapis/sheets';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadSheetsConfig, type SheetsConfig } from '../config.js';
 import { newId } from '../ids.js';
+import { callGoogle } from './errors.js';
 import { liveEnv, repoPath } from './live-env.js';
 import { readServiceAccountKeyFile } from './service-account.js';
 import { a1, createSheetsClient, SheetsAdapter } from './sheets-adapter.js';
@@ -34,23 +35,35 @@ const scratchAdapter = () =>
     titles: { spending: scratch, partner_spending: scratch, calcio: scratch },
   });
 
-/** Test-only raw access to the scratch tab (bypasses the adapter on purpose, e.g. to "type by hand"). */
+/*
+ * Test-only raw access to the scratch tab (bypasses the adapter on purpose, e.g. to "type by hand"). Every direct
+ * client call goes through callGoogle too, so a failure can't print the spreadsheet ID or a request (ADR-0016).
+ */
 async function put(range: string, values: unknown[][], valueInputOption: 'RAW' | 'USER_ENTERED') {
-  await client.spreadsheets.values.update({
-    spreadsheetId,
-    range: a1(scratch, range),
-    valueInputOption,
-    requestBody: { values },
-  });
+  await callGoogle('sheets', 'live.put', () =>
+    client.spreadsheets.values.update({
+      spreadsheetId,
+      range: a1(scratch, range),
+      valueInputOption,
+      requestBody: { values },
+    }),
+  );
 }
 async function getUnformatted(range: string): Promise<unknown[][]> {
-  const res = await client.spreadsheets.values.get({
-    spreadsheetId,
-    range: a1(scratch, range),
-    valueRenderOption: 'UNFORMATTED_VALUE',
-    dateTimeRenderOption: 'SERIAL_NUMBER',
-  });
+  const res = await callGoogle('sheets', 'live.get', () =>
+    client.spreadsheets.values.get({
+      spreadsheetId,
+      range: a1(scratch, range),
+      valueRenderOption: 'UNFORMATTED_VALUE',
+      dateTimeRenderOption: 'SERIAL_NUMBER',
+    }),
+  );
   return res.data.values ?? [];
+}
+async function batchUpdate(operation: string, requests: sheets_v4.Schema$Request[]) {
+  return callGoogle('sheets', `live.${operation}`, () =>
+    client.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests } }),
+  );
 }
 
 beforeAll(async () => {
@@ -58,26 +71,22 @@ beforeAll(async () => {
   spreadsheetId = config.BUDGET_SPREADSHEET_ID;
   client = createSheetsClient(readServiceAccountKeyFile(repoPath(config.GOOGLE_SERVICE_ACCOUNT_KEY_FILE)));
 
-  const meta = await client.spreadsheets.get({ spreadsheetId, fields: 'properties.title' });
+  const meta = await callGoogle('sheets', 'live.title', () =>
+    client.spreadsheets.get({ spreadsheetId, fields: 'properties.title' }),
+  );
   if (!meta.data.properties?.title?.includes('(dev)')) {
     throw new Error(
       'BUDGET_SPREADSHEET_ID is not the dev copy (its title has no "(dev)"): refusing to run live tests.',
     );
   }
-  const added = await client.spreadsheets.batchUpdate({
-    spreadsheetId,
-    requestBody: { requests: [{ addSheet: { properties: { title: scratch } } }] },
-  });
+  const added = await batchUpdate('addSheet', [{ addSheet: { properties: { title: scratch } } }]);
   scratchSheetId = added.data.replies?.[0]?.addSheet?.properties?.sheetId ?? undefined;
   await put('A1:F1', [[...TABS.spending.headers]], 'RAW');
 }, 60_000);
 
 afterAll(async () => {
   if (scratchSheetId === undefined) return;
-  await client.spreadsheets.batchUpdate({
-    spreadsheetId,
-    requestBody: { requests: [{ deleteSheet: { sheetId: scratchSheetId } }] },
-  });
+  await batchUpdate('deleteSheet', [{ deleteSheet: { sheetId: scratchSheetId } }]);
 }, 60_000);
 
 describe('Sheets adapter, live (dev spreadsheet)', () => {
@@ -143,11 +152,33 @@ describe('Sheets adapter, live (dev spreadsheet)', () => {
   it('refuses to write once the header no longer matches', async () => {
     await put('F1', [['period']], 'RAW');
     try {
-      await expect(scratchAdapter().writeCell('spending', 5, 'A', '11/23/2026')).rejects.toBeInstanceOf(
-        SchemaMismatchError,
-      );
+      await expect(scratchAdapter().writeCell('spending', 2, 'E', 9)).rejects.toBeInstanceOf(SchemaMismatchError);
     } finally {
       await put('F1', [['Period']], 'RAW');
     }
+  });
+
+  it('appends into a full tab: the next row is just past the grid', async () => {
+    const sheets = scratchAdapter();
+    const next = await sheets.findNextEmptyRow('spending');
+    // Shrink the tab so its last grid row is the last data row, like a sheet with no spare rows.
+    await batchUpdate('resize', [
+      {
+        updateSheetProperties: {
+          properties: { sheetId: scratchSheetId ?? 0, gridProperties: { rowCount: next - 1 } },
+          fields: 'gridProperties.rowCount',
+        },
+      },
+    ]);
+    const row: SpendingRow = {
+      date: '2026-11-23',
+      description: 'Past grid',
+      category: 'c',
+      method: 'm',
+      priceCents: 5,
+    };
+    await sheets.writeRow('spending', next, row);
+    const [read] = await sheets.readRows('spending', { fromRow: next, toRow: next });
+    expect(read).toEqual({ rowNumber: next, result: { ok: true, row } });
   });
 });

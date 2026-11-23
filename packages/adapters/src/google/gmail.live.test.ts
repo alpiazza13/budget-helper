@@ -8,6 +8,7 @@ import type { gmail_v1 } from '@googleapis/gmail';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { loadGmailConfig, type GmailConfig } from '../config.js';
 import { createGmailClient, GmailAdapter, ingestQuery } from './gmail-adapter.js';
+import { callGoogle } from './errors.js';
 import { liveEnv } from './live-env.js';
 
 const DAY_MS = 86_400_000;
@@ -38,12 +39,10 @@ describe('Gmail adapter, live (budget inbox, read-only)', () => {
 
   it('decodes real ingest messages (the newest few, Trash included) into valid DecodedMessages', async () => {
     // Processed alerts are trashed by hand today, so the inbox itself may hold none: look in Trash too (read-only).
-    const res = await client.users.messages.list({
-      userId: 'me',
-      q: ingestQuery(config),
-      includeSpamTrash: true,
-      maxResults: 5,
-    });
+    // Through callGoogle: a raw client error would print `q`, which holds the real sender/self addresses.
+    const res = await callGoogle('gmail', 'live.list', () =>
+      client.users.messages.list({ userId: 'me', q: ingestQuery(config), includeSpamTrash: true, maxResults: 5 }),
+    );
     const ids = (res.data.messages ?? []).flatMap((m) => (m.id ? [m.id] : []));
     expect(ids.length).toBeGreaterThan(0);
     for (const id of ids) {
