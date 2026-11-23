@@ -87,5 +87,9 @@ describe('AppliedMigration', () => {
     expect(AppliedMigration.safeParse({ id: '0001-backfill-to', appliedAt: AT }).success).toBe(true);
     expect(AppliedMigration.safeParse({ id: '1-x', appliedAt: AT }).success).toBe(false);
     expect(AppliedMigration.safeParse({ id: '0001_X', appliedAt: AT }).success).toBe(false);
+    // Same rule as file names: single hyphens between words, no leading/trailing hyphen.
+    for (const id of ['0001--x', '0001-x-', '0001-', '0001-a--b']) {
+      expect(AppliedMigration.safeParse({ id, appliedAt: AT }).success).toBe(false);
+    }
   });
 });

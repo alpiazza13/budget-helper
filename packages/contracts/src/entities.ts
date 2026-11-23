@@ -132,13 +132,21 @@ export const VocabCache = z.strictObject({
 export type VocabCache = z.infer<typeof VocabCache>;
 
 /**
+ * A migration id: `NNNN-kebab-name`, the migration's file name without `.ts` (`0001-suggestion-source`). Words are
+ * lowercase letters/digits separated by single hyphens. The one rule for both file names (scripts/lib/migrations.ts)
+ * and stored records, so they can't disagree. Part of the frozen record below: never make it stricter.
+ */
+export const MigrationId = z.string().regex(/^\d{4}-[a-z0-9]+(?:-[a-z0-9]+)*$/, 'must be NNNN-kebab-name');
+export type MigrationId = z.infer<typeof MigrationId>;
+
+/**
  * A data migration recorded as applied (`Meta` item `migration#<id>`).
  * FROZEN (ADR-0015): `pnpm migrate` must read these records before any migration can run, so neither this shape nor
  * the primitives it uses (`IsoDateTime`) may change in a way that rejects records already stored. If a primitive must
  * change, give `appliedAt` its own inline schema first.
  */
 export const AppliedMigration = z.strictObject({
-  id: z.string().regex(/^\d{4}-[a-z0-9-]+$/, 'must be NNNN-kebab-name'),
+  id: MigrationId,
   appliedAt: IsoDateTime,
 });
 export type AppliedMigration = z.infer<typeof AppliedMigration>;

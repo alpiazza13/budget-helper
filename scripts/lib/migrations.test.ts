@@ -32,10 +32,13 @@ describe('discoverMigrations / loadMigration', () => {
     expect(await discoverMigrations(join(dir, 'nope'))).toEqual([]);
   });
 
-  it.each([['1-short.ts'], ['0001_Bad.ts'], ['0001-.ts'], ['helper.ts']])('rejects a misnamed %s', async (name) => {
-    await writeFile(join(dir, name), '');
-    await expect(discoverMigrations(dir)).rejects.toThrow(/NNNN-kebab-name/);
-  });
+  it.each([['1-short.ts'], ['0001_Bad.ts'], ['0001-.ts'], ['0001--x.ts'], ['helper.ts']])(
+    'rejects a misnamed %s',
+    async (name) => {
+      await writeFile(join(dir, name), '');
+      await expect(discoverMigrations(dir)).rejects.toThrow(/NNNN-kebab-name/);
+    },
+  );
 
   it('rejects two migrations with the same number', async () => {
     await writeFile(join(dir, '0001-a.ts'), '');

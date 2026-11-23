@@ -8,6 +8,7 @@
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { MigrationId } from '@budget-helper/contracts';
 import type { Clock, Lease, LockPort, MetaRepo } from '@budget-helper/app-services';
 import type { DynamoContext, Repos } from '@budget-helper/adapters';
 
@@ -34,9 +35,10 @@ export interface MigrationFile {
   path: string;
 }
 
-const FILE = /^(\d{4})-([a-z0-9]+(?:-[a-z0-9]+)*)\.ts$/;
-
-/** Migration files in `dir`, sorted by id. Rejects misnamed `.ts` files and duplicate numbers. */
+/**
+ * Migration files in `dir`, sorted by id. A file's id is its name without `.ts` and must pass the same `MigrationId`
+ * rule as the stored record, so every file can be recorded. Rejects misnamed `.ts` files and duplicate numbers.
+ */
 export async function discoverMigrations(dir: string): Promise<MigrationFile[]> {
   let names: string[];
   try {
@@ -49,12 +51,15 @@ export async function discoverMigrations(dir: string): Promise<MigrationFile[]> 
   const numbers = new Map<string, string>();
   for (const name of names.sort()) {
     if (!name.endsWith('.ts') || name.endsWith('.test.ts')) continue;
-    const m = FILE.exec(name);
-    if (!m?.[1]) throw new Error(`${name}: migration files must be named NNNN-kebab-name.ts`);
-    const other = numbers.get(m[1]);
-    if (other) throw new Error(`${name} and ${other} share the number ${m[1]}`);
-    numbers.set(m[1], name);
-    files.push({ id: name.slice(0, -'.ts'.length), path: join(dir, name) });
+    const id = name.slice(0, -'.ts'.length);
+    if (!MigrationId.safeParse(id).success) {
+      throw new Error(`${name}: migration files must be named NNNN-kebab-name.ts`);
+    }
+    const number = id.slice(0, 4);
+    const other = numbers.get(number);
+    if (other) throw new Error(`${name} and ${other} share the number ${number}`);
+    numbers.set(number, name);
+    files.push({ id, path: join(dir, name) });
   }
   return files;
 }
