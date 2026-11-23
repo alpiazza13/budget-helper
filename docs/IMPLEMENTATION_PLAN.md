@@ -64,7 +64,7 @@ Stages 0–8 run **entirely locally**. AWS starts in Stage 9.
 
 *Done; notes for later stages:* The OAuth app is *In production* and the token was re-issued (SETUP §2.5 records what publishing needed: a homepage and privacy policy, now on GitHub Pages). Official per-API Google clients behind `callGoogle`, which makes errors value-free; messages are fetched `format=raw` and decoded with the fixtures' `postal-mime` ([ADR-0016](adr/0016-google-clients-and-raw-mime.md)). Rows are read in one grid-data request carrying both renders, instead of two reads. `writeRow` also refuses a non-empty target row, and adds blank rows to a full tab (owner decision, [ADR-0017](adr/0017-grow-full-tabs.md); found by the live test: Sheets refuses to read or write past the grid). Live tests (`pnpm test:live`) passed against the dev copy and the inbox, confirming both Stage 1 assumptions; a made-up Gmail ID like `ffff…` gets a 400, not a 404. For Stage 5a:
 - `pnpm sync:init --from-now` = `MailPort.currentHistoryId()`.
-- `listNewMessageIds` returns every added message, not just ingest senders, so the ingest filter still applies. On a fallback, pass `fallbackSince` = last success minus a margin; the fallback excludes Trash.
+- `listNewMessageIds` returns every added message, not just ingest senders. (Stage 5a ended up storing them all, ADR-0018.) On a fallback, pass `fallbackSince` = last success minus a margin; the fallback excludes Trash.
 - `trash` returns `'disabled'` when `GMAIL_TRASH_ENABLED=false`: log `would trash <id>`.
 - Catch `GoogleApiError` with `reason: 'invalid_grant'` to point at RUNBOOK (re-authorize). `WrongMailboxError` (the token isn't for `GMAIL_ACCOUNT`) must stop the run without advancing the cursor.
 
@@ -80,7 +80,7 @@ Three PRs. Together they reach the original goal: `pnpm sync` against the real i
 - `SuggesterPort` + `FakeSuggester` (deterministic, for tests and offline dev).
 - `SyncService` per ARCHITECTURE §6.2; `pnpm sync` CLI prints a run summary; `pnpm sync:watch` repeats every 15 min; `pnpm sync:init --from-now` sets the starting cursor (also used at cut-over, Stage 8).
 
-**Prerequisites**: Stages 3–4 merged; `GMAIL_REFRESH_TOKEN` valid (re-run `pnpm gmail:authorize` after moving the OAuth app to production, Stage 4); `INGEST_SENDERS` in `.env` includes Target's sender; DynamoDB Local running.
+**Prerequisites**: Stages 3–4 merged; `GMAIL_REFRESH_TOKEN` valid (re-run `pnpm gmail:authorize` after moving the OAuth app to production, Stage 4); ~~`INGEST_SENDERS` in `.env` includes Target's sender~~ (no longer needed: ADR-0018); DynamoDB Local running.
 
 **Done when**: `pnpm sync` with `SUGGESTER=fake` against the real inbox (trash disabled) stores emails and creates pending suggestions with correct amounts, dates, tabs and methods; re-running creates no duplicates; both copies of a self↔partner transfer end up on one suggestion (test).
 
