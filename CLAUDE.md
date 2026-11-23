@@ -8,7 +8,7 @@ Read [docs/DESIGN.md](docs/DESIGN.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTU
 3. **Never write to the real spreadsheet or trash real email from tests or local dev.** Local dev uses the dev spreadsheet and `GMAIL_TRASH_ENABLED=false`. Live tests run only with `LIVE_TESTS=1` and only against the dev sheet.
 4. **Amounts are never produced by the LLM** for known senders. Parsers extract facts; the LLM fills judgment fields only.
 5. **Money is integer cents** internally. Dates are local `YYYY-MM-DD` in `America/New_York`.
-6. **Sheet writes touch columns A–F only**, with a header check first. Never use `values.append`.
+6. **Sheet writes touch columns A–F only**, with a header check first. Never use `values.append`. The one structural change allowed: adding blank rows at the bottom of a full tab so the next row exists ([ADR-0017](docs/adr/0017-grow-full-tabs.md)).
 7. Respect the dependency rule: `domain` has no I/O and imports only `contracts`.
 8. Don't log email bodies, prompts, completions, descriptions or partner identifiers.
 9. You may read `.env` when debugging, but run `pnpm config:check` first. Never copy real `.env` values into tracked files or commit messages, and never print secrets (tokens, client secrets, the JWT secret, keys) in output. Don't open `secrets/`.

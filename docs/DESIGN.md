@@ -206,7 +206,7 @@ pending ──approve──▶ publishing ──ok──▶ published
 - **Per-tab lock** (a DynamoDB lease item) serializes appends so two approvals can't claim the same "next row".
 - **Header check** before every write: row 1, columns A–F must exactly equal the tab registry's headers, or the publish fails with `schema_mismatch`. A match is cached for one invocation (one Sheets adapter instance); a mismatch is never cached.
 - Values are written with `valueInputOption=USER_ENTERED` as real numbers and dates. A text price would be skipped by the sheet's `SUM` total. Text cells (description, category, method, location, notes, period) are written with a leading apostrophe so Sheets keeps them as plain text: a merchant name from an email can never become a formula, and values like `3/4` aren't turned into dates.
-- The "next row" is found from the last non-empty cell in column A, never with `values.append`, because summary formulas sit to the right of the data.
+- The "next row" is found from the last non-empty cell in column A, never with `values.append`, because summary formulas sit to the right of the data. If the tab has no blank rows left, the app first adds the missing blank row at the bottom, as you would by hand ([ADR-0017](adr/0017-grow-full-tabs.md)).
 
 ## 11. Email trashing
 
@@ -274,4 +274,4 @@ pending ──approve──▶ publishing ──ok──▶ published
 ## 16. Decisions
 
 See [docs/adr](adr/). Summary:
-0002 serverless (no containers in prod) · 0003 DynamoDB · 0004 Zod + OpenAPI with Hono · 0005 poll Gmail history · 0006 deterministic parsers, then the AI · 0007 tab schemas in code · 0008 Google OIDC + allowlist + session cookie · 0009 private values outside git · 0010 message is the unit of processing · 0011 Vite SPA, not Next.js · 0012 Docker only for local dependencies · 0013 toolchain (Node 24, pnpm 12, TypeScript 6, lefthook, pinned gitleaks) · 0014 decoded, scrubbed parser fixtures · 0015 strict schema versions, upgraded by migrations · 0016 official Google clients behind a value-free error wrapper, raw Gmail messages decoded like the fixtures.
+0002 serverless (no containers in prod) · 0003 DynamoDB · 0004 Zod + OpenAPI with Hono · 0005 poll Gmail history · 0006 deterministic parsers, then the AI · 0007 tab schemas in code · 0008 Google OIDC + allowlist + session cookie · 0009 private values outside git · 0010 message is the unit of processing · 0011 Vite SPA, not Next.js · 0012 Docker only for local dependencies · 0013 toolchain (Node 24, pnpm 12, TypeScript 6, lefthook, pinned gitleaks) · 0014 decoded, scrubbed parser fixtures · 0015 strict schema versions, upgraded by migrations · 0016 official Google clients behind a value-free error wrapper, raw Gmail messages decoded like the fixtures · 0017 appending to a full tab adds blank rows at the bottom first.
