@@ -25,6 +25,7 @@ import {
   buildParserRegistry,
   duplicateWarnings,
   enrichmentRequest,
+  parseMailbox,
   parseView,
   pendingEntries,
   planVenmo,
@@ -192,6 +193,8 @@ interface Processed {
   linkOwners: Map<string, Party>;
   /** Ids in `created` that an earlier, interrupted run already stored (not created again). */
   resumed: Set<string>;
+  /** Links actually added by this run (a re-run of an already-linked copy adds none). Set by `persist`. */
+  newLinks: number;
 }
 
 /** Per-run state: what this run created (the dedupe index lags writes) and cached lookups. */
@@ -386,22 +389,23 @@ export class SyncService {
       return;
     }
 
-    let view: MessageView;
+    let view: MessageView | undefined;
     try {
       view = unwrapForwarded(fetched.message);
     } catch (e) {
-      // Without a view the sender can't be checked, and non-allowlisted mail is never stored.
-      s.notIngested++;
       logger.warn('sync.message.unreadable', { messageId: id, error: describeError(e) });
-      return;
     }
-    if (!shouldIngest(view, this.settings.ingest)) {
+    // Unreadable (a bug, not data): fall back to the envelope sender, so a bank or Venmo email is stored as
+    // `unparsed` for review instead of being dropped, while other mail is still never stored.
+    const ingest = view ? shouldIngest(view, this.settings.ingest) : this.envelopeIngested(fetched.message.from);
+    if (!ingest) {
       s.notIngested++;
       return;
     }
 
     let processed: Processed;
     try {
+      if (!view) throw new Error('unreadable message');
       processed = await this.process(view, run);
     } catch (e) {
       if (isFatal(e)) throw e;
@@ -413,7 +417,14 @@ export class SyncService {
       }
       s.processingErrors++;
       logger.warn('sync.message.processing_error', { messageId: id, error: describeError(e) });
-      processed = { disposition: 'unparsed', created: [], linkTo: [], linkOwners: new Map(), resumed: new Set() };
+      processed = {
+        disposition: 'unparsed',
+        created: [],
+        linkTo: [],
+        linkOwners: new Map(),
+        resumed: new Set(),
+        newLinks: 0,
+      };
     }
 
     // A slow fetch or AI call may have outlasted the lease: never write without holding it (lost → run stops).
@@ -431,21 +442,34 @@ export class SyncService {
     s.stored++;
     s[processed.disposition]++;
     s.suggestionsCreated += processed.created.length - processed.resumed.size;
-    s.linked += processed.linkTo.length;
+    s.linked += processed.newLinks;
     logger.info('sync.message.stored', {
       messageId: id,
       disposition: processed.disposition,
       parserId: processed.parserId,
       suggestions: processed.created.length,
-      linked: processed.linkTo.length,
+      linked: processed.newLinks,
     });
     await this.trashIfDue(email, processed, run);
+  }
+
+  /** Whether the raw `From` is an ingest sender or the owner: the ingest check for a message that can't be unwrapped. */
+  private envelopeIngested(from: string): boolean {
+    const address = parseMailbox(from)?.address;
+    const { ingestSenders, selfEmails } = this.settings.ingest;
+    return address !== undefined && [...ingestSenders, ...selfEmails].some((a) => a.trim().toLowerCase() === address);
   }
 
   /** Parse and turn the events into new suggestions or links. Nothing is written here. */
   private async process(view: MessageView, run: RunState): Promise<Processed> {
     const result = parseView(view, this.registry);
-    const none = { created: [], linkTo: [], linkOwners: new Map<string, Party>(), resumed: new Set<string>() };
+    const none = {
+      created: [],
+      linkTo: [],
+      linkOwners: new Map<string, Party>(),
+      resumed: new Set<string>(),
+      newLinks: 0,
+    };
     if (result.kind === 'ignored') return { disposition: 'ignored', parserId: result.parserId, ...none };
     if (result.kind === 'unparsed') {
       // Stage 5b adds the AI fallback for these; until then they wait in "Needs attention".
@@ -476,7 +500,7 @@ export class SyncService {
       }
       created.push(await this.newSuggestion(event, id, view.id, run, dedupe.nearMiss));
     }
-    return { disposition: 'suggested', parserId: result.parserId, created, linkTo, linkOwners, resumed };
+    return { disposition: 'suggested', parserId: result.parserId, created, linkTo, linkOwners, resumed, newLinks: 0 };
   }
 
   /**
@@ -502,15 +526,20 @@ export class SyncService {
       const found = await retryable(() => this.deps.suggestions.findByDedupeKey(key));
       for (const s of found) if (!byId.has(s.id)) byId.set(s.id, s);
     }
-    const candidates = [...byId.values()].sort(
-      (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+    // Preference: a suggestion this copy is already on (a re-run), then the exact date, then ±1 day, oldest first.
+    const decided = [...byId.values()].map((s) => ({
+      s,
+      decision: venmoLinkDecision(s, messageId, plan.owner, identity),
+    }));
+    // keys = [exact, −1, +1], so the index ranks the date; `already_linked` outranks any date.
+    const rank = (d: (typeof decided)[number]) =>
+      (d.decision === 'already_linked' ? 0 : keys.length) + keys.indexOf(d.s.dedupeKey ?? '');
+    decided.sort(
+      (a, b) => rank(a) - rank(b) || a.s.createdAt.localeCompare(b.s.createdAt) || a.s.id.localeCompare(b.s.id),
     );
-    for (const c of candidates) {
-      if (venmoLinkDecision(c, messageId, plan.owner, identity) !== 'separate') {
-        return { target: { suggestion: c, owner: plan.owner }, nearMiss: false };
-      }
-    }
-    return { nearMiss: candidates.length > 0 };
+    const best = decided.find((d) => d.decision !== 'separate');
+    if (best) return { target: { suggestion: best.s, owner: plan.owner }, nearMiss: false };
+    return { nearMiss: decided.length > 0 };
   }
 
   private async newSuggestion(
@@ -637,6 +666,7 @@ export class SyncService {
     for (const target of processed.linkTo) {
       const owner = processed.linkOwners.get(target.id);
       if (owner === undefined) throw new Error('link without its owner');
+      if (!target.sourceMessageIds.includes(msg.id)) processed.newLinks++;
       const stored = await this.link(target, msg.id, owner);
       run.touched.set(stored.id, stored);
       linked.push(stored);

@@ -247,6 +247,34 @@ describe('SyncService.run', () => {
     expect(logger.lines).toContainEqual({ level: 'info', event: 'sync.would_trash', fields: { messageId: 'dir' } });
   });
 
+  it('prefers the exact-date transfer over one a day away', async () => {
+    // Two $20 partner→owner transfers on Nov 19 and Nov 20 (owner's copies first); the partner's Nov 20 copy must
+    // link to the Nov 20 suggestion, not the older Nov 19 one.
+    listing([
+      venmoFwd('a1', 'Partner Name paid you $20.00', 'Thu, Nov 19, 2026 at 8:00 PM'),
+      venmoFwd('a2', 'Partner Name paid you $20.00', 'Thu, Nov 20, 2026 at 8:00 PM'),
+      venmoDirect('p2', 'You paid First Last $20.00', NOON_NY),
+    ]);
+    await service().run();
+    const onA2 = all().find((s) => s.sourceMessageIds.includes('a2'));
+    expect(onA2?.sourceMessageIds).toEqual(['a2', 'p2']);
+  });
+
+  it('a re-run of an already-linked copy is not counted as a new link', async () => {
+    listing([
+      venmoFwd('fwd', 'You paid Partner Name $25.00', 'Thu, Nov 20, 2026 at 8:00 PM'),
+      venmoDirect('dir', 'First Last paid you $25.00', NOON_NY + hours(1)),
+    ]);
+    emails.failCreate = (e) => (e.messageId === 'dir' ? new Error('crash after the link') : undefined);
+    // The link was written but the email wasn't: counts only happen once a message is stored.
+    expect(await service().run()).toMatchObject({ linked: 0, notStored: 1 });
+    expect(all()[0]?.sourceMessageIds).toEqual(['fwd', 'dir']);
+    emails.failCreate = undefined;
+    expect(await service().run()).toMatchObject({ linked: 0, stored: 1, suggestionsCreated: 0 });
+    expect(all()[0]?.sourceMessageIds).toEqual(['fwd', 'dir']);
+    expect(emails.items.get('dir')?.suggestionIds).toEqual([all()[0]?.id]);
+  });
+
   it('a second same-amount transfer from the same account is separate, and flagged', async () => {
     listing([
       venmoFwd('a', 'You paid Partner Name $20.00', 'Thu, Nov 19, 2026 at 8:00 PM'),

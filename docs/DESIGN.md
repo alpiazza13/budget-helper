@@ -102,7 +102,7 @@ Exact formats (from captured, scrubbed samples) are in [PARSERS.md](PARSERS.md).
 - **Suggestion**: a proposed change to the budget, made of one or more **operations**. It links to one or more source messages (one Venmo transfer can arrive as two emails).
 - **Operation**:
   - `append{tabKey, row}`: add a row.
-  - `adjust{tabKey, rowRef{rowNumber, expected{date, description, priceCents}}, deltaCents}`: change an existing row's price (reimbursements). `expected` is a snapshot; the write is refused if the row no longer matches.
+  - `adjust{tabKey, rowRef?{rowNumber, expected{date, description, priceCents}}, deltaCents}`: change an existing row's price (reimbursements). `rowRef` is absent until the row is picked (§8); publishing refuses an adjust without one. `expected` is a snapshot; the write is refused if the row no longer matches.
 - **Interaction**: audit record of a user action on a suggestion (edit, approve, reject, retry) with before/after.
 - **Parsing rules**: owner-authored plain-English guidance for the AI, stored in the DB with versions. Every suggestion records the rules version it was generated with.
 - **Memory**: learned mappings from approvals, e.g. normalized merchant → past final rows, calcio team → venue.
