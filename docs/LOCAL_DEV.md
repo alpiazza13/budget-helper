@@ -60,7 +60,7 @@ Commands for later stages (sync, rules, e2e, eval, openapi) appear as those stag
 **Tests and DynamoDB Local**: `pnpm test` runs the DynamoDB integration tests when DynamoDB Local is up (`docker compose up -d`). Otherwise it skips them and prints a notice. They use throwaway `bhtest-*` tables, never your `bh-dev-*` data. CI always runs them.
 
 ## Git hooks and secret scanning
-- **pre-commit**: gitleaks scans the staged changes, then lint-staged runs Prettier on staged files.
+- **pre-commit**: gitleaks scans the staged changes, then `pnpm typecheck` runs (incremental, about a second; it checks the whole working tree, so unstaged type errors also block the commit), then lint-staged runs Prettier on staged files. Lint and tests stay in CI and the `pnpm typecheck && pnpm lint && pnpm test` gate.
 - **commit-msg**: gitleaks scans the commit message (private values are banned there too).
 - Both use `.gitleaks.private.toml` (gitignored) = the default gitleaks rules + rules for your private values and credentials: partner names (full and each name, accent-aware), owner names, the partner tab title, card last-4s from `CARD_ROUTES`, `SELF_EMAILS`, `GMAIL_ACCOUNT`, `BUDGET_SPREADSHEET_ID*`, and the OAuth client secrets, Gmail refresh token and session JWT secret. `pnpm secrets:gitleaks` reads `.env` and every `.env.*` file except `.env.example` (e.g. `.env.prod-local`). Placeholders from `.env.example` (`1111`, `you@example.com`, …) are allowed.
 - **Fails closed**: if any of those env files exists and `.gitleaks.private.toml` is missing or older than it, the commit is blocked until you run `pnpm secrets:gitleaks`. With no env file at all, the hook warns and uses the default rules only.
