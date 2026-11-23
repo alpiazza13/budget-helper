@@ -12,7 +12,6 @@ import {
   createPersistence,
   createSheetsAdapter,
   loadSyncConfig,
-  newId,
   systemClock,
   type Persistence,
   type SyncConfig,
@@ -82,7 +81,6 @@ export function createSyncService(env: SyncEnv, p: Persistence, logger: Logger):
       suggester: new FakeSuggester(),
       clock: systemClock,
       logger,
-      newId: () => newId(),
     },
     {
       ingest: {

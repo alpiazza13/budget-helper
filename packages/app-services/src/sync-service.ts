@@ -12,9 +12,9 @@
  * - Any other failure after the fetch (parser, suggester, builder, validation) stores the email as `unparsed` with no
  *   suggestion, so one bad message can't block the inbox.
  * - A wrong mailbox, a revoked token (`invalid_grant`) or a lost lock stops the run without advancing the cursor.
- * - Known gap: a crash between creating a suggestion and creating its email reprocesses the message next run. A
- *   second purchase suggestion is then flagged `possible_duplicate` (same tab, date, amount pending); a Venmo copy
- *   finds its own suggestion and links instead.
+ * - A crash between creating a suggestion and storing its email reprocesses the message next run. Suggestion IDs are
+ *   derived from (message, event) (`suggestionIdFor`), so the run finds the stored suggestion and reuses it: no
+ *   second suggestion, no second AI call.
  *
  * Logs carry IDs, counts and codes only (CLAUDE.md rule 8).
  */
@@ -63,6 +63,7 @@ import {
   type SuggestionsRepo,
 } from './ports/persistence.js';
 import type { SuggesterPort } from './ports/suggester.js';
+import { suggestionIdFor } from './suggestion-id.js';
 
 export const SYNC_LOCK = 'sync';
 export const SYNC_LOCK_TTL_MS = 5 * 60_000;
@@ -88,8 +89,6 @@ export interface SyncDeps {
   suggester: SuggesterPort;
   clock: Clock;
   logger: Logger;
-  /** A new ULID. */
-  newId: () => string;
 }
 
 export interface SyncSettings {
@@ -191,6 +190,8 @@ interface Processed {
   linkTo: Suggestion[];
   /** Whose Venmo account each `linkTo` copy came from, by suggestion id (re-checked on a write conflict). */
   linkOwners: Map<string, Party>;
+  /** Ids in `created` that an earlier, interrupted run already stored (not created again). */
+  resumed: Set<string>;
 }
 
 /** Per-run state: what this run created (the dedupe index lags writes) and cached lookups. */
@@ -390,7 +391,7 @@ export class SyncService {
       }
       s.processingErrors++;
       logger.warn('sync.message.processing_error', { messageId: id, error: describeError(e) });
-      processed = { disposition: 'unparsed', created: [], linkTo: [], linkOwners: new Map() };
+      processed = { disposition: 'unparsed', created: [], linkTo: [], linkOwners: new Map(), resumed: new Set() };
     }
 
     let email: SourceEmail;
@@ -405,7 +406,7 @@ export class SyncService {
     }
     s.stored++;
     s[processed.disposition]++;
-    s.suggestionsCreated += processed.created.length;
+    s.suggestionsCreated += processed.created.length - processed.resumed.size;
     s.linked += processed.linkTo.length;
     logger.info('sync.message.stored', {
       messageId: id,
@@ -420,7 +421,7 @@ export class SyncService {
   /** Parse and turn the events into new suggestions or links. Nothing is written here. */
   private async process(view: MessageView, run: RunState): Promise<Processed> {
     const result = parseView(view, this.registry);
-    const none = { created: [], linkTo: [], linkOwners: new Map<string, Party>() };
+    const none = { created: [], linkTo: [], linkOwners: new Map<string, Party>(), resumed: new Set<string>() };
     if (result.kind === 'ignored') return { disposition: 'ignored', parserId: result.parserId, ...none };
     if (result.kind === 'unparsed') {
       // Stage 5b adds the AI fallback for these; until then they wait in "Needs attention".
@@ -433,16 +434,25 @@ export class SyncService {
     const created: Suggestion[] = [];
     const linkTo: Suggestion[] = [];
     const linkOwners = new Map<string, Party>();
-    for (const event of result.events) {
+    const resumed = new Set<string>();
+    for (const [index, event] of result.events.entries()) {
+      // A previous run may have created this suggestion and then failed before storing the email: reuse it.
+      const id = suggestionIdFor(view.id, index, view.internalDate);
+      const earlier = await retryable(() => this.deps.suggestions.get(id));
+      if (earlier?.sourceMessageIds.includes(view.id)) {
+        created.push(earlier);
+        resumed.add(id);
+        continue;
+      }
       const dedupe = await this.findLinkTarget(event, view.id, run);
       if (dedupe.target) {
         linkTo.push(dedupe.target.suggestion);
         linkOwners.set(dedupe.target.suggestion.id, dedupe.target.owner);
         continue;
       }
-      created.push(await this.newSuggestion(event, view.id, run, dedupe.nearMiss));
+      created.push(await this.newSuggestion(event, id, view.id, run, dedupe.nearMiss));
     }
-    return { disposition: 'suggested', parserId: result.parserId, created, linkTo, linkOwners };
+    return { disposition: 'suggested', parserId: result.parserId, created, linkTo, linkOwners, resumed };
   }
 
   /**
@@ -481,6 +491,7 @@ export class SyncService {
 
   private async newSuggestion(
     event: ParsedEvent,
+    id: string,
     messageId: string,
     run: RunState,
     nearMiss: boolean,
@@ -503,7 +514,7 @@ export class SyncService {
     }
     const now = this.deps.clock.now().toISOString();
     return Suggestion.parse({
-      id: this.deps.newId(),
+      id,
       kind: draft.kind,
       status: 'pending',
       version: 0,
@@ -595,7 +606,7 @@ export class SyncService {
     await blobs.put(keys.headers, JSON.stringify(headers, null, 2));
 
     for (const s of processed.created) {
-      await suggestions.create(s);
+      if (!processed.resumed.has(s.id)) await suggestions.create(s);
       run.touched.set(s.id, s);
     }
     const linked: Suggestion[] = [];

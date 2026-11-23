@@ -106,7 +106,6 @@ let blobs: FakeBlobs;
 let sheets: FakeSheets;
 let suggester: StubSuggester;
 let logger: CapturingLogger;
-let ids: number;
 
 function service(over: Partial<SyncSettings> = {}) {
   return new SyncService(
@@ -122,7 +121,6 @@ function service(over: Partial<SyncSettings> = {}) {
       suggester,
       clock,
       logger,
-      newId: () => `01HZZZZZZZZZZZZZZZZZZZ${String(++ids).padStart(4, '0')}`,
     },
     { ...settings, ...over },
   );
@@ -147,7 +145,6 @@ beforeEach(() => {
   sheets = new FakeSheets();
   suggester = new StubSuggester();
   logger = new CapturingLogger();
-  ids = 0;
 });
 
 describe('SyncService.run', () => {
@@ -347,6 +344,23 @@ describe('SyncService.run', () => {
     listing([wf('m1')]);
     const summary = await service().run();
     expect(summary).toMatchObject({ notStored: 1, cursorAdvanced: false });
+  });
+
+  it('after a crash between the suggestion and the email, the re-run reuses the suggestion (no double adjust)', async () => {
+    // "Friend paid you $40": an adjust-only reimbursement with no dedupe key, so nothing else would catch a copy.
+    listing([venmoFwd('r', 'Pal Person paid you $40.00', 'Thu, Nov 20, 2026 at 8:00 PM')]);
+    emails.failCreate = () => new Error('crashed before the email was stored');
+    expect(await service().run()).toMatchObject({ notStored: 1, cursorAdvanced: false });
+    expect(all()).toHaveLength(1);
+
+    emails.failCreate = undefined;
+    const callsBefore = suggester.purchaseCalls.length;
+    const again = await service().run();
+    expect(again).toMatchObject({ stored: 1, suggestionsCreated: 0, cursorAdvanced: true });
+    expect(all()).toHaveLength(1);
+    expect(all()[0]?.operations).toEqual([{ type: 'adjust', tabKey: 'spending', deltaCents: -4000 }]);
+    expect(emails.items.get('r')?.suggestionIds).toEqual([all()[0]?.id]);
+    expect(suggester.purchaseCalls.length).toBe(callsBefore);
   });
 
   it('retries (does not mark unparsed) a message whose storage read failed during processing', async () => {
