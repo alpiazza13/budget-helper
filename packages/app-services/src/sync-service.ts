@@ -122,12 +122,12 @@ export const AI_UNAVAILABLE_WARNING: Warning = {
 export const MAX_AI_CALLS_PER_RUN = 100;
 /**
  * Most suggester calls per New York day, across all runs (counted atomically in Meta `ai-usage#<date>`). Bounds AI
- * spending however often sync runs (a schedule, "Sync now", retries): about 600 requests a day at most.
+ * spending however often sync runs (a schedule, "Sync now", retries): about 200 requests a day at most.
  */
 export const MAX_AI_CALLS_PER_DAY = 100;
 /**
- * Flood breaker: a run whose listing has more messages than this processes none of them and stops with
- * SyncFloodError (cursor kept), so a flooded inbox costs nothing until someone looks (DESIGN §12). A normal run lists
+ * Flood breaker: a run whose listing has more not-yet-stored messages than this processes none of them and stops
+ * with SyncFloodError (cursor kept), so a flooded inbox costs almost nothing until someone looks (DESIGN §12). A normal run lists
  * a handful; a first `sync:init --since` over months may need `allowFlood`.
  */
 export const MAX_NEW_MESSAGES_PER_RUN = 500;
@@ -241,7 +241,7 @@ export class SyncFloodError extends Error {
     readonly listed: number,
     readonly max: number,
   ) {
-    super(`${listed} messages listed, more than the flood limit of ${max}; nothing was processed`);
+    super(`${listed} messages listed, more than ${max} of them new (the flood limit); nothing was processed`);
   }
 }
 
@@ -379,12 +379,7 @@ export class SyncService {
       try {
         const listing = await this.list(cursor);
         if (listing.usedFallback) logger.warn('sync.history_expired', { fallback: 'messages.list' });
-        const maxListed = this.settings.maxNewMessagesPerRun ?? MAX_NEW_MESSAGES_PER_RUN;
-        if (listing.ids.length > maxListed && this.settings.allowFlood !== true) {
-          // Before any fetch, storage or AI call: a flood costs only this listing while it lasts.
-          logger.error('sync.flood', { listed: listing.ids.length, max: maxListed });
-          throw new SyncFloodError(listing.ids.length, maxListed);
-        }
+        if (this.settings.allowFlood !== true) await this.checkFlood(listing.ids);
         const run = new RunState(listing.usedFallback, listing.ids.length);
         for (const id of listing.ids) {
           await this.keepLease();
@@ -466,6 +461,26 @@ export class SyncService {
     const base = cursor.lastSuccessAt ?? cursor.startFrom ?? cursor.lastRunAt ?? clock.now().toISOString();
     const fallbackSince = new Date(new Date(base).getTime() - FALLBACK_MARGIN_MS);
     return mail.listNewMessageIds({ historyId: cursor.historyId, fallbackSince });
+  }
+
+  /**
+   * Flood breaker (DESIGN §12): throws SyncFloodError, before any fetch, storage or AI call, when the listing has
+   * more than MAX_NEW_MESSAGES_PER_RUN messages that aren't stored yet. Only a listing over the limit is checked
+   * against storage, and counting stops at limit + 1, so a flood costs at most that many reads per run. Counting only
+   * unstored messages means a `--allow-flood` run that stored most of a backlog but couldn't advance the cursor
+   * (one failed message) doesn't trip the breaker again on the re-listing.
+   */
+  private async checkFlood(ids: readonly string[]): Promise<void> {
+    const max = this.settings.maxNewMessagesPerRun ?? MAX_NEW_MESSAGES_PER_RUN;
+    if (ids.length <= max) return;
+    let unstored = 0;
+    for (const id of ids) {
+      if (!(await this.deps.emails.exists(id))) unstored++;
+      if (unstored > max) {
+        this.deps.logger.error('sync.flood', { listed: ids.length, max });
+        throw new SyncFloodError(ids.length, max);
+      }
+    }
   }
 
   /** The current lease (renewals replace it), cleared for the next run. */

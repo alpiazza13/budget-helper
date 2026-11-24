@@ -152,7 +152,7 @@ describe('explainSyncError', () => {
     expect(explainSyncError(new WrongMailboxError())).toMatch(/RUNBOOK/);
     expect(explainSyncError(new Error('secret content'))).toBe('sync failed: Error');
     expect(explainSyncError(new SyncFloodError(4213, 500))).toMatch(
-      /^Flood breaker: 4213 messages listed, more than the flood limit of 500; nothing was processed\..*--allow-flood/,
+      /^Flood breaker: 4213 messages listed, more than 500 of them new \(the flood limit\); nothing was processed\..*delete it \(Trash\).*--allow-flood/,
     );
   });
 });

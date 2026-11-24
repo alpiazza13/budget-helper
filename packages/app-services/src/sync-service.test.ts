@@ -862,17 +862,33 @@ describe('SyncService: AI (Stage 5b)', () => {
     listing([wf('m1'), wf('m2', '$2.00'), wf('m3', '$3.00')]);
     const before = meta.cursor;
     await expect(service({ maxNewMessagesPerRun: 2 }).run()).rejects.toBeInstanceOf(SyncFloodError);
+    expect(mail.fetched).toEqual([]);
     expect(emails.items.size).toBe(0);
     expect(suggester.purchaseCalls).toEqual([]);
     expect(meta.cursor).toMatchObject({ historyId: before?.historyId, lastSuccessAt: before?.lastSuccessAt });
     expect(meta.cursor?.lastError).toBe(
-      'SyncFloodError: 3 messages listed, more than the flood limit of 2; nothing was processed',
+      'SyncFloodError: 3 messages listed, more than 2 of them new (the flood limit); nothing was processed',
     );
     expect(lock.held.has(SYNC_LOCK)).toBe(false);
 
     // After a look at the inbox, one run with allowFlood processes the backlog (AI limits still apply).
     const summary = await service({ maxNewMessagesPerRun: 2, allowFlood: true, maxAiCallsPerRun: 2 }).run();
     expect(summary).toMatchObject({ stored: 3, aiCalls: 2, aiCallsSkipped: 1, cursorAdvanced: true });
+  });
+
+  it('an --allow-flood run that could not advance the cursor does not re-arm the breaker', async () => {
+    listing([wf('m1'), wf('m2', '$2.00'), wf('m3', '$3.00')]);
+    mail.fail.get = (id) => (id === 'm2' ? new Error('Gmail 503') : undefined);
+    const first = await service({ maxNewMessagesPerRun: 2, allowFlood: true }).run();
+    expect(first).toMatchObject({ stored: 2, notStored: 1, cursorAdvanced: false });
+
+    // The next normal run re-lists all three, but only one isn't stored yet: under the limit, so it proceeds.
+    mail.fail.get = undefined;
+    expect(await service({ maxNewMessagesPerRun: 2 }).run()).toMatchObject({
+      alreadyStored: 2,
+      stored: 1,
+      cursorAdvanced: true,
+    });
   });
 
   it('a listing at the limit is processed normally', async () => {

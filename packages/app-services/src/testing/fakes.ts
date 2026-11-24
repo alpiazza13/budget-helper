@@ -258,7 +258,10 @@ export class FakeMail implements MailPort {
     if (err) return Promise.reject(err);
     return Promise.resolve(copy(this.listing));
   }
+  /** IDs passed to getMessage, in order. */
+  readonly fetched: string[] = [];
   getMessage(id: string) {
+    this.fetched.push(id);
     const err = this.fail.get?.(id);
     if (err) return Promise.reject(err);
     return Promise.resolve(copy(this.messages.get(id)));
