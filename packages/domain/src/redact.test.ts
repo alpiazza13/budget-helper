@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { redactForAi } from './redact.js';
+import { redactDomain, redactForAi } from './redact.js';
 
 const names = { selfNames: ['First Last'], partnerNames: ['Jane Doe', 'Janie Doe'] };
 const r = (text: string) => redactForAi(text, names);
@@ -39,11 +39,31 @@ describe('redactForAi', () => {
   });
 
   it('never re-masks an inserted mask, even when a name part is a mask word', () => {
-    const odd = { selfNames: ['Card Number'], partnerNames: ['Partner Name'] };
-    expect(redactForAi('Partner Name came; card 4111 1111 1111 1111', odd)).toBe(
-      '[partner] came; [owner] [card number]',
+    const odd = { selfNames: ['Link Number'], partnerNames: ['Partner Name'] };
+    expect(redactForAi('Partner Name came; link card 4111 1111 1111 1111', odd)).toBe(
+      '[partner] came; [owner] card [card number]',
     );
     expect(redactForAi('call 212-555-0100, Name', odd)).toBe('call [phone], [partner]');
+  });
+
+  it('masks card digits after brand names, without eating amounts', () => {
+    expect(r('Mastercard 1111 and Visa (2222)')).toBe('Mastercard [last4] and Visa ([last4])');
+    expect(r('Tax 1200.00, Box 1234, Total.....1234.56, account: 1250.00')).toBe(
+      'Tax 1200.00, Box 1234, Total.....1234.56, account: 1250.00',
+    );
+  });
+
+  it('keeps month, weekday and money words that are also name parts, but masks the full name', () => {
+    const may = { selfNames: ['First Last'], partnerNames: ['May Price'] };
+    expect(redactForAi('May Price paid. Due May 5; Total Price $12', may)).toBe(
+      '[partner] paid. Due May 5; Total Price $12',
+    );
+  });
+
+  it('hides a sender domain that contains a configured name', () => {
+    expect(redactDomain('janedoe.com', names)).toBe('[personal domain]');
+    expect(redactDomain('mail.doe-family.net', names)).toBe('[personal domain]');
+    expect(redactDomain('zelle.example', names)).toBe('zelle.example');
   });
 
   it('removes accents from the rest of the text too', () => {

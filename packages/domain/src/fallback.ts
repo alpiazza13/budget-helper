@@ -12,7 +12,7 @@ import type { DraftRow, FallbackExtraction, LocalDate, Operation, Warning } from
 import { addDays, compareLocalDates, localDateOf } from './dates.js';
 import { parseMoneyToCents } from './money.js';
 import type { MessageView } from './parsers/types.js';
-import { redactForAi, type RedactionNames } from './redact.js';
+import { redactDomain, redactForAi, type RedactionNames } from './redact.js';
 import type { Draft } from './suggestion-builder.js';
 
 /** Longest email text sent to the AI (characters). Longer text is cut, and the request says so. */
@@ -66,7 +66,7 @@ export function fallbackRequest(
     truncated: text.length > MAX_FALLBACK_TEXT,
     sender: self.has(view.from.trim().toLowerCase())
       ? { kind: 'owner' }
-      : { kind: 'other', domain: domainOf(view.from) },
+      : { kind: 'other', domain: redactDomain(domainOf(view.from), ctx.names) },
     ...(view.forwarded ? { forwardedBy: self.has(view.envelopeFrom) ? ('owner' as const) : ('other' as const) } : {}),
     sentAt: new Date(view.internalDate).toISOString(),
     sentDate: localDateOf(view.internalDate),

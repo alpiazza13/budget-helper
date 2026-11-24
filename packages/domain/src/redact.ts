@@ -39,11 +39,14 @@ const EMAIL_RE = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{
 const CARD_RE = /(?<![\d$])\d(?:[ -]?\d){12,18}(?!\d)/g;
 /** US-style phone numbers: 212-555-1234, (212) 555 1234, +1 212.555.1234. */
 const PHONE_RE = /(?<![\d$])(?:\+?1[ .-]?)?(?:\(\d{3}\)|\d{3})[ .-]?\d{3}[ .-]?\d{4}(?![\d]|[.,]\d)/g;
-/** "ending in 1234", "card ending with: 1234", "acct # 1234", "last 4 digits 1234". */
+/**
+ * "ending in 1234", "card ending with: 1234", "acct # 1234", "last 4 digits 1234", "Mastercard 1234",
+ * "Visa (1234)". Not an amount: "account: 1250.00" keeps its value.
+ */
 const LAST4_CUE_RE =
-  /\b(ending(?: in| with)?|ends in|last (?:4|four)(?: digits)?|account|acct|card)(\s*(?:#|no\.?|number)?\s*[:-]?\s*)[xX*•.…]*\s?\d{4}(?!\d)/gi;
-/** "x1234", "****1234", "...1234", "•••• 1234". */
-const LAST4_MASKED_RE = /(?:[xX*•]{1,}|\.{2,}|…)\s?\d{4}(?!\d)/g;
+  /\b(ending(?: in| with)?|ends in|last (?:4|four)(?: digits)?|account|acct|card|mastercard|visa|amex|american express|discover|debit|credit)(\s*(?:#|no\.?|number)?\s*[:-]?\s*\(?)[xX*•.…]*\s?\d{4}(?![\d]|[.,]\d)/gi;
+/** "x1234", "****1234", "...1234", "•••• 1234"; not "Tax 1200.00", "Box 1234" or a dot leader before an amount. */
+const LAST4_MASKED_RE = /(?:(?<!\p{L})[xX]+|[*•]+|\.{2,}|…)\s?\d{4}(?![\d]|[.,]\d)/gu;
 /** 6+ digits that aren't an amount (no `$` before, no decimals after): account numbers, codes, references. */
 const DIGITS_RE = /(?<![\d$.,])\d{6,}(?![\d]|[.,]\d)/g;
 
@@ -57,14 +60,25 @@ const MASK_NAMES = Object.keys(MASK) as MaskName[];
 const placeholder = (m: MaskName) => `\uE000${'\uE002'.repeat(MASK_NAMES.indexOf(m) + 1)}\uE001`;
 const PLACEHOLDER_RE = /\uE000(\uE002+)\uE001/g;
 
-/** Full names and their parts of 3+ letters, each mapped to the mask to use. */
+/**
+ * Name parts that are also words dates and amounts depend on ("May 5", "Total Price $12"): never masked on their own
+ * (the full name still is). A trade-off: such a part alone ("Hi May,") reaches the AI.
+ */
+const COMMON_WORDS = new Set([
+  ...['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november'],
+  ...['december', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'],
+  ...['amount', 'bank', 'bill', 'card', 'cash', 'chase', 'credit', 'debit', 'pay', 'price', 'total'],
+]);
+
+/** Full names and their parts of 3+ letters (except COMMON_WORDS), each mapped to the mask to use. */
 function nameTerms(names: RedactionNames): Map<string, MaskName> {
   const byTerm = new Map<string, Set<MaskName>>();
   const add = (list: readonly string[], mask: MaskName) => {
     for (const raw of list) {
       const full = normalizePersonName(raw);
       if (full === '') continue;
-      for (const term of [full, ...full.split(' ').filter((p) => p.length >= 3)]) {
+      const parts = full.split(' ').filter((p) => p.length >= 3 && !COMMON_WORDS.has(p));
+      for (const term of [full, ...parts]) {
         byTerm.set(term, (byTerm.get(term) ?? new Set()).add(mask));
       }
     }
@@ -87,6 +101,22 @@ function namesRe(terms: Map<string, MaskName>): RegExp | undefined {
     .sort((a, b) => b.length - a.length)
     .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '[\\s\\p{P}]+'));
   return new RegExp(`(?<![\\p{L}\\p{N}])(?:${alternatives.join('|')})(?![\\p{L}\\p{N}])`, 'giu');
+}
+
+/**
+ * A sender domain as the AI may see it: `[personal domain]` if it contains a configured name part (e.g. a partner's
+ * own `janedoe.com`), otherwise unchanged (`zelle.example`, `gmail.com`).
+ */
+export function redactDomain(domain: string, names: RedactionNames): string {
+  const compact = stripAccents(domain)
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  const parts = [...names.selfNames, ...names.partnerNames].flatMap((n) =>
+    normalizePersonName(n)
+      .split(' ')
+      .filter((p) => p.length >= 3 && !COMMON_WORDS.has(p)),
+  );
+  return parts.some((p) => compact.includes(p.replace(/[^a-z0-9]/g, ''))) ? '[personal domain]' : domain;
 }
 
 /** The text with private values masked (see the file comment). */
