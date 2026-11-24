@@ -103,8 +103,9 @@ Three PRs. Together they reach the original goal: `pnpm sync` against the real i
 ## Stage 5c — Calcio and reimbursement candidates
 - Calcio: AI extraction with date resolution in NY time (relative to the send time); the notes-overlap check; team→venue memory bootstrapped from existing calcio rows; `needs_review` when the venue is a guess.
 - Reimbursement candidate finder (pure ranking in domain per DESIGN §8; data fetching in a service). Exposed by the API in Stage 6b.
+- Duplicate check, reimbursed rows (owner decision, Stage 5a walkthrough): rows are kept net of reimbursements, so an already-entered, already-reimbursed purchase no longer matches its alert's amount and the exact-match `possible_duplicate` misses it. Also flag a card append when its tab has a row on the same date whose price equals the alert amount minus a known Venmo reimbursement into that tab (within the 21-day window). Example: alert $72.89, partner's Venmo reimbursement $36.45, sheet row $36.44 → `possible_duplicate`. Share the matching with the candidate finder (one pure domain module); update DESIGN §6.
 
-**Done when**: the calcio fixtures become calcio suggestions with the right date, duration and venue (memory hit) or a flagged guess; candidate ranking puts the expected row first for reimbursement test cases.
+**Done when**: the calcio fixtures become calcio suggestions with the right date, duration and venue (memory hit) or a flagged guess; candidate ranking puts the expected row first for reimbursement test cases; a purchase whose reimbursed (net) row is already in the sheet is flagged `possible_duplicate` (test with the $72.89 / $36.45 / $36.44 case).
 
 ## Stage 6 — API
 Two PRs: authentication is reviewed on its own, and so is the code that writes to the sheet.
