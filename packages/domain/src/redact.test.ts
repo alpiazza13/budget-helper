@@ -38,6 +38,14 @@ describe('redactForAi', () => {
     expect(shared).toBe('[name] household');
   });
 
+  it('never re-masks an inserted mask, even when a name part is a mask word', () => {
+    const odd = { selfNames: ['Card Number'], partnerNames: ['Partner Name'] };
+    expect(redactForAi('Partner Name came; card 4111 1111 1111 1111', odd)).toBe(
+      '[partner] came; [owner] [card number]',
+    );
+    expect(redactForAi('call 212-555-0100, Name', odd)).toBe('call [phone], [partner]');
+  });
+
   it('removes accents from the rest of the text too', () => {
     expect(r('Café crème')).toBe('Cafe creme');
   });

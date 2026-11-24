@@ -76,6 +76,7 @@ export function createSyncService(env: SyncEnv, p: Persistence, logger: Logger):
       suggestions: p.suggestions,
       meta: p.meta,
       rules: p.rules,
+      memory: p.memory,
       lock: p.lock,
       blobs,
       suggester: new FakeSuggester(),

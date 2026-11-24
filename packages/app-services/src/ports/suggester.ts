@@ -1,19 +1,43 @@
 /*
  * The suggester (ARCHITECTURE §2): fills the judgment fields of a suggestion. Implemented by the deterministic
- * `FakeSuggester` (Stage 5a, `SUGGESTER=fake`) and the Bedrock one (Stage 5b). It never decides amounts, dates,
- * routing or accounts: those come from the parsers and the domain (CLAUDE.md rule 4). Implementations validate
- * their output with the contracts' zod schemas and never log prompts or completions (CLAUDE.md rule 8).
- *
- * Stage 5b adds `fallbackExtract` for unparsed emails (after redaction).
+ * `FakeSuggester` (`SUGGESTER=fake`) and `BedrockSuggester` (Stage 5b). It never decides amounts, dates, routing or
+ * accounts of emails a parser handles: those come from the parsers and the domain (CLAUDE.md rule 4). For unparsed
+ * emails, `fallbackExtract` proposes a whole row, but its amount is a quote that the domain checks against the email
+ * text (`fallbackDraft`). Implementations validate their output with the contracts' zod schemas, retry once, and
+ * never log prompts or completions (CLAUDE.md rule 8). A method that still fails throws: the sync service then falls
+ * back to placeholder fields with `needs_review` (enrichment) or leaves the email in "Needs attention" (fallback).
  */
-import type { CalcioExtraction, PurchaseEnrichment } from '@budget-helper/contracts';
-import type { CalcioExtractionRequest, PurchaseEnrichmentRequest } from '@budget-helper/domain';
+import type {
+  CalcioExtraction,
+  FallbackExtraction,
+  MemoryEntry,
+  PurchaseEnrichment,
+  SheetSpendingRow,
+  SpendingTabKey,
+} from '@budget-helper/contracts';
+import type { CalcioExtractionRequest, FallbackRequest, PurchaseEnrichmentRequest } from '@budget-helper/domain';
+
+/** What the AI gets besides the request itself (DESIGN §12 "Prompt contents"). Gathered by the sync service. */
+export interface SuggestionContext {
+  /** The active parsing rules (owner-authored); absent when none were set. */
+  rulesText?: string;
+  /** Per tab: distinct Category values of recent rows, most used first. Absent when it couldn't be read. */
+  vocab: Partial<Record<SpendingTabKey, readonly string[]>>;
+  /** Per tab: the most recent rows, oldest first, as style examples. */
+  recentRows: Partial<Record<SpendingTabKey, readonly SheetSpendingRow[]>>;
+  /** Per tab: the Method labels in use (CARD_ROUTES methods and `Venmo`). */
+  methods: Partial<Record<SpendingTabKey, readonly string[]>>;
+  /** Final rows of earlier approvals for the same merchant, newest first. */
+  memory: readonly MemoryEntry[];
+}
 
 export interface SuggesterPort {
   /** Recorded on every suggestion (`modelId`), e.g. `fake` or a Bedrock model ID. */
   readonly modelId: string;
   /** Description, category and period for one row on a spending tab. */
-  enrichPurchase(input: PurchaseEnrichmentRequest): Promise<PurchaseEnrichment>;
+  enrichPurchase(input: PurchaseEnrichmentRequest, context: SuggestionContext): Promise<PurchaseEnrichment>;
   /** Date (resolved in New York against `sentAt`), duration, team, notes and a venue guess from a calcio log. */
   extractCalcio(input: CalcioExtractionRequest): Promise<CalcioExtraction>;
+  /** Whether a redacted unparsed email is budget-related, and the row it suggests (ADR-0018). */
+  fallbackExtract(input: FallbackRequest, context: SuggestionContext): Promise<FallbackExtraction>;
 }

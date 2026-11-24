@@ -1,14 +1,20 @@
 /**
  * `SUGGESTER=fake` (ARCHITECTURE §1, LOCAL_DEV "Safety defaults"): deterministic placeholders for the judgment
  * fields, for offline dev and tests. No network, no cost. Amounts, dates, tabs and methods are never the
- * suggester's anyway, so suggestions made with it have real facts and placeholder words.
+ * suggester's anyway, so suggestions made with it have real facts and placeholder words. The fallback always answers
+ * "not budget-related", so unparsed emails wait in "Needs attention" as without the AI.
  */
 import type { SuggesterPort } from '@budget-helper/app-services';
-import { CalcioExtraction, PurchaseEnrichment } from '@budget-helper/contracts';
-import type { CalcioExtractionRequest, PurchaseEnrichmentRequest } from '@budget-helper/domain';
+import { CalcioExtraction, FallbackExtraction, PurchaseEnrichment } from '@budget-helper/contracts';
+import {
+  PLACEHOLDER_CATEGORY,
+  placeholderEnrichment,
+  type CalcioExtractionRequest,
+  type PurchaseEnrichmentRequest,
+} from '@budget-helper/domain';
 
 export const FAKE_MODEL_ID = 'fake';
-export const FAKE_CATEGORY = 'Uncategorized';
+export const FAKE_CATEGORY = PLACEHOLDER_CATEGORY;
 const MAX_TEXT = 500;
 
 /** Collapse whitespace and cap at the cell limit. */
@@ -19,9 +25,7 @@ export class FakeSuggester implements SuggesterPort {
 
   /** Description = the merchant text or the Venmo note (or `Venmo`); category `Uncategorized`; no period. */
   enrichPurchase(input: PurchaseEnrichmentRequest): Promise<PurchaseEnrichment> {
-    const raw = input.source === 'card' ? input.merchantRaw : input.note;
-    const description = tidy(raw) || 'Venmo';
-    return Promise.resolve(PurchaseEnrichment.parse({ description, category: FAKE_CATEGORY, confidence: 0.5 }));
+    return Promise.resolve(PurchaseEnrichment.parse({ ...placeholderEnrichment(input), confidence: 0.5 }));
   }
 
   /** Date = the New York send date, duration 0, no team or venue, notes = the text. */
@@ -35,5 +39,10 @@ export class FakeSuggester implements SuggesterPort {
         confidence: 0,
       }),
     );
+  }
+
+  /** Never budget-related: no suggestion, as before Stage 5b. */
+  fallbackExtract(): Promise<FallbackExtraction> {
+    return Promise.resolve(FallbackExtraction.parse({ relevant: false, confidence: 0 }));
   }
 }

@@ -99,9 +99,17 @@ export function formatSummary(s: SyncSummary): string[] {
   const lines = [
     `Listed ${s.listed} message(s)${s.usedFallback ? ' (history expired: fell back to listing all mail since the last success)' : ''}.`,
     `  stored ${s.stored}: ${s.suggested} suggested, ${s.ignored} ignored, ${s.unparsed} unparsed`,
-    `  suggestions created ${s.suggestionsCreated}, Venmo copies linked ${s.linked}`,
+    `  suggestions created ${s.suggestionsCreated}${s.fallbackSuggestions > 0 ? ` (${s.fallbackSuggestions} from the AI fallback, flagged for review)` : ''}, Venmo copies linked ${s.linked}`,
     `  already stored ${s.alreadyStored}, skipped ${s.skipped} (deleted, spam/trash/draft, or sent by the inbox)`,
   ];
+  if (s.securitySkipped > 0) {
+    lines.push(`  ${s.securitySkipped} account-security email(s) kept from the AI (they wait in Needs attention)`);
+  }
+  if (s.aiFailures > 0) {
+    lines.push(
+      `  ${s.aiFailures} AI call(s) failed: placeholders used, or the email left in Needs attention (RUNBOOK: Bedrock)`,
+    );
+  }
   if (s.trashed + s.wouldTrash > 0) lines.push(`  trashed ${s.trashed}, would trash ${s.wouldTrash} (trash disabled)`);
   if (s.processingErrors > 0) lines.push(`  ${s.processingErrors} stored as unparsed after a processing error`);
   if (s.gaveUp.length > 0) {

@@ -18,6 +18,7 @@ import {
   FakeEmails,
   FakeLock,
   FakeMail,
+  FakeMemory,
   FakeMeta,
   FakeRules,
   FakeSheets,
@@ -102,6 +103,8 @@ let blobs: FakeBlobs;
 let sheets: FakeSheets;
 let suggester: StubSuggester;
 let logger: CapturingLogger;
+let rules: FakeRules;
+let memory: FakeMemory;
 
 function service(over: Partial<SyncSettings> = {}) {
   return new SyncService(
@@ -111,7 +114,8 @@ function service(over: Partial<SyncSettings> = {}) {
       emails,
       suggestions,
       meta,
-      rules: new FakeRules(),
+      rules,
+      memory,
       lock,
       blobs,
       suggester,
@@ -141,6 +145,8 @@ beforeEach(() => {
   sheets = new FakeSheets();
   suggester = new StubSuggester();
   logger = new CapturingLogger();
+  rules = new FakeRules();
+  memory = new FakeMemory();
 });
 
 describe('SyncService.run', () => {
@@ -484,8 +490,9 @@ describe('SyncService.run', () => {
   });
 
   it('stores the email as unparsed when processing fails after the fetch, and moves on', async () => {
+    // Calcio extraction still throws on failure (until 5c); card enrichment degrades instead (see "Stage 5b").
     suggester.fail = new Error('model exploded');
-    listing([wf('m1')]);
+    listing([{ id: 'm1', internalDate: NOON_NY, from: SELF, subject: 'calcio update', text: '45 minutes' }]);
     const summary = await service().run();
     expect(summary).toMatchObject({ stored: 1, unparsed: 1, processingErrors: 1, cursorAdvanced: true });
     expect(emails.items.get('m1')).toMatchObject({ disposition: 'unparsed', suggestionIds: [] });
@@ -632,5 +639,185 @@ describe('SyncService.run', () => {
     const summary = await service().run();
     expect(summary).toMatchObject({ linked: 1, notStored: 0 });
     expect(all()[0]?.sourceMessageIds).toEqual(['fwd', 'dir']);
+  });
+});
+
+describe('SyncService: AI (Stage 5b)', () => {
+  const note = (id: string, over: Partial<DecodedMessage> = {}): DecodedMessage => ({
+    id,
+    internalDate: NOON_NY,
+    from: `First Last <${SELF}>`,
+    subject: 'whole foods',
+    text: 'today I went to Whole Foods and paid 15 dollars for groceries. Partner Name came too.',
+    ...over,
+  });
+  const fullAnswer = {
+    relevant: true as const,
+    tabKey: 'spending' as const,
+    description: 'Groceries at Whole Foods',
+    category: 'Groceries',
+    method: 'Cash',
+    date: '2026-11-20',
+    amountText: '15',
+    confidence: 0.8,
+  };
+
+  it("turns the owner's free-text note into a fallback suggestion from the redacted text", async () => {
+    suggester.fallbackAnswer = fullAnswer;
+    listing([note('n')]);
+    const summary = await service().run();
+
+    expect(summary).toMatchObject({
+      stored: 1,
+      suggested: 1,
+      unparsed: 0,
+      suggestionsCreated: 1,
+      fallbackSuggestions: 1,
+    });
+    const [s] = all();
+    expect(s).toMatchObject({
+      kind: 'fallback',
+      operations: [
+        { type: 'append', tabKey: 'spending', row: { date: '2026-11-20', priceCents: 1500, method: 'Cash' } },
+      ],
+      warnings: [{ code: 'needs_review' }],
+      confidence: 0.5,
+    });
+    expect(s?.parsedEvent).toBeUndefined();
+    expect(emails.items.get('n')).toMatchObject({ disposition: 'suggested', suggestionIds: [s?.id] });
+    const [req] = suggester.fallbackCalls;
+    expect(req).toMatchObject({ mode: 'full', sender: { kind: 'owner' }, sentDate: '2026-11-20' });
+    expect(req?.text).toContain('[partner] came too');
+    expect(req?.text).not.toContain('Partner Name');
+  });
+
+  it('leaves a non-budget email in "Needs attention" with no suggestion', async () => {
+    listing([{ id: 'x', internalDate: NOON_NY, from: 'news@shop.example.com', subject: 'Sale!', text: 'Big sale' }]);
+    const summary = await service().run();
+    expect(summary).toMatchObject({ unparsed: 1, fallbackSuggestions: 0 });
+    expect(suggester.fallbackCalls).toHaveLength(1);
+    expect(emails.items.get('x')).toMatchObject({ disposition: 'unparsed', suggestionIds: [] });
+  });
+
+  it('never sends account-security mail to the AI', async () => {
+    listing([
+      { id: 'g', internalDate: NOON_NY, from: 'no-reply@accounts.google.com', subject: 'Security alert', text: 'x' },
+      note('v', { from: 'noreply@example.com', subject: 'Your verification code', text: 'code 123456' }),
+    ]);
+    const summary = await service().run();
+    expect(summary).toMatchObject({ unparsed: 2, securitySkipped: 2 });
+    expect(suggester.fallbackCalls).toEqual([]);
+  });
+
+  it('a known sender the parser cannot read gets description and category only (rule 4)', async () => {
+    suggester.fallbackAnswer = fullAnswer;
+    listing([
+      {
+        id: 'd',
+        internalDate: NOON_NY,
+        from: 'alerts@notify.wellsfargo.com',
+        subject: 'You made a purchase over $1.00',
+        text: 'A brand-new layout: 15 at CORNER DELI',
+      },
+    ]);
+    await service().run();
+    expect(suggester.fallbackCalls[0]).toMatchObject({ mode: 'judgment_only', parserId: 'wellsfargo-card' });
+    const [s] = all();
+    expect(s?.operations).toEqual([]);
+    expect(s?.draft).toEqual({ description: 'Groceries at Whole Foods', category: 'Groceries' });
+    expect(emails.items.get('d')).toMatchObject({ disposition: 'suggested', parserId: 'wellsfargo-card' });
+  });
+
+  it('when the fallback fails, the email waits in "Needs attention" and the run carries on', async () => {
+    suggester.failFallback = new Error('ThrottlingException: content…');
+    listing([note('n'), wf('m1')]);
+    const summary = await service().run();
+    expect(summary).toMatchObject({ stored: 2, unparsed: 1, suggested: 1, aiFailures: 1, cursorAdvanced: true });
+    expect(logger.lines).toContainEqual({
+      level: 'warn',
+      event: 'sync.ai.fallback_failed',
+      fields: { messageId: 'n', error: 'Error' },
+    });
+  });
+
+  it('when enrichment fails, a card alert still gets its suggestion, with placeholders and needs_review', async () => {
+    suggester.fail = new Error('ThrottlingException');
+    listing([wf('m1')]);
+    const summary = await service().run();
+    expect(summary).toMatchObject({ suggested: 1, aiFailures: 1, processingErrors: 0 });
+    expect(all()[0]).toMatchObject({
+      kind: 'purchase',
+      operations: [{ row: { description: 'CORNER DELI', category: 'Uncategorized', priceCents: 2350 } }],
+      warnings: [{ code: 'needs_review', message: expect.stringContaining('placeholders') as string }],
+    });
+  });
+
+  it('gives the AI rules, vocabulary, the last 50 rows, methods and memory, reading each once per run', async () => {
+    rules.active = {
+      ruleset: 'default',
+      version: 3,
+      text: 'Coffee is Coffee.',
+      createdBy: 'cli',
+      createdAt: new Date(NOON_NY).toISOString(),
+      active: true,
+    };
+    sheets.vocab.set('spending', ['Food', 'Groceries']);
+    sheets.rows.set(
+      'spending',
+      Array.from({ length: 60 }, (_, i) => ({ date: '2026-11-01', priceCents: 100 + i, category: 'Food' })),
+    );
+    listing([wf('m1'), wf('m2', '$9.99')]);
+    await service().run();
+
+    const [ctx] = suggester.contexts;
+    expect(ctx).toMatchObject({
+      rulesText: 'Coffee is Coffee.',
+      vocab: { spending: ['Food', 'Groceries'] },
+      methods: { spending: ['Autograph Card', 'Venmo'] },
+      memory: [],
+    });
+    expect(ctx?.recentRows.spending).toHaveLength(50);
+    expect(ctx?.recentRows.spending?.at(-1)?.priceCents).toBe(159);
+    expect(memory.keys).toEqual(['merchant#corner deli', 'merchant#corner deli']);
+    expect(sheets.vocabReads).toEqual(['spending']);
+    expect(sheets.reads).toEqual(['spending']);
+    expect(all().every((s) => s.rulesVersion === 3)).toBe(true);
+    // The stub's "Uncategorized" isn't in the tab's vocabulary.
+    expect(all()[0]?.warnings).toContainEqual({
+      code: 'new_category',
+      opIndex: 0,
+      message: 'this category is not used in the tab yet',
+    });
+    expect(meta.vocab.get('spending')?.categories).toEqual(['Food', 'Groceries']);
+  });
+
+  it('uses a fresh vocabulary cache without reading the sheet, and survives a failed read', async () => {
+    meta.vocab.set('spending', {
+      tabKey: 'spending',
+      categories: ['Uncategorized'],
+      fetchedAt: clock.now().toISOString(),
+    });
+    listing([wf('m1')]);
+    await service().run();
+    expect(sheets.vocabReads).toEqual([]);
+    expect(all()[0]?.warnings).toEqual([]);
+
+    meta.vocab.clear();
+    sheets.failVocab = new Error('boom');
+    listing([wf('m2', '$1.00')], '30');
+    expect(await service().run()).toMatchObject({ suggested: 1, cursorAdvanced: true });
+    expect(all().find((s) => s.sourceMessageIds.includes('m2'))?.warnings).toEqual([]);
+  });
+
+  it('after a crash, a fallback suggestion is reused without a second AI call', async () => {
+    suggester.fallbackAnswer = fullAnswer;
+    listing([note('n')]);
+    emails.failCreate = () => new Error('crashed before the email was stored');
+    await service().run();
+    emails.failCreate = undefined;
+    expect(await service().run()).toMatchObject({ stored: 1, suggestionsCreated: 0, fallbackSuggestions: 0 });
+    expect(all()).toHaveLength(1);
+    expect(suggester.fallbackCalls).toHaveLength(1);
+    expect(emails.items.get('n')).toMatchObject({ disposition: 'suggested' });
   });
 });

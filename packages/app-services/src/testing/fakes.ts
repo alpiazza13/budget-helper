@@ -8,12 +8,21 @@ import {
   SyncCursor,
   type CalcioExtraction,
   type DecodedMessage,
+  type FallbackExtraction,
+  type MemoryEntry,
   type ParsingRules,
   type PurchaseEnrichment,
+  type SpendingTabKey,
   type SuggestionStatus,
   type TabKey,
+  type VocabCache,
 } from '@budget-helper/contracts';
-import type { CalcioExtractionRequest, PurchaseEnrichmentRequest, SheetRowResult } from '@budget-helper/domain';
+import type {
+  CalcioExtractionRequest,
+  FallbackRequest,
+  PurchaseEnrichmentRequest,
+  SheetRowResult,
+} from '@budget-helper/domain';
 import type { FetchedMessage, MailPort, NewMessageIds, SheetPort, SheetRowRead, TrashResult } from '../ports/google.js';
 import type { LogFields, Logger } from '../ports/logger.js';
 import {
@@ -25,12 +34,13 @@ import {
   type EmailsRepo,
   type Lease,
   type LockPort,
+  type MemoryRepo,
   type MetaRepo,
   type Page,
   type RulesRepo,
   type SuggestionsRepo,
 } from '../ports/persistence.js';
-import type { SuggesterPort } from '../ports/suggester.js';
+import type { SuggesterPort, SuggestionContext } from '../ports/suggester.js';
 
 /** Deep copy of plain JSON data (app-services has no DOM/Node types, so no structuredClone). */
 const copy = <T>(v: T): T => (v === undefined ? v : (JSON.parse(JSON.stringify(v)) as T));
@@ -129,10 +139,12 @@ export class FakeMeta implements MetaRepo {
     this.cursor = SyncCursor.parse(copy(c));
     return Promise.resolve();
   }
-  getVocab() {
-    return Promise.resolve(undefined);
+  readonly vocab = new Map<TabKey, VocabCache>();
+  getVocab(tabKey: TabKey) {
+    return Promise.resolve(copy(this.vocab.get(tabKey)));
   }
-  putVocab() {
+  putVocab(v: VocabCache) {
+    this.vocab.set(v.tabKey, copy(v));
     return Promise.resolve();
   }
   listMigrations() {
@@ -140,6 +152,15 @@ export class FakeMeta implements MetaRepo {
   }
   recordMigration() {
     return Promise.resolve();
+  }
+}
+
+export class FakeMemory implements Pick<MemoryRepo, 'latest'> {
+  readonly entries = new Map<string, MemoryEntry[]>();
+  readonly keys: string[] = [];
+  latest(key: string, limit = 5) {
+    this.keys.push(key);
+    return Promise.resolve(copy((this.entries.get(key) ?? []).slice(0, limit)));
   }
 }
 
@@ -238,11 +259,20 @@ export class FakeMail implements MailPort {
   }
 }
 
-/** Sheet rows per tab, as (date, priceCents) pairs starting at row 2. */
-export class FakeSheets implements Pick<SheetPort, 'findNextEmptyRow' | 'readRows'> {
-  readonly rows = new Map<TabKey, { date: string; priceCents: number }[]>();
+/** Sheet rows per tab, as (date, priceCents[, category]) starting at row 2, plus each tab's category vocabulary. */
+export class FakeSheets implements Pick<SheetPort, 'findNextEmptyRow' | 'readRows' | 'readCategoryVocab'> {
+  readonly rows = new Map<TabKey, { date: string; priceCents: number; category?: string }[]>();
+  readonly vocab = new Map<SpendingTabKey, string[]>();
   fail: Error | undefined;
+  failVocab: Error | undefined;
   readonly reads: TabKey[] = [];
+  readonly vocabReads: SpendingTabKey[] = [];
+
+  readCategoryVocab(tabKey: SpendingTabKey) {
+    this.vocabReads.push(tabKey);
+    if (this.failVocab) return Promise.reject(this.failVocab);
+    return Promise.resolve([...(this.vocab.get(tabKey) ?? [])]);
+  }
 
   findNextEmptyRow(tabKey: TabKey) {
     if (this.fail) return Promise.reject(this.fail);
@@ -255,7 +285,7 @@ export class FakeSheets implements Pick<SheetPort, 'findNextEmptyRow' | 'readRow
     for (let n = range.fromRow; n <= range.toRow; n++) {
       const r = rows[n - 2];
       if (!r) continue;
-      const row = { date: r.date, description: 'x', category: '', method: '', priceCents: r.priceCents };
+      const row = { date: r.date, description: 'x', category: r.category ?? '', method: '', priceCents: r.priceCents };
       out.push({ rowNumber: n, result: { ok: true, row } as unknown as SheetRowResult<K> });
     }
     return Promise.resolve(out);
@@ -266,9 +296,15 @@ export class FakeSheets implements Pick<SheetPort, 'findNextEmptyRow' | 'readRow
 export class StubSuggester implements SuggesterPort {
   readonly modelId = 'stub';
   readonly purchaseCalls: PurchaseEnrichmentRequest[] = [];
+  readonly fallbackCalls: FallbackRequest[] = [];
+  readonly contexts: SuggestionContext[] = [];
   fail: Error | undefined;
-  enrichPurchase(input: PurchaseEnrichmentRequest): Promise<PurchaseEnrichment> {
+  /** What `fallbackExtract` answers (default: not budget-related). */
+  fallbackAnswer: FallbackExtraction = { relevant: false, confidence: 0.9 };
+  failFallback: Error | undefined;
+  enrichPurchase(input: PurchaseEnrichmentRequest, context: SuggestionContext): Promise<PurchaseEnrichment> {
     this.purchaseCalls.push(input);
+    this.contexts.push(context);
     if (this.fail) return Promise.reject(this.fail);
     const description = input.source === 'card' ? input.merchantRaw : input.note || 'Venmo';
     return Promise.resolve({ description, category: 'Uncategorized', confidence: 0.5 });
@@ -282,6 +318,12 @@ export class StubSuggester implements SuggesterPort {
       notes: input.text.slice(0, 500),
       confidence: 0,
     });
+  }
+  fallbackExtract(input: FallbackRequest, context: SuggestionContext): Promise<FallbackExtraction> {
+    this.fallbackCalls.push(input);
+    this.contexts.push(context);
+    if (this.failFallback) return Promise.reject(this.failFallback);
+    return Promise.resolve(copy(this.fallbackAnswer));
   }
 }
 

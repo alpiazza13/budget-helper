@@ -111,6 +111,9 @@ const summary = (over: Partial<SyncSummary> = {}): SyncSummary => ({
   gaveUp: [],
   cursorAdvanced: true,
   duplicateCheckSkipped: [],
+  aiFailures: 0,
+  fallbackSuggestions: 0,
+  securitySkipped: 0,
   ...over,
 });
 
@@ -120,6 +123,15 @@ describe('formatSummary', () => {
     expect(formatSummary(summary({ cursorAdvanced: false, notStored: 2 })).at(-1)).toMatch(/NOT advanced: 2/);
     expect(formatSummary(summary({ outcome: 'not_initialized' }))[0]).toMatch(/sync:init/);
     expect(formatSummary(summary({ gaveUp: ['abc123'] })).join('\n')).toMatch(/gave up on abc123/);
+  });
+
+  it('reports the AI fallback, skipped security mail and AI failures only when there are any', () => {
+    const quiet = formatSummary(summary()).join('\n');
+    expect(quiet).not.toMatch(/AI|security/);
+    const busy = formatSummary(summary({ fallbackSuggestions: 2, securitySkipped: 1, aiFailures: 3 })).join('\n');
+    expect(busy).toMatch(/2 from the AI fallback/);
+    expect(busy).toMatch(/1 account-security email\(s\) kept from the AI/);
+    expect(busy).toMatch(/3 AI call\(s\) failed/);
   });
 });
 

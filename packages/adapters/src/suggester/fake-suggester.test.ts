@@ -26,6 +26,10 @@ describe('FakeSuggester', () => {
     expect(venmo.description).toBe('Venmo');
   });
 
+  it('answers "not budget-related" to every fallback, so unparsed mail keeps waiting in Needs attention', async () => {
+    expect(await s.fallbackExtract()).toEqual({ relevant: false, confidence: 0 });
+  });
+
   it('caps long text at the cell limit', async () => {
     const out = await s.extractCalcio({
       text: 'x'.repeat(900),
