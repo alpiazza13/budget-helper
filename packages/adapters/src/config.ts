@@ -377,8 +377,9 @@ export function loadSheetsConfig(env: RawEnv): SheetsConfig {
 }
 
 /**
- * What `pnpm sync` / `sync:init` need: data, Gmail, Sheets (the duplicate check reads the tabs), identity and routing,
- * and the suggester choice. Not the login keys (Stage 6a). `BEDROCK_*` join when the Bedrock suggester does (5b).
+ * What `pnpm sync` / `sync:init` need: data, Gmail, Sheets (the duplicate check and the AI's examples read the tabs),
+ * identity and routing, and the suggester (`BEDROCK_*` are required only with `SUGGESTER=bedrock`). Not the login keys
+ * (Stage 6a).
  */
 export const SYNC_CONFIG_KEYS = [
   ...DATA_CONFIG_KEYS,
@@ -392,6 +393,8 @@ export const SYNC_CONFIG_KEYS = [
   'CALCIO_SUBJECT_REGEX',
   'CARD_ROUTES',
   'SUGGESTER',
+  'BEDROCK_REGION',
+  'BEDROCK_MODEL_ID',
 ] as const satisfies readonly ConfigKey[];
 export const SyncConfigSchema = subsetSchema(SYNC_CONFIG_KEYS);
 export type SyncConfig = z.infer<typeof SyncConfigSchema>;

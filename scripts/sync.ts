@@ -3,8 +3,9 @@
  * `pnpm sync:watch` (= `--watch`): a run every 15 minutes in the foreground, until Ctrl-C; a failed run is reported
  * and the next one still happens.
  *
- * Needs a starting cursor first: `pnpm sync:init --from-now` or `--since YYYY-MM-DD`. Uses the fake suggester until
- * Stage 5b. Nothing is trashed while `GMAIL_TRASH_ENABLED=false` (it prints `sync.would_trash messageId=…`).
+ * Needs a starting cursor first: `pnpm sync:init --from-now` or `--since YYYY-MM-DD`. `SUGGESTER=fake` works offline;
+ * `SUGGESTER=bedrock` calls Claude on Bedrock with `AWS_PROFILE` (`--verbose` also prints token counts per call).
+ * Nothing is trashed while `GMAIL_TRASH_ENABLED=false` (it prints `sync.would_trash messageId=…`).
  */
 import { parseArgs } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -21,7 +22,10 @@ const { values } = parseArgs({
 const env = loadSyncEnvOrExit(values.env);
 const p = syncPersistence(env);
 const logger = consoleLogger(values.verbose === true);
-console.log(`(${describeTarget(env.config)}; trash ${env.config.GMAIL_TRASH_ENABLED ? 'ENABLED' : 'disabled'})`);
+console.log(
+  `(${describeTarget(env.config)}; trash ${env.config.GMAIL_TRASH_ENABLED ? 'ENABLED' : 'disabled'}; ` +
+    `suggester ${env.config.SUGGESTER})`,
+);
 
 /** One run; returns whether it completed without a run-stopping error. */
 async function once(): Promise<boolean> {

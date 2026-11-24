@@ -5,8 +5,10 @@
  */
 import { dirname, isAbsolute, resolve } from 'node:path';
 import {
+  BedrockSuggester,
   ConfigError,
   FakeSuggester,
+  createBedrockClient,
   createBlobStore,
   createGmailAdapter,
   createPersistence,
@@ -16,7 +18,7 @@ import {
   type Persistence,
   type SyncConfig,
 } from '@budget-helper/adapters';
-import { SyncService, type LogFields, type Logger } from '@budget-helper/app-services';
+import { SyncService, type LogFields, type Logger, type SuggesterPort } from '@budget-helper/app-services';
 import { REPO_ROOT, readEnvFile } from './env-file.js';
 
 export interface SyncEnv {
@@ -43,11 +45,24 @@ export function loadSyncEnvOrExit(envFlag: string | undefined): SyncEnv {
     }
     throw e;
   }
-  if (config.SUGGESTER !== 'fake') {
-    console.error('SUGGESTER=bedrock arrives in Stage 5b. Set SUGGESTER=fake in your env file for now.');
-    process.exit(1);
-  }
   return { config, baseDir: dirname(envPath) };
+}
+
+/**
+ * The suggester from config: `fake` (no network), or Claude on Bedrock signed with `AWS_PROFILE` (SSO: run
+ * `aws sso login --profile <name>` when the session has expired).
+ */
+export function createSuggester(config: SyncConfig, logger: Logger): SuggesterPort {
+  if (config.SUGGESTER === 'fake') return new FakeSuggester();
+  if (config.BEDROCK_REGION === undefined || config.BEDROCK_MODEL_ID === undefined) {
+    // loadSyncConfig already requires both with SUGGESTER=bedrock.
+    throw new Error('BEDROCK_REGION and BEDROCK_MODEL_ID are required when SUGGESTER=bedrock');
+  }
+  const client = createBedrockClient({
+    region: config.BEDROCK_REGION,
+    ...(config.AWS_PROFILE === undefined ? {} : { profile: config.AWS_PROFILE }),
+  });
+  return new BedrockSuggester({ client, modelId: config.BEDROCK_MODEL_ID, logger });
 }
 
 const under = (base: string, p: string) => (isAbsolute(p) ? p : resolve(base, p));
@@ -79,7 +94,7 @@ export function createSyncService(env: SyncEnv, p: Persistence, logger: Logger):
       memory: p.memory,
       lock: p.lock,
       blobs,
-      suggester: new FakeSuggester(),
+      suggester: createSuggester(config, logger),
       clock: systemClock,
       logger,
     },

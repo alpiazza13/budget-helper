@@ -220,11 +220,16 @@ describe('loadGmailConfig / loadSheetsConfig', () => {
     expect(message).not.toContain('sentinel');
   });
 
-  it('loadSyncConfig works without the login and Bedrock keys', () => {
+  it('loadSyncConfig works without the login keys, and needs Bedrock keys only with SUGGESTER=bedrock', () => {
     const sync = loadSyncConfig(only(SYNC_CONFIG_KEYS));
     expect(SYNC_CONFIG_KEYS).not.toContain('LOGIN_OAUTH_CLIENT_ID');
-    expect(SYNC_CONFIG_KEYS).not.toContain('BEDROCK_MODEL_ID');
     expect(sync.CARD_ROUTES).toBeTypeOf('object');
     expect(sync.CALCIO_SUBJECT_REGEX).toBeInstanceOf(RegExp);
+    expect(sync.SUGGESTER).toBe('bedrock');
+    expect(sync.BEDROCK_MODEL_ID).toBeTypeOf('string');
+
+    const fake = { ...only(SYNC_CONFIG_KEYS), SUGGESTER: 'fake', BEDROCK_MODEL_ID: '', BEDROCK_REGION: '' };
+    expect(loadSyncConfig(fake).SUGGESTER).toBe('fake');
+    expect(() => loadSyncConfig({ ...only(SYNC_CONFIG_KEYS), BEDROCK_MODEL_ID: '' })).toThrow(/BEDROCK_MODEL_ID/);
   });
 });

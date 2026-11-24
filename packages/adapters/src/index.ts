@@ -24,3 +24,4 @@ export * from './google/service-account.js';
 export * from './google/gmail-adapter.js';
 export * from './google/sheets-adapter.js';
 export * from './suggester/fake-suggester.js';
+export * from './bedrock/bedrock-suggester.js';
