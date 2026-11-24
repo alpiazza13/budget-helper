@@ -19,6 +19,7 @@ Read [docs/DESIGN.md](docs/DESIGN.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTU
 - Update docs **in the same change**: affected sections of DESIGN/ARCHITECTURE, LOCAL_DEV/SETUP/DEPLOY/RUNBOOK if commands or setup changed, PARSERS.md for parser changes.
 - A significant or hard-to-reverse decision gets a new ADR in `docs/adr/` (copy `0000-template.md`).
 - Add a line to `CHANGELOG.md`.
+- Run the reviewer agent (`subagent_type: "reviewer"`) on every commit before it's pushed to a PR branch: spending, credentials/IAM, privacy and data-safety changes are always reviewed before pushing; docs/data-only commits may be batched into the next review. Details: `/implement` Phase 4 step 4.
 
 ## Git workflow
 - One branch per stage, feature or bug fix, created from an up-to-date `main`: `stage-<n>-<short-name>` (e.g. `stage-0-scaffold`), `feature-<n>-<short-name>`, or `fix-<short-name>`.
