@@ -34,6 +34,11 @@ export interface SuggestionContext {
 export interface SuggesterPort {
   /** Recorded on every suggestion (`modelId`), e.g. `fake` or a Bedrock model ID. */
   readonly modelId: string;
+  /**
+   * Whether calls reach an AI model (and cost money). `false` for the placeholder suggesters (`SUGGESTER=off`/`fake`):
+   * sync then skips the AI call limits, the daily usage counter and the Sheets reads that only feed the prompt.
+   */
+  readonly usesAi: boolean;
   /** Description, category and period for one row on a spending tab. */
   enrichPurchase(input: PurchaseEnrichmentRequest, context: SuggestionContext): Promise<PurchaseEnrichment>;
   /** Date (resolved in New York against `sentAt`), duration, team, notes and a venue guess from a calcio log. */

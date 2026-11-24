@@ -54,9 +54,8 @@ export const bedrockProfileOf = (config: Pick<SyncConfig, 'BEDROCK_AWS_PROFILE' 
 
 /**
  * The suggester from config: `off` / `fake` (no AI, no network; recorded as that model ID), or Claude on Bedrock
- * signed with `BEDROCK_AWS_PROFILE` (the
- * kill-switch role, SETUP §4) or else `AWS_PROFILE`. SSO: run `aws sso login --profile <name>` when the session has
- * expired.
+ * signed with `BEDROCK_AWS_PROFILE` (the kill-switch role, SETUP §4) or else `AWS_PROFILE`. SSO: run
+ * `aws sso login --profile <name>` when the session has expired.
  */
 export function createSuggester(
   config: SyncConfig,

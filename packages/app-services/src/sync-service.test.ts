@@ -833,6 +833,23 @@ describe('SyncService: AI (Stage 5b)', () => {
     expect(logger.lines.filter((l) => l.event === 'sync.ai.limit_reached')).toHaveLength(1);
   });
 
+  it('with AI off (SUGGESTER=off), applies no AI limits, counts nothing and skips the prompt reads', async () => {
+    suggester.usesAi = false;
+    sheets.vocab.set('spending', ['Food']);
+    sheets.rows.set('spending', [{ date: '2026-11-01', priceCents: 100, category: 'Food' }]);
+    listing([wf('m1'), wf('m2', '$2.00'), wf('m3', '$3.00')]);
+    const summary = await service({ maxAiCallsPerRun: 1, maxAiCallsPerDay: 1 }).run();
+
+    expect(summary).toMatchObject({ suggested: 3, aiCalls: 0, aiCallsSkipped: 0 });
+    expect(summary.aiLimit).toBeUndefined();
+    expect(all().every((s) => s.warnings.length === 0)).toBe(true);
+    expect(meta.aiUsage.size).toBe(0);
+    expect(sheets.vocabReads).toEqual([]);
+    expect(memory.keys).toEqual([]);
+    // The duplicate check still reads the tab.
+    expect(sheets.reads).toEqual(['spending']);
+  });
+
   it('counts calls per run: the next run starts again from zero', async () => {
     listing([wf('m1')]);
     expect(await service({ maxAiCallsPerRun: 1 }).run()).toMatchObject({ aiCalls: 1, aiCallsSkipped: 0 });

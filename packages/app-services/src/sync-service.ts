@@ -735,9 +735,11 @@ export class SyncService {
    * Count one suggester call against the run's limit, then the New York day's (an atomic counter in Meta, so it holds
    * across runs). `false` once either is reached; the first limit hit is logged once and named in the summary. A
    * failed counter write is retryable: the message is retried next run rather than calling the AI uncounted. Calcio
-   * extraction isn't counted: it makes no AI request until Stage 5c.
+   * extraction isn't counted: it makes no AI request until Stage 5c. A suggester that doesn't use AI
+   * (`SUGGESTER=off`/`fake`) is never limited or counted: its placeholders cost nothing.
    */
   private async takeAiCall(run: RunState, messageId: string): Promise<boolean> {
+    if (!this.deps.suggester.usesAi) return true;
     const s = run.summary;
     const perRun = this.settings.maxAiCallsPerRun ?? MAX_AI_CALLS_PER_RUN;
     const perDay = this.settings.maxAiCallsPerDay ?? MAX_AI_CALLS_PER_DAY;
@@ -877,6 +879,9 @@ export class SyncService {
     const vocab: SuggestionContext['vocab'] = {};
     const recentRows: SuggestionContext['recentRows'] = {};
     const methods: SuggestionContext['methods'] = {};
+    // Without AI nothing reads the prompt context: skip the Sheets/Meta/memory reads (the duplicate check still reads
+    // the tab's rows on its own; `new_category` has nothing to flag on the placeholder category).
+    if (!this.deps.suggester.usesAi) return { vocab, recentRows, methods, memory: [] };
     for (const tab of tabs) {
       const v = await this.vocabFor(tab, run);
       if (v !== undefined) vocab[tab] = v;

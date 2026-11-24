@@ -311,6 +311,8 @@ export class FakeSheets implements Pick<SheetPort, 'findNextEmptyRow' | 'readRow
 /** Deterministic suggester recording what it was asked. */
 export class StubSuggester implements SuggesterPort {
   readonly modelId = 'stub';
+  /** Behaves like an AI suggester by default (counted against the limits); set `false` to act like `SUGGESTER=off`. */
+  usesAi = true;
   readonly purchaseCalls: PurchaseEnrichmentRequest[] = [];
   readonly fallbackCalls: FallbackRequest[] = [];
   readonly contexts: SuggestionContext[] = [];

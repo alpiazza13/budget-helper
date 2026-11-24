@@ -82,6 +82,7 @@ export interface BedrockSuggesterOptions {
 
 export class BedrockSuggester implements SuggesterPort {
   readonly modelId: string;
+  readonly usesAi = true;
   private readonly calcio = new FakeSuggester();
 
   constructor(private readonly opts: BedrockSuggesterOptions) {

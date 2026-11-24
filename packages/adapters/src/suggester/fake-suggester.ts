@@ -27,6 +27,8 @@ export class FakeSuggester implements SuggesterPort {
    *   so suggestions made without AI can be told apart later.
    */
   constructor(readonly modelId: 'fake' | 'off' = FAKE_MODEL_ID) {}
+  /** No AI, no cost: sync skips the AI limits and the prompt's Sheets reads. */
+  readonly usesAi = false;
 
   /** Description = the merchant text or the Venmo note (or `Venmo`); category `Uncategorized`; no period. */
   enrichPurchase(input: PurchaseEnrichmentRequest): Promise<PurchaseEnrichment> {

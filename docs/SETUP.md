@@ -39,9 +39,11 @@ Needs `GMAIL_OAUTH_CLIENT_ID`, `GMAIL_OAUTH_CLIENT_SECRET` and `GMAIL_ACCOUNT` i
 
    **Last checked: 2026-11-23** (by the owner), [Amazon Bedrock FAQs → Security](https://aws.amazon.com/bedrock/faqs/#security--banojj):
    > **Will AWS and third-party model providers use customer inputs to or outputs from Amazon Bedrock to train Amazon Nova, Amazon Titan or any third-party models?**
+   >
    > No, AWS and the third-party model providers will not use any inputs to or outputs from Amazon Bedrock to train Amazon Nova, Amazon Titan, or any third-party models.
    >
    > **Are user inputs and model outputs made available to third-party model providers?**
+   >
    > No. Users' inputs and model outputs are not shared with any model providers.
 4. **Billing guardrail**: create an AWS Budget of $5/month with an email alert now. Don't wait for Stage 9.
 5. **Bedrock kill switch** (optional, recommended): when the budget is exceeded, AWS denies the role that Bedrock calls use, so AI spending stops on its own, without anyone acting. The code's own limits (100 AI calls per sync run, 100 per day; DESIGN §12) limit the rate; this limits the total. Billing data lags by some hours, so it fires a little after the threshold is crossed. Replace `<ACCOUNT_ID>` (12 digits, top right of the console) and `<AWS_REGION>`; never commit them.
