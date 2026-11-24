@@ -116,7 +116,10 @@ export function formatSummary(s: SyncSummary): string[] {
     lines.push(`  gave up on ${s.gaveUp.join(', ')} after repeated failures (RUNBOOK: "sync gave up on a message")`);
   }
   if (s.duplicateCheckSkipped.length > 0) {
-    lines.push(`  duplicate check skipped the sheet for: ${s.duplicateCheckSkipped.join(', ')} (couldn't read it)`);
+    lines.push(
+      `  couldn't read the sheet for: ${s.duplicateCheckSkipped.join(', ')} ` +
+        '(no sheet duplicate check and no AI examples from it this run)',
+    );
   }
   lines.push(
     s.cursorAdvanced

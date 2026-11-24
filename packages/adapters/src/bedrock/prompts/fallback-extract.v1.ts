@@ -8,6 +8,12 @@ import type { SuggestionContext } from '@budget-helper/app-services';
 import type { FallbackRequest } from '@budget-helper/domain';
 import { dateWithWeekday, nullable, num, rulesSection, section, str, tabSections } from './render.js';
 
+/**
+ * Angle brackets in email text become look-alikes, so a body can't close `<email>` and open sections of its own.
+ * Amounts never contain them, so the amount check (run on the unescaped text) is unaffected.
+ */
+const untag = (s: string) => s.replace(/</g, '‹').replace(/>/g, '›');
+
 export const FALLBACK_EXTRACT_V1 = {
   id: 'fallback-extract@1',
 
@@ -44,7 +50,7 @@ export const FALLBACK_EXTRACT_V1 = {
         : `Forwarded to the inbox by: ${input.forwardedBy === 'owner' ? 'the owner' : 'someone else'}`,
       `Sent: ${dateWithWeekday(input.sentDate)}, New York time`,
       input.originalDate === undefined ? undefined : `Original message date: ${dateWithWeekday(input.originalDate)}`,
-      `Subject: ${input.subject}`,
+      `Subject: ${untag(input.subject)}`,
     ].filter((l) => l !== undefined);
     const knownSender =
       input.mode === 'judgment_only'
@@ -60,7 +66,7 @@ export const FALLBACK_EXTRACT_V1 = {
       knownSender,
       section(
         'email',
-        `${facts.join('\n')}\n\n${input.text}${input.truncated ? '\n[… the rest of the email was cut]' : ''}`,
+        `${facts.join('\n')}\n\n${untag(input.text)}${input.truncated ? '\n[… the rest of the email was cut]' : ''}`,
       ),
       'Answer with the JSON object only.',
     ]
