@@ -96,8 +96,8 @@ interface MailPort      { currentHistoryId(): Promise<string>;
 interface SheetPort     { readHeader(tab): Promise<string[]>; readRows(tab, {fromRow, toRow}): Promise<{rowNumber, result}[]>;
                           findNextEmptyRow(tab): Promise<number>; writeRow(tab, rowNumber, row): Promise<void>;
                           writeCell(tab, rowNumber, column A–F, value): Promise<void>; readCategoryVocab(tab): Promise<string[]> }
-interface SuggesterPort { modelId; enrichPurchase(input): Promise<PurchaseEnrichment>; extractCalcio(input): Promise<CalcioExtraction>;
-                          fallbackExtract(input): Promise<FallbackExtraction> /* Stage 5b */ }
+interface SuggesterPort { modelId; enrichPurchase(input, context): Promise<PurchaseEnrichment>; extractCalcio(input): Promise<CalcioExtraction>;
+                          fallbackExtract(input, context): Promise<FallbackExtraction> }
 interface Logger        { info(event, fields?); warn(event, fields?); error(event, fields?) }  // IDs, counts, codes only
 interface BlobPort      { put(key, body: Uint8Array | string): Promise<void>; get(key): Promise<Uint8Array | undefined> }
 interface LockPort      { acquire(name, ttlMs): Promise<Lease | undefined>; renew(lease, ttlMs): Promise<Lease | undefined>;
@@ -105,7 +105,9 @@ interface LockPort      { acquire(name, ttlMs): Promise<Lease | undefined>; rene
 interface Clock         { now(): Date }
 // + repositories: UsersRepo, EmailsRepo, SuggestionsRepo, InteractionsRepo, MemoryRepo, RulesRepo, MetaRepo
 ```
-The suggester port (`ports/suggester.ts`) takes the requests built by the domain (`enrichmentRequest`: tab, amount, date, merchant text or Venmo note and counterparty *class*, never the counterparty's name) and returns the contracts' `PurchaseEnrichment` / `CalcioExtraction` (judgment fields only; zod-validated). `FakeSuggester` (`packages/adapters/src/suggester/`, `SUGGESTER=fake`) returns deterministic placeholders: the merchant text or Venmo note as the description, category `Uncategorized`. The Bedrock suggester arrives in Stage 5b, with `fallbackExtract`.
+The suggester port (`ports/suggester.ts`) takes the requests built by the domain (`enrichmentRequest`: tab, amount, date, merchant text or Venmo note and counterparty *class*, never the counterparty's name; `fallbackRequest`: the redacted subject and text of an unparsed email, the sender as a class, the New York send date, and `mode: judgment_only` for a known sender) plus a `SuggestionContext` (rules text, per tab the category vocabulary, recent rows and methods, merchant memory; DESIGN §12), and returns the contracts' `PurchaseEnrichment` / `CalcioExtraction` / `FallbackExtraction` (zod-validated). A method that still fails after its retry throws; `SyncService` then uses `placeholderEnrichment` + `needs_review`, or leaves an unparsed email without a suggestion.
+- `FakeSuggester` (`packages/adapters/src/suggester/`, `SUGGESTER=fake`) is deterministic and offline: the merchant text or Venmo note as the description, category `Uncategorized`, and every fallback "not budget-related".
+- `BedrockSuggester` (`packages/adapters/src/bedrock/`, `SUGGESTER=bedrock`, [ADR-0019](adr/0019-anthropic-bedrock-sdk-structured-outputs.md)) calls Claude through Anthropic's Bedrock SDK, signed with `AWS_PROFILE`. It uses structured outputs with JSON schemas from versioned prompt templates (`prompts/enrich-purchase.v1.ts`, `prompts/fallback-extract.v1.ts`), effort `low`, a 30 s timeout and one retry for throttling, 5xx, timeouts or an invalid answer; then it throws a value-free `BedrockSuggesterError` (`code` such as `http_429`, `invalid_output`, `refusal`). It logs token counts and codes only. Calcio uses the fake extraction until Stage 5c.
 
 Persistence ports live in `packages/app-services/src/ports/persistence.ts`, with the shared `VersionConflictError` and `AlreadyExistsError`. `BlobPort` uses `Uint8Array`, not Node's `Buffer`, because app-services does no I/O. `get` returns `undefined` for a missing key.
 
@@ -163,7 +165,7 @@ Table names are `TABLE_PREFIX` + the name below (`bh-dev-Users` locally; prod ge
 |---|---|---|---|
 | `Users` | PK `email` (lowercased) | `permissions: ('read'\|'write'\|'admin')[]`, `createdAt`, `addedBy`, `lastLoginAt` | — |
 | `SourceEmails` | PK `messageId` | `threadId`, `from`, `to`, `subject`, `internalDate`, `historyId`, `blobKeyHtml`, `blobKeyText`, `blobKeyHeaders`, `parserId`, `disposition` (`suggested`\|`ignored`\|`unparsed`), `suggestionIds[]`, `version`, `trashedAt?`, `dismissedAt?`, `ingestedAt` | `byDisposition` (PK `disposition`, SK `internalDate`) |
-| `Suggestions` | PK `id` (ULID) | `kind` (`purchase`\|`venmo_payment`\|`reimbursement`\|`calcio`\|`fallback`), `status`, `version`, `sourceMessageIds[]`, `dedupeKey?`, `aiOperations`, `operations`, `opStatus[]`, `warnings[]`, `confidence`, `rulesVersion`, `modelId`, `parsedEvent`, `createdAt`, `updatedAt`, `publishedAt?`, `publishError?` | `byStatus` (PK `status`, SK `createdAt`), `byDedupeKey` (PK `dedupeKey`, sparse) |
+| `Suggestions` | PK `id` (ULID) | `kind` (`purchase`\|`venmo_payment`\|`reimbursement`\|`calcio`\|`fallback`), `status`, `version`, `sourceMessageIds[]`, `dedupeKey?`, `aiOperations`, `operations`, `draft?` (fallback only: a partial row to complete by hand, with no operations), `opStatus[]`, `warnings[]`, `confidence`, `rulesVersion`, `modelId`, `parsedEvent`, `createdAt`, `updatedAt`, `publishedAt?`, `publishError?` | `byStatus` (PK `status`, SK `createdAt`), `byDedupeKey` (PK `dedupeKey`, sparse) |
 | `Interactions` | PK `suggestionId`, SK `sk` = `<at>#<id>` | `id` (ULID), `at`, `action` (`edit`\|`approve`\|`reject`\|`retry`\|`dismiss`), `userEmail`, `before`, `after`, `note?` | — |
 | `Memory` | PK `key` (`merchant#<normalized>` or `calcio-team#<team>`), SK `sk` = `<at>#<suggestionId>` | `at`, `tabKey`, `row` (final approved values), `suggestionId` | — |
 | `ParsingRules` | PK `ruleset` (`default`), SK `sk` = version zero-padded to 6 digits | `version`, `text`, `createdBy`, `createdAt`, `active` | — |
@@ -260,18 +262,18 @@ sequenceDiagram
     S->>G: messages.get(format=raw) → skip Draft/Spam/Trash
     S->>P: unwrap forward, parse → events (no parser → unparsed; every email is stored, ADR-0018)
     S->>D: Venmo self↔partner: find the other copy (byDedupeKey, date ±1, + this run's) → link instead of a new suggestion
-    S->>AI: enrich / extract (validated with zod)
+    S->>AI: enrich / extract, or for unparsed mail (not account-security) the fallback on redacted text (validated with zod)
     S->>P: build draft; possible_duplicate vs pending appends + the tab's last 200 sheet rows
     S->>D: put blobs, Suggestion(pending) / link, then SourceEmail (last)
     S->>G: trash if due (AUTO_TRASH_IGNORED, or linked only to resolved suggestions); disabled → log "would trash"
   end
   S->>M: save new historyId, lastSuccessAt (only if every message was stored); release lock
 ```
-Code: `SyncService` (`packages/app-services/src/sync-service.ts`) over the domain's `parseView`, `planVenmo`/`enrichmentRequest`/`buildDraft` (`suggestion-builder.ts`), `duplicateWarnings`, `venmoDedupeLookupKeys`/`venmoLinkDecision` (`dedupe.ts`). CLI: `pnpm sync` (`scripts/sync.ts`); wiring in `scripts/lib/sync-wiring.ts`.
+Code: `SyncService` (`packages/app-services/src/sync-service.ts`) over the domain's `parseView`, `planVenmo`/`enrichmentRequest`/`buildDraft` (`suggestion-builder.ts`), `duplicateWarnings`, `newCategoryWarnings` (`categories.ts`), `venmoDedupeLookupKeys`/`venmoLinkDecision` (`dedupe.ts`), and for unparsed mail `isAccountSecurityMail`, `fallbackRequest`/`fallbackDraft` (`fallback.ts`) and `redactForAi` (`redact.ts`). CLI: `pnpm sync` (`scripts/sync.ts`); wiring in `scripts/lib/sync-wiring.ts`.
 
 **Failure policy.** Each message is processed independently.
 - A message that can't be **fetched, looked up against storage** (dedupe, pending suggestions, rules version) **or stored** (Gmail, DynamoDB or blob error) isn't recorded at all; the cursor is **not** advanced while any message of the run failed that way, so the next run retries it (stored messages are skipped). `lastError` says how many, and the cursor's `failing` list records how many runs each one has failed and since when. Once a message has failed 3 runs **and** its first failure is at least 24 h old, sync **gives up** on it (logs `sync.message.gave_up` once, names it in `lastError`): one poison message can't freeze the cursor, while an outage (Gmail 5xx, storage down) only delays mail instead of skipping it (RUNBOOK).
-- A failure **after the fetch** (parser, suggester, builder, validation) stores the email as `unparsed` with no suggestion, so one bad message can't block the inbox. Unparsed emails have no suggestion until Stage 5b adds the AI fallback.
+- A failure **after the fetch** (parser, builder, validation, calcio extraction) stores the email as `unparsed` with no suggestion, so one bad message can't block the inbox. The suggester is the exception, so an AI outage never costs a known-sender email: a failed enrichment gives a suggestion with placeholders and `needs_review`, and a failed fallback leaves the email `unparsed` (both counted as `aiFailures` in the summary).
 - A wrong mailbox (`WrongMailboxError`), a revoked token (`invalid_grant`) or a lost lock stops the run, records `lastError` and leaves the cursor where it was. The lease is renewed when less than half is left, checked again before each message's writes (a slow fetch or AI call may have eaten it) and renewed before the cursor write; after losing it, the run writes nothing more, not even `lastError`, since another run now owns the cursor. Google requests time out after 20 s (`GOOGLE_REQUEST_TIMEOUT_MS`).
 - The email is written **last**: its existence marks the message as done. A crash between creating a suggestion and creating its email reprocesses the message next run. Suggestion IDs are derived from the message and event (`suggestionIdFor`, `packages/app-services/src/suggestion-id.ts`: a ULID whose time part is the message's receive time and whose other 80 bits hash `messageId#eventIndex`), so the re-run finds the stored suggestion and reuses it: no second suggestion (an adjust-only reimbursement would otherwise reduce the row twice) and no second AI call.
 
@@ -279,7 +281,9 @@ Code: `SyncService` (`packages/app-services/src/sync-service.ts`) over the domai
 
 **Duplicate check.** Appends are compared (tab, date, amount) with pending suggestions (listed once per run, plus this run's) and with the last 200 rows of each tab the run appends to (read once per tab per run). If a tab can't be read, the check uses only the pending suggestions for it and the summary says so; the sync itself carries on.
 
-**What is stored.** Every message except Spam, Trash, drafts and mail the inbox itself sent (`SENT` without `INBOX`) is stored ([ADR-0018](adr/0018-store-every-inbox-email.md)); there is no sender filter. One no parser handles is `unparsed`, with no suggestion until Stage 5b's AI fallback, and shows under "Needs attention".
+**What is stored.** Every message except Spam, Trash, drafts and mail the inbox itself sent (`SENT` without `INBOX`) is stored ([ADR-0018](adr/0018-store-every-inbox-email.md)); there is no sender filter. One no parser handles gets the AI fallback (DESIGN §12). If the fallback proposes something, the email is `suggested` with a `fallback` suggestion; otherwise it stays `unparsed` and shows under "Needs attention". Account-security mail is never sent to the AI.
+
+**AI context.** Per run, the rules are read once; per tab, the category vocabulary (Meta `vocab#<tab>` cache, re-read from the sheet when older than 6 h; on a read failure a stale cache is used, or none, which skips `new_category`) and the last 200 rows (shared with the duplicate check; the AI gets the last 50). Memory (`merchant#<normalized>`) is read per card purchase. All of it except the rules is best-effort: a failed read leaves it out of the prompt.
 
 On the 404 fallback, `messages.list` excludes Trash: processed mail is in Trash, and mail trashed by hand before the app existed must not come back as suggestions. `fallbackSince` = last success (or `startFrom`) minus a day; messages already stored are skipped.
 
@@ -330,7 +334,7 @@ All config is read once by `packages/adapters/src/config.ts`, validated with zod
 | API | Vitest calling `app.request()` (Hono) | authz matrix, CSRF, validation, error codes |
 | Web | Vitest + React Testing Library + MSW | components, forms, optimistic updates |
 | E2E | Playwright against the local stack with fake Gmail/Sheets/Suggester | sign-in (test-mode auth bypass, only allowed when `NODE_ENV=test`), approve, edit, reject, reimbursement |
-| AI eval | `pnpm eval` | runs the suggester over scrubbed fixtures + the approval history; reports field-level agreement. Not part of CI (costs money). |
+| AI eval | `pnpm eval` (`scripts/eval.ts`) | runs the Bedrock suggester, with the real rules and dev-sheet context, over: the parser fixtures with an owner-written `enrichment.expected.json`, the published suggestions in the local DB, and the synthetic unparsed emails in `scripts/eval/fallback-cases.json` (scored on the final draft). Reports agreement per field. `--fake` runs offline. Not part of CI (costs Bedrock tokens, a few cents at most per run). |
 
 **Live Google tests** run only via `pnpm test:live`, never in `pnpm test` or CI, and refuse to start unless `LIVE_TESTS=1`. They read the repo's `.env` only, never `--env` or `.env.prod-local`; only `LIVE_TESTS` itself may come from the shell. The Sheets tests abort unless the spreadsheet's title contains `(dev)`, write only to a throwaway `bh-live-<ulid>` tab that they delete afterwards, and only read the real tabs (header check). The Gmail tests are read-only, with trashing forced off. Assertions compare booleans, counts and synthetic values, so no email or sheet content is printed.
 

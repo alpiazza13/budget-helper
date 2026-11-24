@@ -1,7 +1,7 @@
 # Email parsing
 
 ## How a message is handled
-1. **Ingest** (sync): every message in the budget inbox is stored, except Spam, Trash, drafts and mail the inbox sent ([ADR-0018](adr/0018-store-every-inbox-email.md)). There is no sender filter: whatever no parser handles (step 4) is stored as `unparsed` and shown under "Needs attention", and from Stage 5b gets the AI fallback. A message whose unwrapping throws (a bug) is stored as `unparsed` too. `INGEST_SENDERS` lists the known alert senders; it no longer filters anything, and the fixture scrubber keeps their domains (step 2 under Adding or fixing a parser).
+1. **Ingest** (sync): every message in the budget inbox is stored, except Spam, Trash, drafts and mail the inbox sent ([ADR-0018](adr/0018-store-every-inbox-email.md)). There is no sender filter: whatever no parser handles (step 4) gets the AI fallback on its redacted text (DESIGN §12; account-security mail excepted): a `fallback` suggestion if it is budget-related, otherwise it stays `unparsed` and shows under "Needs attention". A known sender whose email its parser can't read (`unparsed` with a `parserId`) gets AI description and category only, never an amount or date. A message whose unwrapping throws (a bug) is stored as `unparsed` too. `INGEST_SENDERS` lists the known alert senders; it no longer filters anything, and the fixture scrubber keeps their domains (step 2 under Adding or fixing a parser).
 2. **Unwrap forwards** (`unwrapForwarded`, `packages/domain/src/parsers/forwarded.ts`): if the body contains a Gmail (`---------- Forwarded message ---------`) or Apple Mail (`Begin forwarded message:`) block, the inner `From`, `Subject`, `Date` and the body after the block are extracted. Header values wrapped onto the next line (long Venmo subjects) are joined. The envelope sender is kept separately, because it decides Venmo account ownership. The result is a `MessageView`.
 3. **Parser selection**: the first parser in the registry (`buildParserRegistry`) whose `matches(view)` is true.
 4. **Parse** → a `ParseResult` (`packages/contracts/src/events.ts`):
@@ -39,6 +39,7 @@ Each fixture is a folder `packages/domain/test/fixtures/<parser-id>/<case-name>/
 - `headers.json`: `{ id, internalDate, from, to?, subject, date? }`, decoded header values (the `DecodedMessage` fields without bodies);
 - `body.html` and/or `body.txt`: the decoded bodies;
 - `expected.json`: the `ParseResult` the golden test (`parsers/golden.test.ts`) expects. A fixture without one fails the test.
+- `enrichment.expected.json` (only for fixtures whose event the AI is asked about: routed card purchases, and Venmo payments where the owner or partner is the payer): the Description, Category and Period the owner would have written, for `pnpm eval` (ARCHITECTURE §10). `_hint` summarizes the email; empty fields mean "not filled in yet" (eval skips them). The golden test ignores it, `pnpm fixtures:scrub` leaves it alone, and `scripts/lib/eval.test.ts` checks each one is valid. No names in the values.
 
 Fixtures are excluded from Prettier (`.prettierignore`): they must stay byte-for-byte as scrubbed.
 

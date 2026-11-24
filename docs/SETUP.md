@@ -27,9 +27,15 @@ pnpm gmail:authorize
 Needs `GMAIL_OAUTH_CLIENT_ID`, `GMAIL_OAUTH_CLIENT_SECRET` and `GMAIL_ACCOUNT` in `.env`. A browser opens. Sign in **as the budget inbox account** (not your personal one); Google warns "Google hasn't verified this app" → **Continue**, then approve `gmail.modify`. The script writes the refresh token straight into `.env` as `GMAIL_REFRESH_TOKEN` (it is never printed) and refuses, and revokes, a token for any account other than `GMAIL_ACCOUNT`. Then run `pnpm config:check` and `pnpm secrets:gitleaks`. While the app is in *Testing* the token expires after about 7 days: fine for capturing fixtures, not for sync. Redo this if you see `invalid_grant` (see RUNBOOK).
 
 ## 4. AWS account
-1. Create an AWS account (or reuse one). Turn on MFA for root; create an admin IAM Identity Center user for yourself.
-2. Configure the CLI profile `budget-helper` (`aws configure sso`).
-3. **Bedrock**: in `BEDROCK_REGION`, open Bedrock → Model access → enable a Claude Haiku-class model. Put its model or inference-profile ID in `BEDROCK_MODEL_ID`. Confirm the current Bedrock data-privacy statement (no training on inputs) and note the date you checked here.
+1. Create an AWS account (or reuse one). Turn on MFA for root. Create an admin **IAM Identity Center** user for yourself; this isn't a classic IAM user with access keys, so no permanent secret sits on disk:
+   1. IAM Identity Center → choose the region you use for `AWS_REGION` → **Enable** (organization instance).
+   2. **Users → Add user** (yourself); accept the email invite, set a password and MFA.
+   3. **Permission sets → Create** → predefined `AdministratorAccess`.
+   4. **AWS accounts** → your account → **Assign users or groups** → your user with that permission set.
+   5. Dashboard → copy the **AWS access portal URL** (the IPv4-only one, `https://d-…awsapps.com/start`).
+2. Configure the CLI profile `budget-helper`: `aws configure sso --profile budget-helper` (session name `budget-helper`, the portal URL, the Identity Center region, the account and `AdministratorAccess`, default region = `AWS_REGION`, output `json`). Set `AWS_PROFILE=budget-helper` in `.env`. Sessions expire after some hours: `aws sso login --profile budget-helper` renews them.
+3. **Bedrock**: in `BEDROCK_REGION`, open Bedrock → Model catalog → **Claude Haiku 5.5** and request access (Anthropic's short use-case form). New or little-used accounts may get *"Your account is not authorized to perform this action"*: open a free **Account and billing** support case asking for Anthropic model access on Bedrock (state the region, the model and the use case); AWS answers within a few business days. Set `BEDROCK_MODEL_ID=us.anthropic.claude-haiku-5-5` (US-only inference profile; ADR-0019). If the first real call reports the model ID as unknown (`http_400`/`http_404`), try the bare `anthropic.claude-haiku-5-5`.
+   Confirm the current Bedrock data-privacy statement (Bedrock User Guide → Security → Data protection: prompts and completions aren't stored or used to train models) and note the date you checked here. Last checked: _not yet (Stage 5b)_.
 4. **Billing guardrail**: create an AWS Budget of $5/month with an email alert now. Don't wait for Stage 9.
 
 ## 5. Local secrets and private rules
@@ -51,4 +57,6 @@ Lines starting with `#` are ignored. CI **fails** on pushes and same-repo PRs if
 ```bash
 pnpm users:add you@example.com --perms read,write,admin
 pnpm rules:set ./my-rules.md     # my-rules.md is gitignored; rules live in the DB
+pnpm rules:show                  # the active version (--text prints it)
 ```
+`my-rules.md` is plain English for the AI: how you write descriptions, which category to use when, and period rules (e.g. groceries → the store name; subway → the week as `11/17-11/23`). The AI already sees your categories and recent rows, so write the rules those don't show. Refer to the partner as "partner". The text is sent with every AI request.

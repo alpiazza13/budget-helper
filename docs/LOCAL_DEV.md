@@ -53,7 +53,7 @@ pnpm sync:watch             # sync every 15 min in the foreground
 ```
 
 ## Sync (budget inbox → local suggestions)
-Reads the real budget inbox (trash disabled), reads the dev sheet (for the duplicate check only), and writes emails and suggestions to local DynamoDB and `.data/blobs/`. **Every** inbox email is stored (not Spam, Trash, drafts or mail the inbox sent; [ADR-0018](adr/0018-store-every-inbox-email.md)); ones no parser handles are `unparsed`, with no suggestion until Stage 5b.
+Reads the real budget inbox (trash disabled), reads the dev sheet (for the duplicate check and the AI's examples), and writes emails and suggestions to local DynamoDB and `.data/blobs/`. **Every** inbox email is stored (not Spam, Trash, drafts or mail the inbox sent; [ADR-0018](adr/0018-store-every-inbox-email.md)); ones no parser handles get the AI fallback with `SUGGESTER=bedrock` (a `fallback` suggestion, or `unparsed` in Needs attention).
 ```bash
 pnpm sync:init --since 2026-11-01   # first time: process mail received since then (Trash excluded)
 #   or: pnpm sync:init --from-now   # skip everything already in the inbox (cut-over, Stage 8)
@@ -61,7 +61,10 @@ pnpm sync                           # one run, then a summary of counts
 pnpm sync --verbose                 # also one line per stored message (message ID, disposition, counts)
 pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 ```
-- Needs `SUGGESTER=fake` until Stage 5b (descriptions are the merchant text or Venmo note, category `Uncategorized`), and the Gmail, Sheets and data keys (`pnpm config:check`). The login and Bedrock keys aren't needed.
+- Needs the Gmail, Sheets and data keys (`pnpm config:check`); the login keys aren't needed.
+- **Suggester**: `SUGGESTER=fake` is offline and free (descriptions are the merchant text or Venmo note, category `Uncategorized`; unparsed emails get no suggestion). `SUGGESTER=bedrock` calls Claude on Bedrock with `BEDROCK_REGION`, `BEDROCK_MODEL_ID` and the `AWS_PROFILE` SSO login: when the session has expired, run `aws sso login --profile budget-helper` first. A run prints `aiFailures` when calls failed (placeholders used, or the email left in Needs attention), and `--verbose` adds one `bedrock.call` line per call with token counts. The startup line says which suggester is in use.
+- **Parsing rules** (what the AI follows for descriptions, categories and periods): write them in `my-rules.md` at the repo root (gitignored), then `pnpm rules:set ./my-rules.md`; it stores a new version, and later syncs use it. `pnpm rules:show` shows the active version; `--text` prints it. Write "partner", not her name: the text goes to the AI with every request.
+- **Emails already stored aren't re-processed**: unparsed emails stored before you switched to `SUGGESTER=bedrock` keep no suggestion. To run the AI over them, use the clean slate below.
 - Re-running is safe: stored messages are skipped. `sync:init --since <date> --force` re-lists the same mail to check that (it reports "already stored").
 - `sync:init` refuses to replace an existing cursor without `--force`.
 - **Clean slate** (local only; Gmail and the sheet are untouched):
@@ -80,6 +83,7 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 - `BUDGET_SPREADSHEET_ID` = **dev copy**.
 - `GMAIL_TRASH_ENABLED=false`: the app logs `would trash <messageId>` instead.
 - `SUGGESTER=fake` when you're offline or don't want Bedrock charges; suggestions are deterministic placeholders.
+- `pnpm eval` reads the dev sheet (read-only) and calls Bedrock (a few cents at most); `pnpm eval --fake` checks the harness for free. Fill in `enrichment.expected.json` next to the fixtures for it to score enrichments (PARSERS.md "Fixtures"); `--show` prints the values for fixture and synthetic cases.
 - Never set `GOOGLE_SDK_NODE_LOGGING`: the Google client libraries would then log full requests and responses, including email content, rows and tab titles (ADR-0016).
 
 ## Useful commands
@@ -98,17 +102,17 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 | `pnpm users:add <email> --perms read,write[,admin]`       | allowlist a user, or change an existing user's permissions                                                              |
 | `pnpm users:list` / `pnpm users:remove <email>`           | show / revoke the allowlist                                                                                             |
 | `pnpm meta:unlock <name>`                                 | force-release a stuck lease (`sync`, `migrate`, `sheet:<tab>`)                                                          |
-| `pnpm rules:set <file>` / `pnpm rules:show`               | manage parsing rules                                                                                                    |
+| `pnpm rules:set <file>` / `pnpm rules:show [--text]`      | store a new parsing-rules version from a file (e.g. `./my-rules.md`) / show the active one (`--text` prints it)         |
 | `pnpm sync` / `pnpm sync:watch`                           | one sync run / every 15 min (see [Sync](#sync-budget-inbox--local-suggestions))                                         |
 | `pnpm sync:init --from-now` / `--since YYYY-MM-DD`        | set where sync starts: "now" (skip existing mail) or a New York date; `--force` replaces an existing cursor             |
 | `pnpm gmail:authorize`                                    | loopback OAuth for the budget inbox; writes `GMAIL_REFRESH_TOKEN` into `.env` (SETUP §3)                                |
 | `pnpm fixtures:capture --into <parser-id> --query "<gmail query>" --limit 5` | pull raw samples (incl. Trash, read-only) into gitignored `fixtures-raw/<parser-id>/`; a query starting with `-` needs `--query="-…"` |
 | `pnpm fixtures:scrub`                                     | scrub `fixtures-raw/` → `packages/domain/test/fixtures/` (review every file! see PARSERS.md)                            |
 | `pnpm gen:openapi`                                        | regenerate `openapi.json` + client types                                                                                |
-| `pnpm eval`                                               | run the AI suggester over fixtures/history and report agreement (costs Bedrock tokens)                                  |
+| `pnpm eval [--fake] [--show] [--only enrich\|fallback]`   | run the Bedrock suggester over the eval cases and report agreement per field (a few cents; `--fake` is free)            |
 | `pnpm secrets:gitleaks`                                   | regenerate private gitleaks rules after changing `.env`                                                                 |
 
-Commands for later stages (rules, e2e, eval, openapi) appear as those stages land. For the data commands (`db:*`, `migrate`, `users:*`, `meta:unlock`) and how tests use DynamoDB Local, see [Local database](#local-database).
+`rules:*` and `eval` exist since Stage 5b (see [Sync](#sync-budget-inbox--local-suggestions)); e2e and openapi arrive with their stages. For the data commands (`db:*`, `migrate`, `users:*`, `meta:unlock`) and how tests use DynamoDB Local, see [Local database](#local-database).
 
 ## Live Google tests
 `LIVE_TESTS=1 pnpm test:live` (or `LIVE_TESTS=1` in `.env`) runs `packages/*/src/**/*.live.test.ts` against the real APIs, using the repo's `.env` only (there's no `--env`, and apart from `LIVE_TESTS` itself, variables exported in your shell are ignored). It takes about 10 s. Run it after changing a Google adapter, after Google setup (SETUP §2), or when you suspect Google changed something.
