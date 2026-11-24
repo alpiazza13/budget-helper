@@ -76,6 +76,20 @@ describe('runSyncInit', () => {
     await running.lock.acquire(SYNC_LOCK, 1);
     expect((await runSyncInit({ mode: 'from-now' }, false, { ...running, mail, now })).lines[0]).toMatch(/running/);
   });
+
+  it('checks for an existing cursor only while holding the lock, and releases it after refusing', async () => {
+    const m = memory({ historyId: '1' });
+    const seenWithLock: boolean[] = [];
+    const getSyncCursor = m.meta.getSyncCursor.bind(m.meta);
+    m.meta.getSyncCursor = () => {
+      seenWithLock.push(m.held.has(SYNC_LOCK));
+      return getSyncCursor();
+    };
+    const out = await runSyncInit({ mode: 'from-now' }, false, { ...m, mail, now });
+    expect(out.lines[0]).toMatch(/already exists/);
+    expect(seenWithLock).toEqual([true]);
+    expect(m.held.has(SYNC_LOCK)).toBe(false);
+  });
 });
 
 const summary = (over: Partial<SyncSummary> = {}): SyncSummary => ({

@@ -54,22 +54,24 @@ export async function runSyncInit(
   force: boolean,
   deps: { meta: MetaRepo; lock: LockPort; mail: Pick<MailPort, 'currentHistoryId'>; now: () => Date },
 ): Promise<CliResult> {
-  const existing = await deps.meta.getSyncCursor();
-  if (existing && !force) {
-    return {
-      code: 1,
-      lines: [
-        `A sync cursor already exists (${describeCursor(existing)}).`,
-        'Re-run with --force to replace it. Mail between the old and the new starting point would then be skipped or re-listed.',
-      ],
-    };
-  }
   if (mode.mode === 'since' && mode.date > localDateOf(deps.now())) {
     return { code: 1, lines: ['--since must not be in the future (New York date).'] };
   }
+  // Lock first, then check: a sync that finishes between the check and the write could otherwise have its new
+  // cursor replaced without --force.
   const lease = await deps.lock.acquire(SYNC_LOCK, SYNC_LOCK_TTL_MS);
   if (!lease) return { code: 1, lines: ['A sync is running (lock#sync is held). Try again when it has finished.'] };
   try {
+    const existing = await deps.meta.getSyncCursor();
+    if (existing && !force) {
+      return {
+        code: 1,
+        lines: [
+          `A sync cursor already exists (${describeCursor(existing)}).`,
+          'Re-run with --force to replace it. Mail between the old and the new starting point would then be skipped or re-listed.',
+        ],
+      };
+    }
     const cursor: SyncCursor =
       mode.mode === 'from-now'
         ? { historyId: await deps.mail.currentHistoryId(), startFrom: deps.now().toISOString() }
