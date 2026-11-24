@@ -2,6 +2,7 @@ import type { DecodedMessage, Suggestion } from '@budget-helper/contracts';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GoogleApiError, WrongMailboxError } from './ports/google.js';
 import {
+  AI_CAP_WARNING,
   GIVE_UP_AFTER_MS,
   MAX_MESSAGE_RUNS,
   SHEET_LOOKBACK_ROWS,
@@ -807,6 +808,27 @@ describe('SyncService: AI (Stage 5b)', () => {
     listing([wf('m2', '$1.00')], '30');
     expect(await service().run()).toMatchObject({ suggested: 1, cursorAdvanced: true });
     expect(all().find((s) => s.sourceMessageIds.includes('m2'))?.warnings).toEqual([]);
+  });
+
+  it('stops calling the AI once the run reaches its limit (spending guard)', async () => {
+    suggester.fallbackAnswer = fullAnswer;
+    listing([wf('m1'), wf('m2', '$9.99'), note('n')]);
+    const summary = await service({ maxAiCallsPerRun: 1 }).run();
+
+    expect(summary).toMatchObject({ aiCalls: 1, aiCallsSkipped: 2, suggested: 2, unparsed: 1, cursorAdvanced: true });
+    expect(suggester.purchaseCalls).toHaveLength(1);
+    expect(suggester.fallbackCalls).toEqual([]);
+    const second = all().find((s) => s.sourceMessageIds.includes('m2'));
+    expect(second?.warnings).toContainEqual(AI_CAP_WARNING);
+    expect(second?.operations[0]).toMatchObject({ row: { description: 'CORNER DELI', priceCents: 999 } });
+    expect(logger.lines.filter((l) => l.event === 'sync.ai.limit_reached')).toHaveLength(1);
+  });
+
+  it('counts calls per run: the next run starts again from zero', async () => {
+    listing([wf('m1')]);
+    expect(await service({ maxAiCallsPerRun: 1 }).run()).toMatchObject({ aiCalls: 1, aiCallsSkipped: 0 });
+    listing([wf('m2', '$1.00')], '30');
+    expect(await service({ maxAiCallsPerRun: 1 }).run()).toMatchObject({ aiCalls: 1, aiCallsSkipped: 0 });
   });
 
   it('after a crash, a fallback suggestion is reused without a second AI call', async () => {

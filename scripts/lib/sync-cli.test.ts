@@ -112,6 +112,8 @@ const summary = (over: Partial<SyncSummary> = {}): SyncSummary => ({
   cursorAdvanced: true,
   duplicateCheckSkipped: [],
   aiFailures: 0,
+  aiCalls: 0,
+  aiCallsSkipped: 0,
   fallbackSuggestions: 0,
   securitySkipped: 0,
   ...over,
@@ -132,6 +134,9 @@ describe('formatSummary', () => {
     expect(busy).toMatch(/2 from the AI fallback/);
     expect(busy).toMatch(/1 account-security email\(s\) kept from the AI/);
     expect(busy).toMatch(/3 AI call\(s\) failed/);
+    expect(formatSummary(summary({ aiCalls: 100, aiCallsSkipped: 7 })).join('\n')).toMatch(
+      /AI call limit reached after 100 call\(s\): 7 email\(s\)/,
+    );
   });
 });
 

@@ -113,6 +113,17 @@ export const AI_UNAVAILABLE_WARNING: Warning = {
   code: 'needs_review',
   message: 'the AI could not suggest a description or category: these are placeholders',
 };
+/**
+ * Most suggester calls (enrichment or fallback; each at most 2 requests) one run makes. A spending guard: a flood of
+ * mail or a bug that keeps re-processing messages can't run up an AI bill. Past it, card/Venmo suggestions get
+ * placeholders and unparsed emails wait in "Needs attention" (DESIGN §12).
+ */
+export const MAX_AI_CALLS_PER_RUN = 100;
+/** Shown on suggestions made after the run reached MAX_AI_CALLS_PER_RUN. */
+export const AI_CAP_WARNING: Warning = {
+  code: 'needs_review',
+  message: 'this sync reached its AI call limit: description and category are placeholders',
+};
 /** Gmail labels of messages that are never ingested (matches the adapter's history filter). */
 const SKIPPED_LABELS = new Set(['DRAFT', 'SPAM', 'TRASH']);
 
@@ -151,6 +162,8 @@ export interface SyncSettings {
   build: BuildContext;
   /** AUTO_TRASH_IGNORED: trash `ignored` emails (Venmo requests, statements) right away (DESIGN §11). */
   autoTrashIgnored: boolean;
+  /** Overrides MAX_AI_CALLS_PER_RUN (tests). */
+  maxAiCallsPerRun?: number;
 }
 
 export interface SyncSummary {
@@ -182,6 +195,10 @@ export interface SyncSummary {
   duplicateCheckSkipped: TabKey[];
   /** Suggester calls that failed after their retry (placeholders used, or the fallback skipped). */
   aiFailures: number;
+  /** Suggester calls made this run (each at most 2 requests). */
+  aiCalls: number;
+  /** Suggester calls skipped because the run reached its AI call limit. */
+  aiCallsSkipped: number;
   /** Suggestions created by the AI fallback for unparsed emails. */
   fallbackSuggestions: number;
   /** Unparsed account-security emails kept away from the AI (ADR-0018). */
@@ -288,6 +305,8 @@ class RunState {
       cursorAdvanced: false,
       duplicateCheckSkipped: [],
       aiFailures: 0,
+      aiCalls: 0,
+      aiCallsSkipped: 0,
       fallbackSuggestions: 0,
       securitySkipped: 0,
     };
@@ -630,6 +649,10 @@ export class SyncService {
     run: RunState,
     warnings: Warning[],
   ) {
+    if (!this.takeAiCall(run, messageId)) {
+      warnings.push(AI_CAP_WARNING);
+      return placeholderEnrichment(request);
+    }
     try {
       return await this.deps.suggester.enrichPurchase(request, context);
     } catch (e) {
@@ -639,6 +662,22 @@ export class SyncService {
       warnings.push(AI_UNAVAILABLE_WARNING);
       return placeholderEnrichment(request);
     }
+  }
+
+  /**
+   * Count one suggester call against the run's limit; `false` once MAX_AI_CALLS_PER_RUN calls were made (logged once).
+   * Calcio extraction isn't counted: it makes no AI request until Stage 5c.
+   */
+  private takeAiCall(run: RunState, messageId: string): boolean {
+    const max = this.settings.maxAiCallsPerRun ?? MAX_AI_CALLS_PER_RUN;
+    const s = run.summary;
+    if (s.aiCalls < max) {
+      s.aiCalls++;
+      return true;
+    }
+    if (s.aiCallsSkipped === 0) this.deps.logger.warn('sync.ai.limit_reached', { max, messageId });
+    s.aiCallsSkipped++;
+    return false;
   }
 
   /**
@@ -677,6 +716,8 @@ export class SyncService {
       selfEmails: identity.selfEmails,
       names: { selfNames: identity.selfNames, partnerNames: identity.partnerNames },
     });
+    // Past the run's AI limit the email waits in "Needs attention" (not retried, like a failed fallback).
+    if (!this.takeAiCall(run, view.id)) return unparsed;
     const context = await this.context(SPENDING_TABS, run);
     let extraction;
     try {

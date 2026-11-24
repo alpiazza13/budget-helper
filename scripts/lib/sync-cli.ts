@@ -105,6 +105,12 @@ export function formatSummary(s: SyncSummary): string[] {
   if (s.securitySkipped > 0) {
     lines.push(`  ${s.securitySkipped} account-security email(s) kept from the AI (they wait in Needs attention)`);
   }
+  if (s.aiCallsSkipped > 0) {
+    lines.push(
+      `  AI call limit reached after ${s.aiCalls} call(s): ${s.aiCallsSkipped} email(s) got placeholders or wait in ` +
+        'Needs attention (RUNBOOK: AI call limit)',
+    );
+  }
   if (s.aiFailures > 0) {
     lines.push(
       `  ${s.aiFailures} AI call(s) failed: placeholders used, or the email left in Needs attention (RUNBOOK: Bedrock)`,
