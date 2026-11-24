@@ -52,11 +52,15 @@ export function loadSyncEnvOrExit(envFlag: string | undefined): SyncEnv {
  * The suggester from config: `fake` (no network), or Claude on Bedrock signed with `AWS_PROFILE` (SSO: run
  * `aws sso login --profile <name>` when the session has expired).
  */
-export function createSuggester(config: SyncConfig, logger: Logger): SuggesterPort {
-  if (config.SUGGESTER === 'fake') return new FakeSuggester();
+export function createSuggester(
+  config: SyncConfig,
+  logger: Logger,
+  kind: SyncConfig['SUGGESTER'] = config.SUGGESTER,
+): SuggesterPort {
+  if (kind === 'fake') return new FakeSuggester();
   if (config.BEDROCK_REGION === undefined || config.BEDROCK_MODEL_ID === undefined) {
-    // loadSyncConfig already requires both with SUGGESTER=bedrock.
-    throw new Error('BEDROCK_REGION and BEDROCK_MODEL_ID are required when SUGGESTER=bedrock');
+    // loadSyncConfig already requires both with SUGGESTER=bedrock; `pnpm eval` asks for Bedrock regardless.
+    throw new Error('BEDROCK_REGION and BEDROCK_MODEL_ID must be set in the env file to use Bedrock');
   }
   const client = createBedrockClient({
     region: config.BEDROCK_REGION,
@@ -66,6 +70,14 @@ export function createSuggester(config: SyncConfig, logger: Logger): SuggesterPo
 }
 
 const under = (base: string, p: string) => (isAbsolute(p) ? p : resolve(base, p));
+
+/** A Sheets adapter with the key file resolved against the env file's directory. */
+export function createSheets({ config, baseDir }: SyncEnv) {
+  return createSheetsAdapter({
+    ...config,
+    GOOGLE_SERVICE_ACCOUNT_KEY_FILE: under(baseDir, config.GOOGLE_SERVICE_ACCOUNT_KEY_FILE),
+  });
+}
 
 /** Persistence (DynamoDB client) shared by every run of a process. */
 export function syncPersistence({ config }: SyncEnv): Persistence {
@@ -79,10 +91,7 @@ export function createSyncService(env: SyncEnv, p: Persistence, logger: Logger):
     ...config,
     ...(config.BLOB_FS_DIR === undefined ? {} : { BLOB_FS_DIR: under(baseDir, config.BLOB_FS_DIR) }),
   });
-  const sheets = createSheetsAdapter({
-    ...config,
-    GOOGLE_SERVICE_ACCOUNT_KEY_FILE: under(baseDir, config.GOOGLE_SERVICE_ACCOUNT_KEY_FILE),
-  });
+  const sheets = createSheets(env);
   return new SyncService(
     {
       mail: createGmailAdapter(config),
