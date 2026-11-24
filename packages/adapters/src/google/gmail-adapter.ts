@@ -3,7 +3,7 @@
  * OAuth refresh token from `pnpm gmail:authorize` (scope `gmail.modify`: no permanent deletes are possible).
  *
  * - New mail: `history.list` from the stored history ID, all pages. If Gmail no longer has that history (404, after
- *   about a week), `messages.list` with the ingest query since the caller's last success.
+ *   about a week), `messages.list` of all mail (Spam, Trash and drafts excluded) since the caller's last success.
  * - Content: `messages.get(format=raw)`, decoded like the fixtures (`mime.ts`, ADR-0016).
  * - Trash: one message at a time, only when `GMAIL_TRASH_ENABLED=true`.
  * - Mailbox check: before the first real request, the token's mailbox must be `GMAIL_ACCOUNT`.
@@ -33,18 +33,13 @@ export interface GmailAdapterOptions {
   account: string;
   /** `GMAIL_TRASH_ENABLED`. When false, `trash` makes no request. */
   trashEnabled: boolean;
-  /** Gmail search for the fallback, e.g. `{from:a@x.com from:b@y.com}` (see `ingestQuery`). */
-  ingestQuery: string;
 }
 
 /**
- * The fallback search: mail from any ingest sender or from the owner (forwards, calcio logs). The sync's ingest
- * filter (PARSERS.md step 1) still decides what is stored; this only has to be a superset.
+ * The listing search: every message (sync stores all of them, ADR-0018) except drafts. `messages.list` already
+ * leaves out Spam and Trash: processed mail is in Trash and must not come back.
  */
-export function ingestQuery(config: Pick<GmailConfig, 'INGEST_SENDERS' | 'SELF_EMAILS'>): string {
-  const senders = [...new Set([...config.INGEST_SENDERS, ...config.SELF_EMAILS].map((s) => s.toLowerCase()))];
-  return `{${senders.map((s) => `from:${s}`).join(' ')}}`;
-}
+export const LISTING_QUERY = '-in:drafts';
 
 function assertMessageId(id: string): void {
   if (!MESSAGE_ID.test(id)) throw new Error('not a Gmail message ID');
@@ -82,12 +77,16 @@ export class GmailAdapter implements MailPort {
     await this.ensureMailbox();
     const fromHistory = await this.listHistory(input.historyId);
     if (fromHistory) return { ...fromHistory, usedFallback: false };
+    return { ...(await this.listMessageIdsSince(input.fallbackSince)), usedFallback: true };
+  }
 
+  async listMessageIdsSince(since: Date): Promise<Omit<NewMessageIds, 'usedFallback'>> {
+    await this.ensureMailbox();
     // Read "now" BEFORE listing: a message arriving during the listing is then also in the next run's history,
     // instead of being missed between the list and the new cursor (stored messages are skipped, so overlap is fine).
     const nextHistoryId = await this.currentHistoryId();
-    const ids = await this.listByQuery(input.fallbackSince);
-    return { ids, nextHistoryId, usedFallback: true };
+    const ids = await this.listByQuery(since);
+    return { ids, nextHistoryId };
   }
 
   /** All `messageAdded` IDs since `startHistoryId`, oldest first; `undefined` if that history has expired (404). */
@@ -127,11 +126,11 @@ export class GmailAdapter implements MailPort {
     return { ids: [...ids], nextHistoryId: first ?? startHistoryId };
   }
 
-  /** Ingest-query matches received after `since`, oldest first. Gmail's `after:` takes epoch seconds (no zone). */
+  /** Messages received after `since`, oldest first. Gmail's `after:` takes epoch seconds (no zone). */
   private async listByQuery(since: Date): Promise<string[]> {
     const seconds = Math.floor(since.getTime() / 1000);
     if (!Number.isSafeInteger(seconds) || seconds < 0) throw new Error('fallbackSince must be a valid date');
-    const q = `${this.opts.ingestQuery} after:${seconds}`;
+    const q = `${LISTING_QUERY} after:${seconds}`;
     const ids: string[] = [];
     let pageToken: string | undefined;
     do {
@@ -190,6 +189,5 @@ export function createGmailAdapter(config: GmailConfig, opts: GoogleClientOption
     client: createGmailClient(config, opts),
     account: config.GMAIL_ACCOUNT,
     trashEnabled: config.GMAIL_TRASH_ENABLED,
-    ingestQuery: ingestQuery(config),
   });
 }

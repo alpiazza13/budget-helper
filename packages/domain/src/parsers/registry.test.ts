@@ -59,6 +59,7 @@ describe('parseView', () => {
     id: 'v',
     internalDate: 0,
     envelopeFrom: 'x@example.com',
+    envelopeTo: [],
     forwarded: false,
     from: 'x@example.com',
     subject: 's',

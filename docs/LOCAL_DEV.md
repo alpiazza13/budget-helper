@@ -52,6 +52,30 @@ pnpm sync                   # one sync run; prints a summary
 pnpm sync:watch             # sync every 15 min in the foreground
 ```
 
+## Sync (budget inbox → local suggestions)
+Reads the real budget inbox (trash disabled), reads the dev sheet (for the duplicate check only), and writes emails and suggestions to local DynamoDB and `.data/blobs/`. **Every** inbox email is stored (not Spam, Trash, drafts or mail the inbox sent; [ADR-0018](adr/0018-store-every-inbox-email.md)); ones no parser handles are `unparsed`, with no suggestion until Stage 5b.
+```bash
+pnpm sync:init --since 2026-11-01   # first time: process mail received since then (Trash excluded)
+#   or: pnpm sync:init --from-now   # skip everything already in the inbox (cut-over, Stage 8)
+pnpm sync                           # one run, then a summary of counts
+pnpm sync --verbose                 # also one line per stored message (message ID, disposition, counts)
+pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
+```
+- Needs `SUGGESTER=fake` until Stage 5b (descriptions are the merchant text or Venmo note, category `Uncategorized`), and the Gmail, Sheets and data keys (`pnpm config:check`). The login and Bedrock keys aren't needed.
+- Re-running is safe: stored messages are skipped. `sync:init --since <date> --force` re-lists the same mail to check that (it reports "already stored").
+- `sync:init` refuses to replace an existing cursor without `--force`.
+- **Clean slate** (local only; Gmail and the sheet are untouched):
+  ```bash
+  pnpm db:reset --yes                     # all local emails, suggestions, the cursor, and your user
+  rm -rf .data/blobs/emails               # saved email bodies (db:reset doesn't touch them)
+  pnpm users:add <you> --perms read,write,admin   # only needed to sign in (Stage 6+)
+  pnpm sync:init --since 2026-11-01 && pnpm sync --verbose
+  ```
+- **Raw emails** are saved under `.data/blobs/emails/<message-id>/` (gitignored, owner-only permissions): `body.html`, `body.txt` (if the email has one) and `headers.json` (decoded From/To/Subject/Date, thread, labels). The folder name is the message ID shown by `pnpm sync --verbose` and stored in `bh-dev-SourceEmails`. Prefer `body.txt` / `headers.json` in an editor: opening `body.html` in a browser loads its remote images and tracking pixels directly (bypassing Gmail's image proxy), telling the sender it was opened and from which IP.
+- Only mail that is **not in Trash** is processed, so alerts you've already trashed by hand won't show up. To try more cases, leave a few new alerts in the inbox.
+- Look at the results in the dynamodb-admin UI ([Local database](#local-database)): `bh-dev-Suggestions` and `bh-dev-SourceEmails`.
+- Output is IDs, counts and codes only. `sync.would_trash messageId=…` lines show what would be trashed with `GMAIL_TRASH_ENABLED=true`.
+
 ## Safety defaults (keep them)
 - `BUDGET_SPREADSHEET_ID` = **dev copy**.
 - `GMAIL_TRASH_ENABLED=false`: the app logs `would trash <messageId>` instead.
@@ -75,7 +99,8 @@ pnpm sync:watch             # sync every 15 min in the foreground
 | `pnpm users:list` / `pnpm users:remove <email>`           | show / revoke the allowlist                                                                                             |
 | `pnpm meta:unlock <name>`                                 | force-release a stuck lease (`sync`, `migrate`, `sheet:<tab>`)                                                          |
 | `pnpm rules:set <file>` / `pnpm rules:show`               | manage parsing rules                                                                                                    |
-| `pnpm sync:init --from-now`                               | set the Gmail cursor to "now" (skip existing mail)                                                                      |
+| `pnpm sync` / `pnpm sync:watch`                           | one sync run / every 15 min (see [Sync](#sync-budget-inbox--local-suggestions))                                         |
+| `pnpm sync:init --from-now` / `--since YYYY-MM-DD`        | set where sync starts: "now" (skip existing mail) or a New York date; `--force` replaces an existing cursor             |
 | `pnpm gmail:authorize`                                    | loopback OAuth for the budget inbox; writes `GMAIL_REFRESH_TOKEN` into `.env` (SETUP §3)                                |
 | `pnpm fixtures:capture --into <parser-id> --query "<gmail query>" --limit 5` | pull raw samples (incl. Trash, read-only) into gitignored `fixtures-raw/<parser-id>/`; a query starting with `-` needs `--query="-…"` |
 | `pnpm fixtures:scrub`                                     | scrub `fixtures-raw/` → `packages/domain/test/fixtures/` (review every file! see PARSERS.md)                            |
@@ -83,14 +108,14 @@ pnpm sync:watch             # sync every 15 min in the foreground
 | `pnpm eval`                                               | run the AI suggester over fixtures/history and report agreement (costs Bedrock tokens)                                  |
 | `pnpm secrets:gitleaks`                                   | regenerate private gitleaks rules after changing `.env`                                                                 |
 
-Commands for later stages (sync, rules, e2e, eval, openapi) appear as those stages land. For the data commands (`db:*`, `migrate`, `users:*`, `meta:unlock`) and how tests use DynamoDB Local, see [Local database](#local-database).
+Commands for later stages (rules, e2e, eval, openapi) appear as those stages land. For the data commands (`db:*`, `migrate`, `users:*`, `meta:unlock`) and how tests use DynamoDB Local, see [Local database](#local-database).
 
 ## Live Google tests
 `LIVE_TESTS=1 pnpm test:live` (or `LIVE_TESTS=1` in `.env`) runs `packages/*/src/**/*.live.test.ts` against the real APIs, using the repo's `.env` only (there's no `--env`, and apart from `LIVE_TESTS` itself, variables exported in your shell are ignored). It takes about 10 s. Run it after changing a Google adapter, after Google setup (SETUP §2), or when you suspect Google changed something.
 - **Sheets**: aborts unless the spreadsheet title contains `(dev)`. It creates a throwaway tab `bh-live-<id>` in the dev copy, writes and reads test rows there, and deletes the tab at the end. The real tabs are only read (header check, category vocabulary). If a run is killed midway, delete the leftover `bh-live-…` tab by hand.
-- **Gmail**: read-only against the budget inbox (history, the fallback query, decoding the newest few ingest messages, Trash included). Nothing is trashed: trashing is forced off.
+- **Gmail**: read-only against the budget inbox (history, the fallback query, decoding the newest few messages from the known alert senders or you, Trash included). Nothing is trashed: trashing is forced off.
 - Output shows pass/fail only: no email content, sheet values or tab titles.
-- Needs `GMAIL_*`, `BUDGET_SPREADSHEET_ID`, `TAB_*_TITLE` and the service-account key file (`pnpm config:check`).
+- Needs `GMAIL_*`, `INGEST_SENDERS` and `SELF_EMAILS` (to find alerts to decode), `BUDGET_SPREADSHEET_ID`, `TAB_*_TITLE` and the service-account key file (`pnpm config:check`).
 
 ## Git hooks and secret scanning
 - **pre-commit**: gitleaks scans the staged changes, then `pnpm typecheck` runs (incremental, about a second; it checks the whole working tree, so unstaged type errors also block the commit), then lint-staged runs Prettier on staged files. Lint and tests stay in CI and the `pnpm typecheck && pnpm lint && pnpm test` gate.
@@ -103,7 +128,7 @@ Commands for later stages (sync, rules, e2e, eval, openapi) appear as those stag
 - CI runs the same scan over the full history, building the private rules from the `PRIVATE_TERMS` repo secret (see SETUP §5), and prints only rule/file/line/commit.
 
 ## Working with Claude Code
-- `/implement <what>` runs the whole workflow for a stage, feature or bug fix (`.claude/skills/implement/SKILL.md`). `<what>` is free text, e.g. `/implement stage 2`, `/implement the feature in docs/features/zelle.md`, `/implement fix: venmo dates are off by a day`. It reads the docs, checks prerequisites, and proposes a plan (for a bug: reproduces it with a failing test first), then waits for your approval. After that it implements on a branch, runs the checks and the `reviewer` agent, opens a PR, lists how to verify, and offers a commit-by-commit walkthrough. Saying "let's do stage 2" without the slash also triggers it.
+- `/implement <what>` runs the whole workflow for a stage, feature or bug fix (`.claude/skills/implement/SKILL.md`). `<what>` is free text, e.g. `/implement stage 2`, `/implement the feature in docs/features/zelle.md`, `/implement fix: venmo dates are off by a day`. It reads the docs, finds missing prerequisites, and proposes a plan (for a bug: reproduces it with a failing test first), then waits for your approval. Next it goes through the prerequisites with you: it does the safe local steps itself, tells you exactly what to change for the rest (e.g. a `.env` value), verifies each one without printing values, and waits for your go-ahead. After that it implements on a branch, runs the checks and the `reviewer` agent, opens a PR, and offers a commit-by-commit walkthrough. After the walkthrough (or if you skip it) it gives the verification steps, re-checked against the branch as it is then, and goes through them with you. Saying "let's do stage 2" without the slash also triggers it.
 - The `reviewer` agent (`.claude/agents/reviewer.md`) can also be run on its own on any branch.
 
 ## Signing in locally

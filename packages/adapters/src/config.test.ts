@@ -5,6 +5,7 @@ import {
   DATA_CONFIG_KEYS,
   GMAIL_CONFIG_KEYS,
   SHEETS_CONFIG_KEYS,
+  SYNC_CONFIG_KEYS,
   checkConfig,
   formatStatus,
   isConfigOk,
@@ -12,6 +13,7 @@ import {
   loadDataConfig,
   loadGmailConfig,
   loadSheetsConfig,
+  loadSyncConfig,
   type RawEnv,
 } from './config.js';
 
@@ -200,7 +202,6 @@ describe('loadGmailConfig / loadSheetsConfig', () => {
   it('need only their own keys', () => {
     const gmail = loadGmailConfig(only(GMAIL_CONFIG_KEYS));
     expect(gmail.GMAIL_TRASH_ENABLED).toBe(false);
-    expect(gmail.INGEST_SENDERS).toEqual(['alerts@example.com', 'venmo@example.com']);
     const sheets = loadSheetsConfig(only(SHEETS_CONFIG_KEYS));
     expect(sheets.TAB_CALCIO_TITLE).toBe('calcio');
   });
@@ -217,5 +218,13 @@ describe('loadGmailConfig / loadSheetsConfig', () => {
     expect(message).toContain('BUDGET_SPREADSHEET_ID');
     expect(message).not.toContain('GMAIL_ACCOUNT');
     expect(message).not.toContain('sentinel');
+  });
+
+  it('loadSyncConfig works without the login and Bedrock keys', () => {
+    const sync = loadSyncConfig(only(SYNC_CONFIG_KEYS));
+    expect(SYNC_CONFIG_KEYS).not.toContain('LOGIN_OAUTH_CLIENT_ID');
+    expect(SYNC_CONFIG_KEYS).not.toContain('BEDROCK_MODEL_ID');
+    expect(sync.CARD_ROUTES).toBeTypeOf('object');
+    expect(sync.CALCIO_SUBJECT_REGEX).toBeInstanceOf(RegExp);
   });
 });

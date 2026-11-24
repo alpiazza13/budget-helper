@@ -344,15 +344,13 @@ export function loadDataConfig(env: RawEnv): DataConfig {
   return loadSubset(DataConfigSchema, DATA_CONFIG_KEYS, env);
 }
 
-/** What the Gmail adapter needs: the inbox credentials, trash switch and ingest senders (for the fallback query). */
+/** What the Gmail adapter needs: the inbox credentials and the trash switch. */
 export const GMAIL_CONFIG_KEYS = [
   'GMAIL_ACCOUNT',
   'GMAIL_OAUTH_CLIENT_ID',
   'GMAIL_OAUTH_CLIENT_SECRET',
   'GMAIL_REFRESH_TOKEN',
   'GMAIL_TRASH_ENABLED',
-  'INGEST_SENDERS',
-  'SELF_EMAILS',
 ] as const satisfies readonly ConfigKey[];
 export const GmailConfigSchema = subsetSchema(GMAIL_CONFIG_KEYS);
 export type GmailConfig = z.infer<typeof GmailConfigSchema>;
@@ -376,4 +374,29 @@ export type SheetsConfig = z.infer<typeof SheetsConfigSchema>;
 /** Like `loadConfig`, for `SHEETS_CONFIG_KEYS` only. */
 export function loadSheetsConfig(env: RawEnv): SheetsConfig {
   return loadSubset(SheetsConfigSchema, SHEETS_CONFIG_KEYS, env);
+}
+
+/**
+ * What `pnpm sync` / `sync:init` need: data, Gmail, Sheets (the duplicate check reads the tabs), identity and routing,
+ * and the suggester choice. Not the login keys (Stage 6a). `BEDROCK_*` join when the Bedrock suggester does (5b).
+ */
+export const SYNC_CONFIG_KEYS = [
+  ...DATA_CONFIG_KEYS,
+  ...GMAIL_CONFIG_KEYS,
+  ...SHEETS_CONFIG_KEYS,
+  'SELF_EMAILS',
+  'SELF_NAMES',
+  'PARTNER_NAMES',
+  'VENMO_DIRECT_OWNER',
+  'AUTO_TRASH_IGNORED',
+  'CALCIO_SUBJECT_REGEX',
+  'CARD_ROUTES',
+  'SUGGESTER',
+] as const satisfies readonly ConfigKey[];
+export const SyncConfigSchema = subsetSchema(SYNC_CONFIG_KEYS);
+export type SyncConfig = z.infer<typeof SyncConfigSchema>;
+
+/** Like `loadConfig`, for `SYNC_CONFIG_KEYS` only. */
+export function loadSyncConfig(env: RawEnv): SyncConfig {
+  return loadSubset(SyncConfigSchema, SYNC_CONFIG_KEYS, env);
 }

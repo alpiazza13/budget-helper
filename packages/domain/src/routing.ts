@@ -38,16 +38,20 @@ export interface IdentityConfig {
 
 /**
  * Whose Venmo account a notification belongs to, from how it reached the inbox:
- * forwarded by one of SELF_EMAILS → self; sent directly → VENMO_DIRECT_OWNER; forwarded by anyone else → unknown
- * (the suggestion is flagged for review).
+ * - forwarded by one of SELF_EMAILS → self; forwarded by anyone else → unknown (flagged for review);
+ * - "direct" (a Gmail auto-forward, which keeps Venmo as the sender and the original `To:`): addressed to one of
+ *   SELF_EMAILS → self, otherwise VENMO_DIRECT_OWNER. So switching the owner's own forwarding to an auto-forward
+ *   filter can't silently turn their payments into the partner's.
  */
 export function venmoOwner(
   envelope: Envelope,
   cfg: Pick<IdentityConfig, 'selfEmails' | 'venmoDirectOwner'>,
 ): Party | 'unknown' {
-  if (envelope.kind === 'direct') return cfg.venmoDirectOwner;
-  const by = envelope.by.trim().toLowerCase();
-  return cfg.selfEmails.some((e) => e.trim().toLowerCase() === by) ? 'self' : 'unknown';
+  const self = new Set(cfg.selfEmails.map((e) => e.trim().toLowerCase()));
+  if (envelope.kind === 'direct') {
+    return envelope.to.some((a) => self.has(a.trim().toLowerCase())) ? 'self' : cfg.venmoDirectOwner;
+  }
+  return self.has(envelope.by.trim().toLowerCase()) ? 'self' : 'unknown';
 }
 
 /** Comparable form of a person's name: accents and punctuation removed, lowercase, single spaces. */

@@ -24,11 +24,16 @@ export const RowRef = z.strictObject({
 });
 export type RowRef = z.infer<typeof RowRef>;
 
-/** Change an existing row's price by `deltaCents` (negative for reimbursements). Spending-style tabs only. */
+/**
+ * Change an existing row's price by `deltaCents` (negative for reimbursements). Spending-style tabs only.
+ * `rowRef` is absent until a row is picked: sync can't know which row a reimbursement belongs to (candidates are
+ * ranked when the suggestion is viewed, DESIGN §8), so it creates the adjust without one. Publishing refuses an adjust
+ * without `rowRef`.
+ */
 export const AdjustOperation = z.strictObject({
   type: z.literal('adjust'),
   tabKey: SpendingTabKey,
-  rowRef: RowRef,
+  rowRef: RowRef.optional(),
   deltaCents: Cents.refine((n) => n !== 0, 'must not be zero'),
 });
 export type AdjustOperation = z.infer<typeof AdjustOperation>;

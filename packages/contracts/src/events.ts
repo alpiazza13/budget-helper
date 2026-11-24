@@ -29,10 +29,12 @@ export type CardPurchaseEvent = z.infer<typeof CardPurchaseEvent>;
 
 /**
  * How a message reached the budget inbox. Decides whose Venmo account it came from (DESIGN §7):
- * forwarded by one of SELF_EMAILS → self; sent directly → VENMO_DIRECT_OWNER.
+ * forwarded by one of SELF_EMAILS → self; sent directly → self if addressed to one of SELF_EMAILS (an auto-forward
+ * keeps the original `To:`), otherwise VENMO_DIRECT_OWNER.
  */
 export const Envelope = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('direct') }),
+  /** `to`: the addresses in the message's `To:` header, lowercased (may be empty). */
+  z.strictObject({ kind: z.literal('direct'), to: z.array(z.string().min(3)) }),
   /** `by`: the forwarder's address, lowercased. */
   z.strictObject({ kind: z.literal('forwarded'), by: z.string().min(3) }),
 ]);

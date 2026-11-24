@@ -116,9 +116,16 @@ export interface GoogleClientOptions {
   fetchImplementation?: FetchImpl;
 }
 
+/**
+ * Per-request timeout. Without one a hung connection could outlast the sync lease (5 min); with it, a request and
+ * its retries take a bounded time, and the sync re-checks its lease before writing anyway.
+ */
+export const GOOGLE_REQUEST_TIMEOUT_MS = 20_000;
+
 /** The client-library options for `opts`. */
 export function clientOptions(opts: GoogleClientOptions) {
   return {
+    timeout: GOOGLE_REQUEST_TIMEOUT_MS,
     ...retryOptions(opts.retries ?? 3),
     ...(opts.fetchImplementation ? { fetchImplementation: opts.fetchImplementation } : {}),
   };

@@ -1,0 +1,636 @@
+import type { DecodedMessage, Suggestion } from '@budget-helper/contracts';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { GoogleApiError, WrongMailboxError } from './ports/google.js';
+import {
+  GIVE_UP_AFTER_MS,
+  MAX_MESSAGE_RUNS,
+  SHEET_LOOKBACK_ROWS,
+  SYNC_LOCK,
+  SYNC_LOCK_TTL_MS,
+  SyncLockLostError,
+  SyncService,
+  type SyncSettings,
+} from './sync-service.js';
+import {
+  CapturingLogger,
+  FakeBlobs,
+  FakeClock,
+  FakeEmails,
+  FakeLock,
+  FakeMail,
+  FakeMeta,
+  FakeRules,
+  FakeSheets,
+  FakeSuggestions,
+  StubSuggester,
+} from './testing/fakes.js';
+
+// Synthetic values only (CLAUDE.md rule 1).
+const SELF = 'you@example.com';
+const calcioSubject = /^\s*calcio update\s*$/i;
+const settings: SyncSettings = {
+  parser: { selfEmails: [SELF], calcioSubject },
+  build: {
+    cardRoutes: {
+      'wellsfargo:1111': { tab: 'spending', method: 'Autograph Card' },
+      'bofa:*': { tab: 'partner_spending', method: 'Credit Card' },
+    },
+    identity: {
+      selfEmails: [SELF],
+      selfNames: ['First Last'],
+      partnerNames: ['Partner Name'],
+      venmoDirectOwner: 'partner',
+    },
+  },
+  autoTrashIgnored: false,
+};
+
+/** 2026-11-20 15:00 New York. */
+const NOON_NY = Date.UTC(2026, 10, 20, 20);
+const hours = (h: number) => h * 3_600_000;
+
+// ---------- Synthetic messages ----------
+
+const wf = (id: string, amount = '$23.50', date = '11/20/2026'): DecodedMessage => ({
+  id,
+  internalDate: NOON_NY,
+  from: 'Wells Fargo <alerts@notify.wellsfargo.com>',
+  subject: 'You made a purchase over $1.00',
+  text: [
+    `You made a purchase of ${amount}`,
+    'with credit card ...1111',
+    'Merchant: CORNER DELI in New York, NY, USA',
+    `Date: ${date}`,
+  ].join('\n\n'),
+});
+
+/** The owner's forward of a Venmo notification (owner's account). */
+const venmoFwd = (id: string, subject: string, originalDate: string): DecodedMessage => ({
+  id,
+  internalDate: NOON_NY + hours(24),
+  from: `First Last <${SELF}>`,
+  subject: `Fwd: ${subject}`,
+  text: [
+    '---------- Forwarded message ---------',
+    'From: Venmo <venmo@venmo.com>',
+    `Date: ${originalDate}`,
+    `Subject: ${subject}`,
+    '',
+    subject,
+  ].join('\n'),
+});
+
+/** A direct (auto-forwarded) Venmo notification from the partner's account. */
+const venmoDirect = (id: string, subject: string, internalDate: number): DecodedMessage => ({
+  id,
+  internalDate,
+  from: 'Venmo <venmo@venmo.com>',
+  to: 'someone@example.com',
+  subject,
+  text: subject,
+});
+
+// ---------- Harness ----------
+
+let clock: FakeClock;
+let mail: FakeMail;
+let emails: FakeEmails;
+let suggestions: FakeSuggestions;
+let meta: FakeMeta;
+let lock: FakeLock;
+let blobs: FakeBlobs;
+let sheets: FakeSheets;
+let suggester: StubSuggester;
+let logger: CapturingLogger;
+
+function service(over: Partial<SyncSettings> = {}) {
+  return new SyncService(
+    {
+      mail,
+      sheets,
+      emails,
+      suggestions,
+      meta,
+      rules: new FakeRules(),
+      lock,
+      blobs,
+      suggester,
+      clock,
+      logger,
+    },
+    { ...settings, ...over },
+  );
+}
+
+function listing(messages: DecodedMessage[], nextHistoryId = '20', labels?: string[]) {
+  for (const m of messages) mail.add(m, labels);
+  mail.listing = { ids: messages.map((m) => m.id), nextHistoryId };
+}
+
+const all = () => [...suggestions.items.values()];
+
+beforeEach(() => {
+  clock = new FakeClock(NOON_NY + hours(48));
+  mail = new FakeMail();
+  emails = new FakeEmails();
+  suggestions = new FakeSuggestions();
+  meta = new FakeMeta();
+  meta.cursor = { historyId: '10', lastSuccessAt: new Date(NOON_NY).toISOString() };
+  lock = new FakeLock(clock);
+  blobs = new FakeBlobs();
+  sheets = new FakeSheets();
+  suggester = new StubSuggester();
+  logger = new CapturingLogger();
+});
+
+describe('SyncService.run', () => {
+  it('stores every email (suggestions where a parser matches, unparsed otherwise) and advances the cursor', async () => {
+    listing([
+      wf('m1'),
+      venmoDirect('m2', 'Pal Person requests $5.00', NOON_NY),
+      { id: 'm3', internalDate: NOON_NY, from: 'news@shop.example.com', subject: 'Sale!' },
+      { id: 'm4', internalDate: NOON_NY, from: 'alerts@notify.wellsfargo.com', subject: 'Your statement is ready' },
+      { id: 'm5', internalDate: NOON_NY, from: SELF, subject: 'whole foods', text: 'paid 15 dollars for groceries' },
+    ]);
+    const summary = await service().run();
+
+    expect(summary).toMatchObject({
+      outcome: 'completed',
+      listed: 5,
+      stored: 5,
+      suggested: 1,
+      ignored: 1,
+      unparsed: 3,
+      suggestionsCreated: 1,
+      cursorAdvanced: true,
+    });
+    const [s] = all();
+    expect(s).toMatchObject({
+      kind: 'purchase',
+      status: 'pending',
+      version: 0,
+      sourceMessageIds: ['m1'],
+      modelId: 'stub',
+      rulesVersion: 0,
+      opStatus: [{ index: 0, state: 'todo' }],
+      operations: [
+        {
+          type: 'append',
+          tabKey: 'spending',
+          row: { date: '2026-11-20', method: 'Autograph Card', priceCents: 2350, description: 'CORNER DELI' },
+        },
+      ],
+    });
+    expect(s?.aiOperations).toEqual(s?.operations);
+    expect(emails.items.get('m1')).toMatchObject({ disposition: 'suggested', suggestionIds: [s?.id], version: 0 });
+    expect(emails.items.get('m2')).toMatchObject({ disposition: 'ignored', parserId: 'venmo', suggestionIds: [] });
+    // A known sender whose email no parser matches: stored for "Needs attention", no parser id.
+    expect(emails.items.get('m4')).toMatchObject({ disposition: 'unparsed', suggestionIds: [] });
+    expect(emails.items.get('m4')?.parserId).toBeUndefined();
+    // Not from a known sender, and the owner's free-text note: stored for "Needs attention" (ADR-0018).
+    expect(emails.items.get('m3')).toMatchObject({ disposition: 'unparsed', suggestionIds: [] });
+    expect(emails.items.get('m5')).toMatchObject({ disposition: 'unparsed', suggestionIds: [] });
+    expect([...blobs.items.keys()]).toContain('emails/m1/body.txt');
+    const headers = blobs.items.get('emails/m1/headers.json');
+    expect(typeof headers === 'string' && JSON.parse(headers)).toMatchObject({ threadId: 't-m1' });
+    expect(meta.cursor).toEqual({
+      historyId: '20',
+      lastRunAt: clock.now().toISOString(),
+      lastSuccessAt: clock.now().toISOString(),
+    });
+    expect(lock.held.has(SYNC_LOCK)).toBe(false);
+  });
+
+  it('is idempotent: a re-run over the same messages creates nothing', async () => {
+    listing([wf('m1'), venmoFwd('m2', 'You paid Pal Person $8.00', 'Thu, Nov 20, 2026 at 9:00 PM')]);
+    await service().run();
+    const before = all();
+    const again = await service().run();
+    expect(again).toMatchObject({ alreadyStored: 2, stored: 0, suggestionsCreated: 0 });
+    expect(all()).toEqual(before);
+  });
+
+  it('puts both copies of a self↔partner transfer on one suggestion, even across midnight in one run', async () => {
+    // The owner paid the partner $25 at 23:50 on Nov 20 (forward header date); the partner's copy was received at
+    // 00:10 on Nov 21, New York time. The dedupe index lags, so the run must remember what it created.
+    suggestions.indexLag = true;
+    listing([
+      venmoFwd('fwd', 'You paid Partner Name $25.00', 'Thu, Nov 20, 2026 at 11:50 PM'),
+      venmoDirect('dir', 'First Last paid you $25.00', Date.UTC(2026, 10, 21, 5, 10)),
+    ]);
+    const summary = await service().run();
+
+    expect(summary).toMatchObject({ stored: 2, suggestionsCreated: 1, linked: 1 });
+    const [s] = all();
+    expect(s).toMatchObject({
+      kind: 'reimbursement',
+      dedupeKey: 'venmo:self:partner:2500:2026-11-20',
+      sourceMessageIds: ['fwd', 'dir'],
+      version: 1,
+    });
+    expect(emails.items.get('dir')?.suggestionIds).toEqual([s?.id]);
+    // The linked copy cost no suggester call.
+    expect(suggester.purchaseCalls).toHaveLength(1);
+  });
+
+  it('links a copy arriving in a later run, even to a published suggestion, and trashes it (here: would trash)', async () => {
+    listing([venmoFwd('fwd', 'Partner Name paid you $40.00', 'Thu, Nov 20, 2026 at 8:00 PM')]);
+    await service().run();
+    const [first] = all();
+    suggestions.setStatus(first?.id ?? '', 'published');
+
+    listing([venmoDirect('dir', 'You paid First Last $40.00', NOON_NY + hours(5))], '30');
+    const summary = await service().run();
+    expect(summary).toMatchObject({ linked: 1, suggestionsCreated: 0, wouldTrash: 1, trashed: 0 });
+    expect(logger.lines).toContainEqual({ level: 'info', event: 'sync.would_trash', fields: { messageId: 'dir' } });
+  });
+
+  it('prefers the exact-date transfer over one a day away', async () => {
+    // Two $20 partner→owner transfers on Nov 19 and Nov 20 (owner's copies first); the partner's Nov 20 copy must
+    // link to the Nov 20 suggestion, not the older Nov 19 one.
+    listing([
+      venmoFwd('a1', 'Partner Name paid you $20.00', 'Thu, Nov 19, 2026 at 8:00 PM'),
+      venmoFwd('a2', 'Partner Name paid you $20.00', 'Thu, Nov 20, 2026 at 8:00 PM'),
+      venmoDirect('p2', 'You paid First Last $20.00', NOON_NY),
+    ]);
+    await service().run();
+    const onA2 = all().find((s) => s.sourceMessageIds.includes('a2'));
+    expect(onA2?.sourceMessageIds).toEqual(['a2', 'p2']);
+  });
+
+  it('a re-run of an already-linked copy is not counted as a new link', async () => {
+    listing([
+      venmoFwd('fwd', 'You paid Partner Name $25.00', 'Thu, Nov 20, 2026 at 8:00 PM'),
+      venmoDirect('dir', 'First Last paid you $25.00', NOON_NY + hours(1)),
+    ]);
+    emails.failCreate = (e) => (e.messageId === 'dir' ? new Error('crash after the link') : undefined);
+    // The link was written but the email wasn't: counts only happen once a message is stored.
+    expect(await service().run()).toMatchObject({ linked: 0, notStored: 1 });
+    expect(all()[0]?.sourceMessageIds).toEqual(['fwd', 'dir']);
+    emails.failCreate = undefined;
+    expect(await service().run()).toMatchObject({ linked: 0, stored: 1, suggestionsCreated: 0 });
+    expect(all()[0]?.sourceMessageIds).toEqual(['fwd', 'dir']);
+    expect(emails.items.get('dir')?.suggestionIds).toEqual([all()[0]?.id]);
+  });
+
+  it('a second same-amount transfer from the same account is separate, and flagged', async () => {
+    listing([
+      venmoFwd('a', 'You paid Partner Name $20.00', 'Thu, Nov 19, 2026 at 8:00 PM'),
+      venmoFwd('b', 'You paid Partner Name $20.00', 'Thu, Nov 20, 2026 at 8:00 PM'),
+    ]);
+    await service().run();
+    const [a, b] = all();
+    expect(a?.sourceMessageIds).toEqual(['a']);
+    expect(b?.sourceMessageIds).toEqual(['b']);
+    expect(b?.warnings.map((w) => w.code)).toContain('possible_duplicate');
+  });
+
+  it('flags an append matching a sheet row or a pending suggestion', async () => {
+    sheets.rows.set('spending', [{ date: '2026-11-20', priceCents: 2350 }]);
+    listing([wf('m1'), wf('m2', '$9.99')]);
+    await service().run();
+    listing([wf('m3', '$9.99')], '21');
+    await service().run();
+    const byMsg = (id: string) => all().find((s) => s.sourceMessageIds.includes(id));
+    expect(byMsg('m1')?.warnings[0]?.message).toMatch(/already in this tab/);
+    expect(byMsg('m2')?.warnings).toEqual([]);
+    expect(byMsg('m3')?.warnings[0]?.message).toMatch(/pending suggestion/);
+    // The sheet is read once per tab per run.
+    expect(sheets.reads).toEqual(['spending', 'spending']);
+  });
+
+  it('skips the sheet check (not the sync) when the sheet can’t be read', async () => {
+    sheets.fail = new GoogleApiError('sheets', 'findNextEmptyRow', 403, 'PERMISSION_DENIED', { tabKey: 'spending' });
+    listing([wf('m1')]);
+    const summary = await service().run();
+    expect(summary).toMatchObject({ suggestionsCreated: 1, duplicateCheckSkipped: ['spending'], cursorAdvanced: true });
+  });
+
+  it('reads only the last rows of a long tab', async () => {
+    sheets.rows.set(
+      'spending',
+      Array.from({ length: 500 }, () => ({ date: '2026-01-01', priceCents: 1 })),
+    );
+    const read: { fromRow: number; toRow: number }[] = [];
+    const readRows = sheets.readRows.bind(sheets);
+    sheets.readRows = (tab, range) => {
+      read.push(range);
+      return readRows(tab, range);
+    };
+    listing([wf('m1')]);
+    await service().run();
+    expect(read).toEqual([{ fromRow: 502 - SHEET_LOOKBACK_ROWS, toRow: 501 }]);
+  });
+
+  it('does not advance the cursor while a message could not be fetched; the next run picks it up', async () => {
+    listing([wf('m1'), wf('m2', '$1.00')]);
+    mail.fail.get = (id) => (id === 'm2' ? new GoogleApiError('gmail', 'messages.get', 503, 'UNAVAILABLE') : undefined);
+    const first = await service().run();
+    expect(first).toMatchObject({ stored: 1, notStored: 1, cursorAdvanced: false });
+    expect(meta.cursor).toMatchObject({ historyId: '10', lastError: expect.stringMatching(/1 message/) as unknown });
+
+    mail.fail.get = undefined;
+    const second = await service().run();
+    expect(second).toMatchObject({ alreadyStored: 1, stored: 1, cursorAdvanced: true });
+    expect(meta.cursor?.historyId).toBe('20');
+  });
+
+  it(`gives up on a message that fails ${MAX_MESSAGE_RUNS} runs over a day, so it can't freeze the cursor`, async () => {
+    const firstFailedAt = clock.now().toISOString();
+    listing([wf('good'), wf('poison', '$1.00')]);
+    mail.fail.get = (id) =>
+      id === 'poison' ? new GoogleApiError('gmail', 'messages.get', 500, 'INCOMPLETE_MESSAGE') : undefined;
+    for (let i = 1; i < MAX_MESSAGE_RUNS; i++) {
+      expect(await service().run()).toMatchObject({ cursorAdvanced: false, gaveUp: [] });
+      expect(meta.cursor?.failing).toEqual([{ messageId: 'poison', runs: i, firstFailedAt }]);
+      clock.advance(GIVE_UP_AFTER_MS / 2);
+    }
+    const last = await service().run();
+    expect(last).toMatchObject({ cursorAdvanced: true, gaveUp: ['poison'] });
+    expect(meta.cursor).toMatchObject({
+      historyId: '20',
+      lastError: expect.stringMatching(/gave up.*poison/) as unknown,
+    });
+    expect(meta.cursor?.failing).toBeUndefined();
+    expect(logger.lines.filter((l) => l.event === 'sync.message.gave_up')).toHaveLength(1);
+  });
+
+  it('does not give up on mail during an outage: many quick failed runs only delay it', async () => {
+    listing([wf('a'), wf('b', '$1.00')]);
+    mail.fail.get = () => new GoogleApiError('gmail', 'messages.get', 503, 'UNAVAILABLE');
+    for (let i = 0; i < MAX_MESSAGE_RUNS + 3; i++) {
+      expect(await service().run()).toMatchObject({ cursorAdvanced: false, gaveUp: [] });
+      clock.advance(15 * 60_000);
+    }
+    expect(meta.cursor?.historyId).toBe('10');
+    mail.fail.get = undefined;
+    expect(await service().run()).toMatchObject({ stored: 2, cursorAdvanced: true });
+  });
+
+  it('keeps a given-up message on the list (logged once) while another one still holds the cursor', async () => {
+    const old = new Date(clock.ms - GIVE_UP_AFTER_MS).toISOString();
+    meta.cursor = {
+      historyId: '10',
+      failing: [{ messageId: 'poison', runs: MAX_MESSAGE_RUNS, firstFailedAt: old, gaveUp: true }],
+    };
+    listing([wf('poison'), wf('flaky', '$1.00')]);
+    mail.fail.get = () => new GoogleApiError('gmail', 'messages.get', 503, 'UNAVAILABLE');
+    const summary = await service().run();
+    expect(summary).toMatchObject({ cursorAdvanced: false, gaveUp: [] });
+    expect((await meta.getSyncCursor())?.failing).toEqual([
+      { messageId: 'poison', runs: MAX_MESSAGE_RUNS + 1, firstFailedAt: old, gaveUp: true },
+      { messageId: 'flaky', runs: 1, firstFailedAt: clock.now().toISOString() },
+    ]);
+    expect(logger.lines.some((l) => l.event === 'sync.message.gave_up')).toBe(false);
+  });
+
+  it('does not advance the cursor when storing the email fails', async () => {
+    emails.failCreate = () => new Error('ProvisionedThroughputExceeded');
+    listing([wf('m1')]);
+    const summary = await service().run();
+    expect(summary).toMatchObject({ notStored: 1, cursorAdvanced: false });
+  });
+
+  it('after a crash between the suggestion and the email, the re-run reuses the suggestion (no double adjust)', async () => {
+    // "Friend paid you $40": an adjust-only reimbursement with no dedupe key, so nothing else would catch a copy.
+    listing([venmoFwd('r', 'Pal Person paid you $40.00', 'Thu, Nov 20, 2026 at 8:00 PM')]);
+    emails.failCreate = () => new Error('crashed before the email was stored');
+    expect(await service().run()).toMatchObject({ notStored: 1, cursorAdvanced: false });
+    expect(all()).toHaveLength(1);
+
+    emails.failCreate = undefined;
+    const callsBefore = suggester.purchaseCalls.length;
+    const again = await service().run();
+    expect(again).toMatchObject({ stored: 1, suggestionsCreated: 0, cursorAdvanced: true });
+    expect(all()).toHaveLength(1);
+    expect(all()[0]?.operations).toEqual([{ type: 'adjust', tabKey: 'spending', deltaCents: -4000 }]);
+    expect(emails.items.get('r')?.suggestionIds).toEqual([all()[0]?.id]);
+    expect(suggester.purchaseCalls.length).toBe(callsBefore);
+  });
+
+  it('after the same crash, a card purchase is reused without a second AI call', async () => {
+    listing([wf('p')]);
+    emails.failCreate = () => new Error('crashed before the email was stored');
+    await service().run();
+    expect(suggester.purchaseCalls).toHaveLength(1);
+    emails.failCreate = undefined;
+    expect(await service().run()).toMatchObject({ stored: 1, suggestionsCreated: 0 });
+    expect(all()).toHaveLength(1);
+    expect(suggester.purchaseCalls).toHaveLength(1);
+  });
+
+  it('retries (does not mark unparsed) a message whose storage read failed during processing', async () => {
+    const listByStatus = suggestions.listByStatus.bind(suggestions);
+    let throttled = true;
+    suggestions.listByStatus = (status) =>
+      throttled ? Promise.reject(new Error('ThrottlingException')) : listByStatus(status);
+    listing([wf('m1')]);
+    const first = await service().run();
+    expect(first).toMatchObject({ notStored: 1, stored: 0, processingErrors: 0, cursorAdvanced: false });
+    expect(emails.items.has('m1')).toBe(false);
+
+    throttled = false;
+    const second = await service().run();
+    expect(second).toMatchObject({ suggested: 1, suggestionsCreated: 1, cursorAdvanced: true });
+  });
+
+  it('a storage read failure costs no AI call (the reads happen first)', async () => {
+    suggestions.listByStatus = () => Promise.reject(new Error('ThrottlingException'));
+    listing([wf('m1')]);
+    expect(await service().run()).toMatchObject({ notStored: 1 });
+    expect(suggester.purchaseCalls).toEqual([]);
+  });
+
+  it('keeps an email that can’t be unwrapped, as unparsed', async () => {
+    // A non-string body makes unwrapping throw, standing in for a bug in the unwrapper.
+    listing([{ ...wf('bank'), text: 42 as unknown as string }]);
+    const summary = await service().run();
+    expect(summary).toMatchObject({ stored: 1, unparsed: 1, processingErrors: 1, cursorAdvanced: true });
+    expect(emails.items.get('bank')).toMatchObject({ disposition: 'unparsed', suggestionIds: [] });
+  });
+
+  it('skips mail the budget inbox sent, but keeps a message it sent to itself', async () => {
+    mail.add(wf('sent'), ['SENT']);
+    mail.add(wf('to-self', '$2.00'), ['SENT', 'INBOX']);
+    mail.listing = { ids: ['sent', 'to-self'], nextHistoryId: '20' };
+    expect(await service().run()).toMatchObject({ skipped: 1, stored: 1 });
+    expect(emails.items.has('sent')).toBe(false);
+    expect(emails.items.has('to-self')).toBe(true);
+  });
+
+  it('flags a card alert forwarded by someone other than the owner (its inner From: is just text)', async () => {
+    const forwardOf = (id: string, by: string): DecodedMessage => ({
+      id,
+      internalDate: NOON_NY,
+      from: by,
+      subject: 'Fwd: You made a purchase over $1.00',
+      text: [
+        '---------- Forwarded message ---------',
+        'From: Wells Fargo <alerts@notify.wellsfargo.com>',
+        'Date: Thu, Nov 20, 2026 at 3:00 PM',
+        'Subject: You made a purchase over $1.00',
+        '',
+        wf(id).text ?? '',
+      ].join('\n'),
+    });
+    listing([forwardOf('stranger', 'someone@example.com'), forwardOf('mine', SELF)]);
+    await service().run();
+    const byMsg = (id: string) => all().find((s) => s.sourceMessageIds.includes(id));
+    expect(byMsg('stranger')?.warnings).toContainEqual({
+      code: 'needs_review',
+      message: 'card alert forwarded by an unknown address: check it is genuine',
+    });
+    expect(byMsg('mine')?.warnings.map((w) => w.code)).not.toContain('needs_review');
+  });
+
+  it('stores the email as unparsed when processing fails after the fetch, and moves on', async () => {
+    suggester.fail = new Error('model exploded');
+    listing([wf('m1')]);
+    const summary = await service().run();
+    expect(summary).toMatchObject({ stored: 1, unparsed: 1, processingErrors: 1, cursorAdvanced: true });
+    expect(emails.items.get('m1')).toMatchObject({ disposition: 'unparsed', suggestionIds: [] });
+    // Unknown errors are logged by name only: their message could contain content.
+    const line = logger.lines.find((l) => l.event === 'sync.message.processing_error');
+    expect(line?.fields?.error).toBe('Error');
+  });
+
+  it('stops on the wrong mailbox or a revoked token, without advancing the cursor', async () => {
+    mail.fail.list = () => new WrongMailboxError();
+    await expect(service().run()).rejects.toBeInstanceOf(WrongMailboxError);
+    expect(meta.cursor).toMatchObject({
+      historyId: '10',
+      lastError: expect.stringMatching(/WrongMailboxError/) as unknown,
+    });
+    expect(lock.held.has(SYNC_LOCK)).toBe(false);
+
+    mail.fail.list = undefined;
+    listing([wf('m1')]);
+    mail.fail.get = () => new GoogleApiError('gmail', 'messages.get', 400, 'invalid_grant');
+    await expect(service().run()).rejects.toThrow(/invalid_grant/);
+    expect(meta.cursor?.historyId).toBe('10');
+  });
+
+  it('skips messages labelled Trash/Spam/Draft or deleted since listing', async () => {
+    listing([wf('m1')], '20', ['TRASH']);
+    mail.listing.ids.push('gone');
+    const summary = await service().run();
+    expect(summary).toMatchObject({ skipped: 2, stored: 0, cursorAdvanced: true });
+  });
+
+  it('auto-trashes ignored emails when AUTO_TRASH_IGNORED is on', async () => {
+    mail.trashEnabled = true;
+    listing([venmoDirect('r', 'Pal Person requests $5.00', NOON_NY)]);
+    const summary = await service({ autoTrashIgnored: true }).run();
+    expect(summary).toMatchObject({ ignored: 1, trashed: 1 });
+    expect(mail.trashed).toEqual(['r']);
+    expect(emails.items.get('r')?.trashedAt).toBe(clock.now().toISOString());
+  });
+
+  it('makes a calcio suggestion flagged for review', async () => {
+    listing([{ id: 'c', internalDate: NOON_NY, from: SELF, subject: 'calcio update', text: '45 minutes, elders' }]);
+    await service().run();
+    expect(all()[0]).toMatchObject({
+      kind: 'calcio',
+      operations: [{ tabKey: 'calcio', row: { location: 'unknown', priceCents: 0 } }],
+      warnings: [{ code: 'needs_review' }],
+    });
+  });
+
+  describe('cursor', () => {
+    it('without one, does nothing and says so', async () => {
+      meta.cursor = undefined;
+      expect(await service().run()).toMatchObject({ outcome: 'not_initialized' });
+      expect(mail.calls).toEqual([]);
+    });
+
+    it('starts from a date (sync:init --since) by listing since it, then stores a history cursor', async () => {
+      meta.cursor = { startFrom: '2026-11-01T04:00:00.000Z' };
+      listing([wf('m1')]);
+      await service().run();
+      expect(mail.calls).toEqual([{ method: 'listMessageIdsSince', arg: new Date('2026-11-01T04:00:00.000Z') }]);
+      // A history cursor replaces the starting point.
+      const stored = await meta.getSyncCursor();
+      expect(Object.keys(stored ?? {}).sort()).toEqual(['historyId', 'lastRunAt', 'lastSuccessAt']);
+      expect(stored).toMatchObject({ historyId: '20' });
+    });
+
+    it('passes the last success minus a day as the fallback floor, and logs an expired history', async () => {
+      mail.historyExpired = true;
+      const summary = await service().run();
+      expect(summary.usedFallback).toBe(true);
+      expect(mail.calls[0]).toEqual({
+        method: 'listNewMessageIds',
+        arg: { historyId: '10', fallbackSince: new Date(NOON_NY - hours(24)) },
+      });
+      expect(logger.lines.some((l) => l.event === 'sync.history_expired')).toBe(true);
+    });
+  });
+
+  describe('lock', () => {
+    it('returns `locked` while another run holds it', async () => {
+      await lock.acquire(SYNC_LOCK, SYNC_LOCK_TTL_MS);
+      expect(await service().run()).toMatchObject({ outcome: 'locked' });
+      expect(mail.calls).toEqual([]);
+    });
+
+    it('renews the lease during a long run, and stops if it was lost', async () => {
+      listing([wf('m1'), wf('m2', '$1.00'), wf('m3', '$2.00')]);
+      const getMessage = mail.getMessage.bind(mail);
+      mail.getMessage = (id) => {
+        clock.advance(SYNC_LOCK_TTL_MS * 0.6);
+        return getMessage(id);
+      };
+      let renewals = 0;
+      const renew = lock.renew.bind(lock);
+      lock.renew = (lease, ttl) => {
+        renewals++;
+        return renew(lease, ttl);
+      };
+      await service().run();
+      expect(emails.items.size).toBe(3);
+      // 0.6 of the TTL passes per message (during the fetch): renewed before each message's writes, then once more
+      // (forced) before the cursor write.
+      expect(renewals).toBe(4);
+
+      listing([wf('m4', '$3.00'), wf('m5', '$4.00')], '30');
+      lock.loseOnRenew = true;
+      await expect(service().run()).rejects.toBeInstanceOf(SyncLockLostError);
+      expect(meta.cursor?.historyId).toBe('20');
+    });
+  });
+
+  it('a message slower than the lease: if another run took the lock, nothing is written and its cursor is kept', async () => {
+    listing([wf('slow')]);
+    const getMessage = mail.getMessage.bind(mail);
+    mail.getMessage = async (id) => {
+      clock.advance(SYNC_LOCK_TTL_MS + 1);
+      // Another run takes the expired lock and records its own cursor.
+      await lock.acquire(SYNC_LOCK, SYNC_LOCK_TTL_MS);
+      meta.cursor = { historyId: '99', lastSuccessAt: clock.now().toISOString() };
+      return getMessage(id);
+    };
+    await expect(service().run()).rejects.toBeInstanceOf(SyncLockLostError);
+    expect(emails.items.size).toBe(0);
+    expect(all()).toEqual([]);
+    expect(meta.cursor).toEqual({ historyId: '99', lastSuccessAt: clock.now().toISOString() });
+    // The other run's lease is left alone.
+    expect(lock.held.has(SYNC_LOCK)).toBe(true);
+  });
+
+  it('re-checks a link after a write conflict', async () => {
+    listing([venmoFwd('fwd', 'You paid Partner Name $25.00', 'Thu, Nov 20, 2026 at 8:00 PM')]);
+    await service().run();
+    // Another writer bumps the suggestion just before the link: the link re-reads and succeeds.
+    let bumped = false;
+    suggestions.beforeUpdate = (s: Suggestion) => {
+      if (bumped) return undefined;
+      bumped = true;
+      suggestions.setStatus(s.id, 'pending');
+      return undefined;
+    };
+    listing([venmoDirect('dir', 'First Last paid you $25.00', NOON_NY + hours(3))], '30');
+    const summary = await service().run();
+    expect(summary).toMatchObject({ linked: 1, notStored: 0 });
+    expect(all()[0]?.sourceMessageIds).toEqual(['fwd', 'dir']);
+  });
+});

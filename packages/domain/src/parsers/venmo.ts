@@ -1,5 +1,6 @@
 /**
- * `venmo`: Venmo notifications, sent directly (partner's account, per VENMO_DIRECT_OWNER) or forwarded by the owner.
+ * `venmo`: Venmo notifications, sent directly (auto-forwarded: partner's account, per VENMO_DIRECT_OWNER, unless the
+ * `To:` is one of the owner's addresses) or forwarded by the owner. The envelope records which, for routing.
  *
  * Direction, counterparty and amount come from the subject (the most stable part of the email); the amount is
  * cross-checked against the body when the body shows it. The note is the text between the amount and "See
@@ -54,7 +55,7 @@ export function venmoNote(text: string): { bodyCents?: number; note: string | un
 }
 
 const envelopeOf = (v: MessageView): Envelope =>
-  v.forwarded ? { kind: 'forwarded', by: v.envelopeFrom } : { kind: 'direct' };
+  v.forwarded ? { kind: 'forwarded', by: v.envelopeFrom } : { kind: 'direct', to: v.envelopeTo };
 
 function payment(v: MessageView, direction: 'paid' | 'received', name: string, amountText: string): ParserOutput {
   const cents = amountCents(amountText);

@@ -116,10 +116,33 @@ export type ParsingRules = z.infer<typeof ParsingRules>;
 /** Gmail sync state (`Meta` item `sync#gmail`). */
 export const SyncCursor = z.strictObject({
   historyId: z.string().min(1).optional(),
+  /**
+   * Where mail processing starts (`pnpm sync:init`): "now" for `--from-now`, or the start of a day for `--since`.
+   * Without a `historyId`, sync lists mail received since this instant (Trash excluded). With one, it is the floor
+   * for the expired-history fallback until a run has succeeded.
+   */
+  startFrom: IsoDateTime.optional(),
   lastRunAt: IsoDateTime.optional(),
   lastSuccessAt: IsoDateTime.optional(),
   /** Short error code/message from the last failed run. Never email content. */
   lastError: z.string().max(500).optional(),
+  /**
+   * Messages that couldn't be fetched or stored, holding the cursor back: how many runs they've failed and since
+   * when. After enough runs AND enough time sync gives up on one (logs it once, names it in `lastError`), so a poison
+   * message can't freeze the cursor, while a short outage only delays mail.
+   */
+  failing: z
+    .array(
+      z.strictObject({
+        messageId: z.string().min(1),
+        runs: z.number().int().min(1),
+        firstFailedAt: IsoDateTime,
+        /** Set once sync has given up on it (it no longer holds the cursor). */
+        gaveUp: z.literal(true).optional(),
+      }),
+    )
+    .max(500)
+    .optional(),
 });
 export type SyncCursor = z.infer<typeof SyncCursor>;
 

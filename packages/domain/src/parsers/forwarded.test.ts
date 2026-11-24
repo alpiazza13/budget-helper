@@ -28,6 +28,7 @@ describe('unwrapForwarded', () => {
     expect(view).toEqual({
       ...base,
       envelopeFrom: 'you@example.com',
+      envelopeTo: [],
       forwarded: true,
       from: 'venmo@venmo.com',
       fromName: 'Venmo',
@@ -59,12 +60,14 @@ describe('unwrapForwarded', () => {
     const view = unwrapForwarded({
       ...base,
       from: 'Venmo <venmo@venmo.com>',
+      to: 'Someone <Someone@Example.com>',
       subject: ' You paid Pal $8.00 ',
       text: 'body',
     });
     expect(view).toEqual({
       ...base,
       envelopeFrom: 'venmo@venmo.com',
+      envelopeTo: ['someone@example.com'],
       forwarded: false,
       from: 'venmo@venmo.com',
       fromName: 'Venmo',

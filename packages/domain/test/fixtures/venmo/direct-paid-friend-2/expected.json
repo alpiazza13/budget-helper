@@ -10,7 +10,8 @@
       "note": "Taco Spot!!!!!!!!!!!!!",
       "date": "2026-11-13",
       "envelope": {
-        "kind": "direct"
+        "kind": "direct",
+        "to": ["someone@example.com"]
       }
     }
   ]

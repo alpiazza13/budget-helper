@@ -10,7 +10,8 @@
       "note": "Subway",
       "date": "2026-11-20",
       "envelope": {
-        "kind": "direct"
+        "kind": "direct",
+        "to": ["someone@example.com"]
       }
     }
   ]

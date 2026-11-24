@@ -8,7 +8,23 @@ import {
   localDateOf,
   parseSheetDate,
   parseTabDate,
+  startOfLocalDay,
 } from './dates.js';
+
+describe('startOfLocalDay', () => {
+  it('is midnight in New York, standard and daylight time', () => {
+    expect(startOfLocalDay('2026-11-20').toISOString()).toBe('2026-11-20T05:00:00.000Z');
+    expect(startOfLocalDay('2026-07-04').toISOString()).toBe('2026-07-04T04:00:00.000Z');
+  });
+  it('handles the DST switch days', () => {
+    expect(startOfLocalDay('2026-03-08').toISOString()).toBe('2026-03-08T05:00:00.000Z');
+    expect(startOfLocalDay('2026-11-01').toISOString()).toBe('2026-11-01T04:00:00.000Z');
+  });
+  it('round-trips with localDateOf, and rejects invalid dates', () => {
+    expect(localDateOf(startOfLocalDay('2026-12-31'))).toBe('2026-12-31');
+    expect(() => startOfLocalDay('2026-02-30')).toThrow(RangeError);
+  });
+});
 
 describe('test environment', () => {
   // vitest.config.ts runs the domain tests in host time zones far ahead of New York (see HOST_TIME_ZONES),

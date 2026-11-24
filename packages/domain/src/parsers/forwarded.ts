@@ -8,7 +8,7 @@
  */
 import type { DecodedMessage, LocalDate } from '@budget-helper/contracts';
 import { isLocalDate } from '../dates.js';
-import { bodyText, monthNameDate, parseMailbox } from './text.js';
+import { bodyText, monthNameDate, parseAddressList, parseMailbox } from './text.js';
 import type { MessageView } from './types.js';
 
 const FORWARD_MARKER = /^(?:-{3,}\s*Forwarded message\s*-{3,}|Begin forwarded message:)\s*$/im;
@@ -76,11 +76,13 @@ function toLocalDate(d: { year: number; month: number; day: number } | undefined
 export function unwrapForwarded(msg: DecodedMessage): MessageView {
   const envelope = parseMailbox(msg.from);
   const envelopeFrom = envelope?.address ?? '';
+  const envelopeTo = parseAddressList(msg.to);
   const text = bodyText(msg);
   const base: MessageView = {
     id: msg.id,
     internalDate: msg.internalDate,
     envelopeFrom,
+    envelopeTo,
     forwarded: false,
     from: envelopeFrom,
     subject: msg.subject.trim(),
@@ -99,6 +101,7 @@ export function unwrapForwarded(msg: DecodedMessage): MessageView {
     id: msg.id,
     internalDate: msg.internalDate,
     envelopeFrom,
+    envelopeTo,
     forwarded: true,
     from: inner.address,
     subject: (block.subject ?? msg.subject.replace(FWD_PREFIX, '')).trim(),
