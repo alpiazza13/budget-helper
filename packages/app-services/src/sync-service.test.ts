@@ -891,6 +891,27 @@ describe('SyncService: AI (Stage 5b)', () => {
     });
   });
 
+  it('a trashed flood allowed once stays allowed until the cursor advances, then the breaker is armed again', async () => {
+    // A flood the owner trashed: still listed (history), fetched and skipped, never stored; plus one real alert.
+    for (const id of ['f1', 'f2', 'f3'])
+      mail.add({ id, internalDate: NOON_NY, from: 'spam@x.example', subject: 'x' }, ['TRASH']);
+    mail.add(wf('real'));
+    mail.listing = { ids: ['f1', 'f2', 'f3', 'real'], nextHistoryId: '20' };
+    mail.fail.get = (id) => (id === 'real' ? new Error('Gmail 503') : undefined);
+    const first = await service({ maxNewMessagesPerRun: 2, allowFlood: true }).run();
+    expect(first).toMatchObject({ skipped: 3, notStored: 1, cursorAdvanced: false });
+    expect(meta.cursor?.floodAllowed).toBe(true);
+
+    // A normal scheduled run re-lists the same backlog (3 skipped, never stored) and keeps going instead of tripping.
+    mail.fail.get = undefined;
+    expect(await service({ maxNewMessagesPerRun: 2 }).run()).toMatchObject({ stored: 1, cursorAdvanced: true });
+    expect(meta.cursor?.floodAllowed).toBeUndefined();
+
+    // A new flood later trips the breaker again.
+    listing([wf('n1', '$1.00'), wf('n2', '$2.00'), wf('n3', '$3.00')], '30');
+    await expect(service({ maxNewMessagesPerRun: 2 }).run()).rejects.toBeInstanceOf(SyncFloodError);
+  });
+
   it('a listing at the limit is processed normally', async () => {
     listing([wf('m1'), wf('m2', '$2.00')]);
     expect(await service({ maxNewMessagesPerRun: 2 }).run()).toMatchObject({ stored: 2 });

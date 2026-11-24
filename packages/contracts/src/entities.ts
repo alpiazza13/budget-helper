@@ -143,6 +143,11 @@ export const SyncCursor = z.strictObject({
     )
     .max(500)
     .optional(),
+  /**
+   * Set when a run allowed past the flood breaker (`pnpm sync --allow-flood`) couldn't advance the cursor: later runs
+   * keep processing that same backlog instead of tripping again, until the cursor advances (then it is dropped).
+   */
+  floodAllowed: z.literal(true).optional(),
 });
 export type SyncCursor = z.infer<typeof SyncCursor>;
 

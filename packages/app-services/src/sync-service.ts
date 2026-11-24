@@ -232,8 +232,8 @@ export class SyncLockLostError extends Error {
 }
 
 /**
- * The flood breaker tripped: the listing had more than MAX_NEW_MESSAGES_PER_RUN messages, so nothing was processed
- * and the cursor wasn't advanced (DESIGN §12). Fix the cause, then run once with `allowFlood`.
+ * The flood breaker tripped: the listing had more than MAX_NEW_MESSAGES_PER_RUN messages not yet stored, so nothing
+ * was processed and the cursor wasn't advanced (DESIGN §12). Fix the cause, then run once with `allowFlood`.
  */
 export class SyncFloodError extends Error {
   override readonly name = 'SyncFloodError';
@@ -379,7 +379,8 @@ export class SyncService {
       try {
         const listing = await this.list(cursor);
         if (listing.usedFallback) logger.warn('sync.history_expired', { fallback: 'messages.list' });
-        if (this.settings.allowFlood !== true) await this.checkFlood(listing.ids);
+        // Skipped while an earlier --allow-flood run's backlog is still being worked through (cursor.floodAllowed).
+        if (this.settings.allowFlood !== true && cursor.floodAllowed !== true) await this.checkFlood(listing.ids);
         const run = new RunState(listing.usedFallback, listing.ids.length);
         for (const id of listing.ids) {
           await this.keepLease();
@@ -438,6 +439,8 @@ export class SyncService {
         lastError: `${holding.length} message(s) could not be stored; the cursor was not advanced`,
         // Given-up ones are kept too (so they don't count from 1 again); oldest failures first if over the cap.
         failing: failing.sort((a, b) => a.firstFailedAt.localeCompare(b.firstFailedAt)).slice(0, MAX_FAILING),
+        // An allowed flood stays allowed until its backlog is through (the advanced cursor below drops the flag).
+        ...(this.settings.allowFlood === true || cursor.floodAllowed === true ? { floodAllowed: true as const } : {}),
       };
     }
     const gaveUp = run.summary.gaveUp;
@@ -466,9 +469,9 @@ export class SyncService {
   /**
    * Flood breaker (DESIGN §12): throws SyncFloodError, before any fetch, storage or AI call, when the listing has
    * more than MAX_NEW_MESSAGES_PER_RUN messages that aren't stored yet. Only a listing over the limit is checked
-   * against storage, and counting stops at limit + 1, so a flood costs at most that many reads per run. Counting only
-   * unstored messages means a `--allow-flood` run that stored most of a backlog but couldn't advance the cursor
-   * (one failed message) doesn't trip the breaker again on the re-listing.
+   * against storage, and counting stops at limit + 1, so a flood costs at most that many reads per run. (After an
+   * `--allow-flood` run that couldn't advance the cursor, `cursor.floodAllowed` skips this check entirely, so neither
+   * stored nor skipped messages of that backlog trip it again.)
    */
   private async checkFlood(ids: readonly string[]): Promise<void> {
     const max = this.settings.maxNewMessagesPerRun ?? MAX_NEW_MESSAGES_PER_RUN;

@@ -1,6 +1,7 @@
 /**
  * `pnpm sync [--env <file>] [--verbose] [--allow-flood]`: one sync run (ARCHITECTURE §6.2), then a summary.
- * `--allow-flood` processes a listing above the flood limit (500 messages) for this one run (DESIGN §12).
+ * `--allow-flood` processes a listing above the flood limit (more than 500 messages not yet stored) for this run, and
+ * for later runs until the cursor advances (DESIGN §12).
  * `pnpm sync:watch` (= `--watch`): a run every 15 minutes in the foreground, until Ctrl-C; a failed run is reported
  * and the next one still happens.
  *

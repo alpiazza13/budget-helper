@@ -147,10 +147,10 @@ export function explainSyncError(e: unknown): string {
   if (e instanceof SyncFloodError) {
     return (
       `Flood breaker: ${e.message}. Look at the inbox. If it's flooded: select the flood and delete it (Trash), add a ` +
-      'Gmail filter that deletes new ones, then run `pnpm sync --allow-flood` once (trashed mail is skipped, so this ' +
-      'costs nothing). If the mail is real (e.g. a first `sync:init --since` over months), just run ' +
-      '`pnpm sync --allow-flood` once; the AI limits still apply. If that run says the cursor was not advanced, run ' +
-      'it again (RUNBOOK: flood breaker).'
+      'Gmail filter that deletes new ones, then run `pnpm sync --allow-flood` once (trashed mail is skipped: no AI, no ' +
+      'storage). If the mail is real (e.g. a first `sync:init --since` over months), just run ' +
+      '`pnpm sync --allow-flood` once; the AI limits still apply, and later runs finish the backlog if that one ' +
+      "can't (RUNBOOK: flood breaker)."
     );
   }
   if (e instanceof GoogleApiError) return `${e.message} (RUNBOOK lists Google errors).`;

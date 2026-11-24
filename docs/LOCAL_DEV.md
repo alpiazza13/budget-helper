@@ -59,7 +59,7 @@ pnpm sync:init --since 2026-11-01   # first time: process mail received since th
 #   or: pnpm sync:init --from-now   # skip everything already in the inbox (cut-over, Stage 8)
 pnpm sync                           # one run, then a summary of counts
 pnpm sync --verbose                 # also one line per stored message (message ID, disposition, counts)
-pnpm sync --allow-flood             # one run past the flood breaker (> 500 listed messages), e.g. a big first --since
+pnpm sync --allow-flood             # one run past the flood breaker (> 500 new messages listed), e.g. a big first --since
 pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 ```
 - Needs the Gmail, Sheets and data keys (`pnpm config:check`); the login keys aren't needed.
