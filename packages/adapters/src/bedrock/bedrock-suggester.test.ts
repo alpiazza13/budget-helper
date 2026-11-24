@@ -72,6 +72,12 @@ function capture(): Logger & { lines: { event: string; fields?: LogFields | unde
 const suggester = (client: MessagesClient, logger?: Logger) =>
   new BedrockSuggester({ client, modelId: 'test-model', retryDelayMs: 0, ...(logger ? { logger } : {}) });
 
+describe('BedrockSuggester', () => {
+  it('counts as AI, so sync applies the AI limits to it', () => {
+    expect(suggester(fakeClient([]).client).usesAi).toBe(true);
+  });
+});
+
 describe('BedrockSuggester.enrichPurchase', () => {
   it('asks with structured output, rules, vocabulary and examples, and validates the answer', async () => {
     const { client, requests } = fakeClient([

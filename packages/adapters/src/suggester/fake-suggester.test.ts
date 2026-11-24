@@ -26,9 +26,11 @@ describe('FakeSuggester', () => {
     expect(venmo.description).toBe('Venmo');
   });
 
-  it('records `fake` by default and `off` for AI-off production', () => {
+  it('records `fake` by default and `off` for AI-off production, and never counts as AI', () => {
     expect(new FakeSuggester().modelId).toBe('fake');
     expect(new FakeSuggester('off').modelId).toBe('off');
+    // Sync skips the AI limits for suggesters with usesAi false: only safe because this one makes no AI calls.
+    expect(new FakeSuggester('off').usesAi).toBe(false);
   });
 
   it('answers "not budget-related" to every fallback, so unparsed mail keeps waiting in Needs attention', async () => {
