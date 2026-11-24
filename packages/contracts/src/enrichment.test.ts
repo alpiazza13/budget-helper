@@ -17,7 +17,7 @@ describe('FallbackExtraction', () => {
     expect(FallbackExtraction.safeParse(full).success).toBe(true);
   });
   it('lets the fact fields be absent, but never takes an amount in cents', () => {
-    const { tabKey: _t, method: _m, date: _d, amountText: _a, ...minimal } = full;
+    const minimal = { relevant: true, description: 'Groceries', category: 'Groceries', confidence: 0.6 };
     expect(FallbackExtraction.safeParse(minimal).success).toBe(true);
     expect(FallbackExtraction.safeParse({ ...full, priceCents: 1500 }).success).toBe(false);
   });

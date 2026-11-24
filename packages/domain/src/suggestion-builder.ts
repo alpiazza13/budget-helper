@@ -9,6 +9,7 @@ import type {
   CalcioLogEvent,
   CardIssuer,
   CardPurchaseEvent,
+  DraftRow,
   LocalDate,
   Operation,
   ParsedEvent,
@@ -75,6 +76,8 @@ export interface Draft {
   kind: SuggestionKind;
   /** May be empty: nothing can be proposed without review (unknown card, unknown Venmo account). */
   operations: Operation[];
+  /** AI fallback only: a partial row when a complete one can't be proposed (`fallbackDraft`). */
+  draftRow?: DraftRow;
   warnings: Warning[];
   confidence: number;
   dedupeKey?: string;
@@ -217,6 +220,20 @@ function calcioDraft(extraction: CalcioExtraction): Draft {
     warnings,
     confidence: extraction.confidence,
   };
+}
+
+/** Category used when no judgment is available (the fake suggester, or the AI failed). */
+export const PLACEHOLDER_CATEGORY = 'Uncategorized';
+
+/**
+ * Deterministic judgment fields for a request: the merchant text or Venmo note as the description (`Venmo` for an
+ * empty note), category `Uncategorized`, no period, confidence 0. Used by the fake suggester and, flagged
+ * `needs_review`, when the AI can't answer, so a Bedrock outage never loses a known-sender email (DESIGN §12).
+ */
+export function placeholderEnrichment(request: PurchaseEnrichmentRequest): PurchaseEnrichment {
+  const raw = request.source === 'card' ? request.merchantRaw : request.note;
+  const description = raw.replace(/\s+/g, ' ').trim().slice(0, 500).trim() || 'Venmo';
+  return { description, category: PLACEHOLDER_CATEGORY, confidence: 0 };
 }
 
 function required(enrichment: PurchaseEnrichment | undefined): PurchaseEnrichment {
