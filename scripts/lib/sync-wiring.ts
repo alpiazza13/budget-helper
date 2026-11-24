@@ -91,7 +91,12 @@ export function syncPersistence({ config }: SyncEnv): Persistence {
 }
 
 /** A SyncService with fresh Google adapters (one per run: each checks the mailbox and caches headers once). */
-export function createSyncService(env: SyncEnv, p: Persistence, logger: Logger): SyncService {
+export function createSyncService(
+  env: SyncEnv,
+  p: Persistence,
+  logger: Logger,
+  opts: { allowFlood?: boolean } = {},
+): SyncService {
   const { config, baseDir } = env;
   const blobs = createBlobStore({
     ...config,
@@ -125,6 +130,7 @@ export function createSyncService(env: SyncEnv, p: Persistence, logger: Logger):
         },
       },
       autoTrashIgnored: config.AUTO_TRASH_IGNORED,
+      ...(opts.allowFlood === true ? { allowFlood: true } : {}),
     },
   );
 }

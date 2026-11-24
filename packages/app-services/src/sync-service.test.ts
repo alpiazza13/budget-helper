@@ -8,6 +8,7 @@ import {
   SHEET_LOOKBACK_ROWS,
   SYNC_LOCK,
   SYNC_LOCK_TTL_MS,
+  SyncFloodError,
   SyncLockLostError,
   SyncService,
   type SyncSettings,
@@ -855,6 +856,28 @@ describe('SyncService: AI (Stage 5b)', () => {
     listing([wf('m5', '$5.00')], '40');
     expect(await service({ maxAiCallsPerDay: 3 }).run()).toMatchObject({ aiCalls: 1, aiCallsSkipped: 0 });
     expect([...meta.aiUsage.values()]).toEqual([3, 1]);
+  });
+
+  it('flood breaker: above the listing limit, processes nothing, keeps the cursor and records the error', async () => {
+    listing([wf('m1'), wf('m2', '$2.00'), wf('m3', '$3.00')]);
+    const before = meta.cursor;
+    await expect(service({ maxNewMessagesPerRun: 2 }).run()).rejects.toBeInstanceOf(SyncFloodError);
+    expect(emails.items.size).toBe(0);
+    expect(suggester.purchaseCalls).toEqual([]);
+    expect(meta.cursor).toMatchObject({ historyId: before?.historyId, lastSuccessAt: before?.lastSuccessAt });
+    expect(meta.cursor?.lastError).toBe(
+      'SyncFloodError: 3 messages listed, more than the flood limit of 2; nothing was processed',
+    );
+    expect(lock.held.has(SYNC_LOCK)).toBe(false);
+
+    // After a look at the inbox, one run with allowFlood processes the backlog (AI limits still apply).
+    const summary = await service({ maxNewMessagesPerRun: 2, allowFlood: true, maxAiCallsPerRun: 2 }).run();
+    expect(summary).toMatchObject({ stored: 3, aiCalls: 2, aiCallsSkipped: 1, cursorAdvanced: true });
+  });
+
+  it('a listing at the limit is processed normally', async () => {
+    listing([wf('m1'), wf('m2', '$2.00')]);
+    expect(await service({ maxNewMessagesPerRun: 2 }).run()).toMatchObject({ stored: 2 });
   });
 
   it('retries a message (no uncounted AI call) when the daily counter can’t be written', async () => {

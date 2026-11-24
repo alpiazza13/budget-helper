@@ -124,7 +124,13 @@ export const MAX_AI_CALLS_PER_RUN = 100;
  * Most suggester calls per New York day, across all runs (counted atomically in Meta `ai-usage#<date>`). Bounds AI
  * spending however often sync runs (a schedule, "Sync now", retries): about 600 requests a day at most.
  */
-export const MAX_AI_CALLS_PER_DAY = 300;
+export const MAX_AI_CALLS_PER_DAY = 100;
+/**
+ * Flood breaker: a run whose listing has more messages than this processes none of them and stops with
+ * SyncFloodError (cursor kept), so a flooded inbox costs nothing until someone looks (DESIGN §12). A normal run lists
+ * a handful; a first `sync:init --since` over months may need `allowFlood`.
+ */
+export const MAX_NEW_MESSAGES_PER_RUN = 500;
 /** Shown on suggestions made after a run or the day reached its AI call limit. */
 export const AI_CAP_WARNING: Warning = {
   code: 'needs_review',
@@ -168,9 +174,12 @@ export interface SyncSettings {
   build: BuildContext;
   /** AUTO_TRASH_IGNORED: trash `ignored` emails (Venmo requests, statements) right away (DESIGN §11). */
   autoTrashIgnored: boolean;
-  /** Override MAX_AI_CALLS_PER_RUN / MAX_AI_CALLS_PER_DAY (tests). */
+  /** Override MAX_AI_CALLS_PER_RUN / MAX_AI_CALLS_PER_DAY / MAX_NEW_MESSAGES_PER_RUN (tests). */
   maxAiCallsPerRun?: number;
   maxAiCallsPerDay?: number;
+  maxNewMessagesPerRun?: number;
+  /** Process a listing above the flood limit (`pnpm sync --allow-flood`, one run, after checking the inbox). */
+  allowFlood?: boolean;
 }
 
 export interface SyncSummary {
@@ -222,6 +231,20 @@ export class SyncLockLostError extends Error {
   }
 }
 
+/**
+ * The flood breaker tripped: the listing had more than MAX_NEW_MESSAGES_PER_RUN messages, so nothing was processed
+ * and the cursor wasn't advanced (DESIGN §12). Fix the cause, then run once with `allowFlood`.
+ */
+export class SyncFloodError extends Error {
+  override readonly name = 'SyncFloodError';
+  constructor(
+    readonly listed: number,
+    readonly max: number,
+  ) {
+    super(`${listed} messages listed, more than the flood limit of ${max}; nothing was processed`);
+  }
+}
+
 /** Errors that stop the whole run instead of failing one message. */
 function isFatal(e: unknown): boolean {
   return (
@@ -260,6 +283,7 @@ export function describeError(e: unknown): string {
     e instanceof GoogleApiError ||
     e instanceof WrongMailboxError ||
     e instanceof SyncLockLostError ||
+    e instanceof SyncFloodError ||
     e instanceof VersionConflictError ||
     e instanceof AlreadyExistsError;
   if (ours) return `${e.name}: ${e.message}`.slice(0, 500);
@@ -338,7 +362,7 @@ export class SyncService {
 
   /**
    * One sync run. Returns `locked` if another run holds the lock and `not_initialized` if there is no cursor yet
-   * (run `pnpm sync:init`). Throws on a run-stopping error (wrong mailbox, revoked token, lost lock, listing failed),
+   * (run `pnpm sync:init`). Throws on a run-stopping error (wrong mailbox, revoked token, lost lock, listing failed, flood),
    * after recording it as the cursor's `lastError`.
    */
   async run(): Promise<SyncSummary> {
@@ -355,6 +379,12 @@ export class SyncService {
       try {
         const listing = await this.list(cursor);
         if (listing.usedFallback) logger.warn('sync.history_expired', { fallback: 'messages.list' });
+        const maxListed = this.settings.maxNewMessagesPerRun ?? MAX_NEW_MESSAGES_PER_RUN;
+        if (listing.ids.length > maxListed && this.settings.allowFlood !== true) {
+          // Before any fetch, storage or AI call: a flood costs only this listing while it lasts.
+          logger.error('sync.flood', { listed: listing.ids.length, max: maxListed });
+          throw new SyncFloodError(listing.ids.length, maxListed);
+        }
         const run = new RunState(listing.usedFallback, listing.ids.length);
         for (const id of listing.ids) {
           await this.keepLease();

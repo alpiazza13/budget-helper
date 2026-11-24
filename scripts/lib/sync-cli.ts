@@ -6,6 +6,7 @@ import {
   GoogleApiError,
   SYNC_LOCK,
   SYNC_LOCK_TTL_MS,
+  SyncFloodError,
   SyncLockLostError,
   WrongMailboxError,
   type LockPort,
@@ -143,6 +144,13 @@ export function explainSyncError(e: unknown): string {
     return `${e.message}: the Gmail refresh token was revoked or expired. Run \`pnpm gmail:authorize\` (RUNBOOK: invalid_grant).`;
   }
   if (e instanceof SyncLockLostError) return `${e.message}. Nothing past the last stored message was lost; re-run.`;
+  if (e instanceof SyncFloodError) {
+    return (
+      `Flood breaker: ${e.message}. Look at the inbox: if it's flooded, add a Gmail filter that skips or deletes the ` +
+      'flood, then sync again. If the mail is real (e.g. a first `sync:init --since` over months), run ' +
+      '`pnpm sync --allow-flood` once; the AI limits still apply (RUNBOOK: flood breaker).'
+    );
+  }
   if (e instanceof GoogleApiError) return `${e.message} (RUNBOOK lists Google errors).`;
   return `sync failed: ${e instanceof Error ? e.name : 'unknown error'}`;
 }
