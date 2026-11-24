@@ -37,6 +37,41 @@ Needs `GMAIL_OAUTH_CLIENT_ID`, `GMAIL_OAUTH_CLIENT_SECRET` and `GMAIL_ACCOUNT` i
 3. **Bedrock**: in `BEDROCK_REGION`, open Bedrock → Model catalog → **Claude Haiku 5.5** and request access (Anthropic's short use-case form). New or little-used accounts may get *"Your account is not authorized to perform this action"*: open a free **Account and billing** support case asking for Anthropic model access on Bedrock (state the region, the model and the use case); AWS answers within a few business days. Set `BEDROCK_MODEL_ID=us.anthropic.claude-haiku-5-5` (US-only inference profile; ADR-0019). If the first real call reports the model ID as unknown (`http_400`/`http_404`), try the bare `anthropic.claude-haiku-5-5`.
    Confirm the current Bedrock data-privacy statement (Bedrock User Guide → Security → Data protection: prompts and completions aren't stored or used to train models) and note the date you checked here. Last checked: 2026-11-23, in the Amazon Bedrock FAQ (Security): AWS and third-party model providers don't use Bedrock inputs or outputs to train models, and inputs and outputs aren't shared with model providers.
 4. **Billing guardrail**: create an AWS Budget of $5/month with an email alert now. Don't wait for Stage 9.
+5. **Bedrock kill switch** (optional, recommended): when the budget is exceeded, AWS denies the role that Bedrock calls use, so AI spending stops on its own, without anyone acting. The code's own limit (100 AI calls per sync run, DESIGN §12) limits the rate; this limits the total. Billing data lags by some hours, so it fires a little after the threshold is crossed. Replace `<ACCOUNT_ID>` (12 digits, top right of the console) and `<AWS_REGION>`; never commit them.
+   1. **Role for Bedrock calls.** IAM → Roles → Create role → *Custom trust policy*:
+      ```json
+      { "Version": "2012-10-17", "Statement": [{ "Effect": "Allow",
+          "Principal": { "AWS": "arn:aws:iam::<ACCOUNT_ID>:root" }, "Action": "sts:AssumeRole",
+          "Condition": { "ArnLike": { "aws:PrincipalArn":
+            "arn:aws:iam::<ACCOUNT_ID>:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_AdministratorAccess_*" } } }] }
+      ```
+      Add no permissions on that screen; name it `budget-helper-bedrock`. Then, on the role → *Add permissions* → *Create inline policy* (JSON), named `bedrock-invoke`:
+      ```json
+      { "Version": "2012-10-17", "Statement": [{ "Effect": "Allow",
+          "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "bedrock-mantle:*"], "Resource": "*" }] }
+      ```
+      The console may warn that it doesn't recognize `bedrock-mantle` (the endpoint the SDK uses signs requests as that service; ADR-0019). Save anyway: the first real call shows whether the role is enough.
+   2. **Profile.** Add to `~/.aws/config`:
+      ```ini
+      [profile budget-helper-bedrock]
+      role_arn = arn:aws:iam::<ACCOUNT_ID>:role/budget-helper-bedrock
+      source_profile = budget-helper
+      region = <AWS_REGION>
+      ```
+      Check: `aws sts get-caller-identity --profile budget-helper-bedrock` prints an `assumed-role/budget-helper-bedrock/…` ARN. Then set `BEDROCK_AWS_PROFILE=budget-helper-bedrock` in `.env`: only Bedrock calls use it, everything else keeps `AWS_PROFILE`.
+   3. **Deny policy.** IAM → Policies → Create policy (JSON), named `budget-helper-bedrock-kill-switch`:
+      ```json
+      { "Version": "2012-10-17", "Statement": [{ "Effect": "Deny", "Action": "*", "Resource": "*" }] }
+      ```
+      Don't attach it to anything yourself: the budget action does that.
+   4. **Service role for AWS Budgets.** IAM → Roles → Create role → *AWS service* → **Budgets** → attach the AWS-managed policy `AWSBudgetsActionsWithAWSResourceControlAccess` → name it `budget-helper-budgets-actions`.
+   5. **Budget action.** Billing and Cost Management → Budgets → your $5 budget → *Actions* → add an action:
+      - threshold: 100% of the budgeted amount, actual cost;
+      - action type: *IAM policy* → `budget-helper-bedrock-kill-switch` → apply to the role `budget-helper-bedrock`;
+      - IAM role for the action: `budget-helper-budgets-actions`;
+      - run automatically: **Yes**; notify your usual email.
+
+   When it fires, every Bedrock call fails with `http_403`: card and Venmo suggestions get placeholders, unparsed emails wait in Needs attention. To undo it after checking the bill: Budgets → your budget → *Action history* → reverse the action (RUNBOOK).
 
 ## 5. Local secrets and private rules
 Requires gitleaks on PATH (`brew install gitleaks`; see LOCAL_DEV prerequisites).

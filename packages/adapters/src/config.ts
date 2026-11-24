@@ -117,6 +117,8 @@ const fields = {
     .regex(/^[a-z]{2}(-[a-z]+)+-\d$/, 'must be an AWS region')
     .optional(),
   BEDROCK_MODEL_ID: nonEmpty.optional(),
+  /** AWS profile for Bedrock calls only (a role the budget kill switch can deny; SETUP §4). Defaults to AWS_PROFILE. */
+  BEDROCK_AWS_PROFILE: nonEmpty.optional(),
 
   // Testing
   LIVE_TESTS: z.enum(['0', '1']).transform((v) => v === '1'),
@@ -395,6 +397,7 @@ export const SYNC_CONFIG_KEYS = [
   'SUGGESTER',
   'BEDROCK_REGION',
   'BEDROCK_MODEL_ID',
+  'BEDROCK_AWS_PROFILE',
 ] as const satisfies readonly ConfigKey[];
 export const SyncConfigSchema = subsetSchema(SYNC_CONFIG_KEYS);
 export type SyncConfig = z.infer<typeof SyncConfigSchema>;

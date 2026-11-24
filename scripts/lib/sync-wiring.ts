@@ -48,9 +48,14 @@ export function loadSyncEnvOrExit(envFlag: string | undefined): SyncEnv {
   return { config, baseDir: dirname(envPath) };
 }
 
+/** The AWS profile Bedrock calls are signed with: BEDROCK_AWS_PROFILE, else AWS_PROFILE, else the default chain. */
+export const bedrockProfileOf = (config: Pick<SyncConfig, 'BEDROCK_AWS_PROFILE' | 'AWS_PROFILE'>) =>
+  config.BEDROCK_AWS_PROFILE ?? config.AWS_PROFILE;
+
 /**
- * The suggester from config: `fake` (no network), or Claude on Bedrock signed with `AWS_PROFILE` (SSO: run
- * `aws sso login --profile <name>` when the session has expired).
+ * The suggester from config: `fake` (no network), or Claude on Bedrock signed with `BEDROCK_AWS_PROFILE` (the
+ * kill-switch role, SETUP §4) or else `AWS_PROFILE`. SSO: run `aws sso login --profile <name>` when the session has
+ * expired.
  */
 export function createSuggester(
   config: SyncConfig,
@@ -62,9 +67,10 @@ export function createSuggester(
     // loadSyncConfig already requires both with SUGGESTER=bedrock; `pnpm eval` asks for Bedrock regardless.
     throw new Error('BEDROCK_REGION and BEDROCK_MODEL_ID must be set in the env file to use Bedrock');
   }
+  const profile = bedrockProfileOf(config);
   const client = createBedrockClient({
     region: config.BEDROCK_REGION,
-    ...(config.AWS_PROFILE === undefined ? {} : { profile: config.AWS_PROFILE }),
+    ...(profile === undefined ? {} : { profile }),
   });
   return new BedrockSuggester({ client, modelId: config.BEDROCK_MODEL_ID, logger });
 }
