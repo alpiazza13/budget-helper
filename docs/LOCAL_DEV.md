@@ -63,7 +63,15 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 ```
 - Needs `SUGGESTER=fake` until Stage 5b (descriptions are the merchant text or Venmo note, category `Uncategorized`), and the Gmail, Sheets and data keys (`pnpm config:check`). The login and Bedrock keys aren't needed.
 - Re-running is safe: stored messages are skipped. `sync:init --since <date> --force` re-lists the same mail to check that (it reports "already stored").
-- `sync:init` refuses to replace an existing cursor without `--force`. To start over completely: `pnpm db:reset --yes`, then `sync:init` again.
+- `sync:init` refuses to replace an existing cursor without `--force`.
+- **Clean slate** (local only; Gmail and the sheet are untouched):
+  ```bash
+  pnpm db:reset --yes                     # all local emails, suggestions, the cursor, and your user
+  rm -rf .data/blobs/emails               # saved email bodies (db:reset doesn't touch them)
+  pnpm users:add <you> --perms read,write,admin   # only needed to sign in (Stage 6+)
+  pnpm sync:init --since 2026-11-01 && pnpm sync --verbose
+  ```
+- **Raw emails** are saved under `.data/blobs/emails/<message-id>/` (gitignored, owner-only permissions): `body.html`, `body.txt` (if the email has one) and `headers.json` (decoded From/To/Subject/Date, thread, labels). The folder name is the message ID shown by `pnpm sync --verbose` and stored in `bh-dev-SourceEmails`. Prefer `body.txt` / `headers.json` in an editor: opening `body.html` in a browser loads its remote images and tracking pixels directly (bypassing Gmail's image proxy), telling the sender it was opened and from which IP.
 - Only mail that is **not in Trash** is processed, so alerts you've already trashed by hand won't show up. To try more cases, leave a few new alerts in the inbox.
 - Look at the results in the dynamodb-admin UI ([Local database](#local-database)): `bh-dev-Suggestions` and `bh-dev-SourceEmails`.
 - Output is IDs, counts and codes only. `sync.would_trash messageId=…` lines show what would be trashed with `GMAIL_TRASH_ENABLED=true`.
