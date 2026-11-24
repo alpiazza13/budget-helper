@@ -912,6 +912,20 @@ describe('SyncService: AI (Stage 5b)', () => {
     await expect(service({ maxNewMessagesPerRun: 2 }).run()).rejects.toBeInstanceOf(SyncFloodError);
   });
 
+  it('a small --allow-flood run (under the limit) does not mark the cursor', async () => {
+    listing([wf('m1'), wf('m2', '$2.00')]);
+    mail.fail.get = (id) => (id === 'm2' ? new Error('Gmail 503') : undefined);
+    expect(await service({ maxNewMessagesPerRun: 5, allowFlood: true }).run()).toMatchObject({ cursorAdvanced: false });
+    expect(meta.cursor?.floodAllowed).toBeUndefined();
+  });
+
+  it('a run-stopping error keeps floodAllowed on the cursor', async () => {
+    meta.cursor = { historyId: '10', lastSuccessAt: new Date(NOON_NY).toISOString(), floodAllowed: true };
+    mail.fail.list = () => new Error('Gmail 500');
+    await expect(service().run()).rejects.toThrow();
+    expect(meta.cursor).toMatchObject({ floodAllowed: true, lastError: 'Error' });
+  });
+
   it('a listing at the limit is processed normally', async () => {
     listing([wf('m1'), wf('m2', '$2.00')]);
     expect(await service({ maxNewMessagesPerRun: 2 }).run()).toMatchObject({ stored: 2 });

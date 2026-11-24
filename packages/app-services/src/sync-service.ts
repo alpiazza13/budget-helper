@@ -178,7 +178,10 @@ export interface SyncSettings {
   maxAiCallsPerRun?: number;
   maxAiCallsPerDay?: number;
   maxNewMessagesPerRun?: number;
-  /** Process a listing above the flood limit (`pnpm sync --allow-flood`, one run, after checking the inbox). */
+  /**
+   * Process a listing above the flood limit (`pnpm sync --allow-flood`, after checking the inbox). If that run can't
+   * advance the cursor, the cursor is marked `floodAllowed` and later runs keep going until it advances.
+   */
   allowFlood?: boolean;
 }
 
@@ -316,6 +319,8 @@ class RunState {
   rules: { version: number; text?: string } | undefined;
   /** Messages that couldn't be fetched or stored this run. */
   readonly failed = new Set<string>();
+  /** Keep `floodAllowed` on the cursor if this run can't advance it (an allowed flood's backlog isn't through). */
+  floodAllowed = false;
 
   constructor(usedFallback: boolean, listed: number) {
     this.summary = {
@@ -382,6 +387,11 @@ export class SyncService {
         // Skipped while an earlier --allow-flood run's backlog is still being worked through (cursor.floodAllowed).
         if (this.settings.allowFlood !== true && cursor.floodAllowed !== true) await this.checkFlood(listing.ids);
         const run = new RunState(listing.usedFallback, listing.ids.length);
+        // Only an allowed run that was actually over the limit marks the cursor (a small --allow-flood run doesn't).
+        run.floodAllowed =
+          cursor.floodAllowed === true ||
+          (this.settings.allowFlood === true &&
+            listing.ids.length > (this.settings.maxNewMessagesPerRun ?? MAX_NEW_MESSAGES_PER_RUN));
         for (const id of listing.ids) {
           await this.keepLease();
           await this.processMessage(id, run);
@@ -440,7 +450,7 @@ export class SyncService {
         // Given-up ones are kept too (so they don't count from 1 again); oldest failures first if over the cap.
         failing: failing.sort((a, b) => a.firstFailedAt.localeCompare(b.firstFailedAt)).slice(0, MAX_FAILING),
         // An allowed flood stays allowed until its backlog is through (the advanced cursor below drops the flag).
-        ...(this.settings.allowFlood === true || cursor.floodAllowed === true ? { floodAllowed: true as const } : {}),
+        ...(run.floodAllowed ? { floodAllowed: true as const } : {}),
       };
     }
     const gaveUp = run.summary.gaveUp;
