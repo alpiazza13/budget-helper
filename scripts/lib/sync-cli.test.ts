@@ -134,8 +134,11 @@ describe('formatSummary', () => {
     expect(busy).toMatch(/2 from the AI fallback/);
     expect(busy).toMatch(/1 account-security email\(s\) kept from the AI/);
     expect(busy).toMatch(/3 AI call\(s\) failed/);
-    expect(formatSummary(summary({ aiCalls: 100, aiCallsSkipped: 7 })).join('\n')).toMatch(
-      /AI call limit reached after 100 call\(s\): 7 email\(s\)/,
+    expect(formatSummary(summary({ aiCalls: 100, aiCallsSkipped: 7, aiLimit: 'run' })).join('\n')).toMatch(
+      /per-run AI call limit reached after 100 call\(s\) this run: 7 email\(s\)/,
+    );
+    expect(formatSummary(summary({ aiCalls: 3, aiCallsSkipped: 1, aiLimit: 'day' })).join('\n')).toMatch(
+      /daily AI call limit reached after 3 call\(s\)/,
     );
   });
 });

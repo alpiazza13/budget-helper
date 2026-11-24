@@ -1,6 +1,6 @@
-import { AppliedMigration, SyncCursor, TabKey, VocabCache } from '@budget-helper/contracts';
+import { AiUsage, AppliedMigration, LocalDate, SyncCursor, TabKey, VocabCache } from '@budget-helper/contracts';
 import { AlreadyExistsError, type MetaRepo } from '@budget-helper/app-services';
-import { GetCommand, PutCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand, ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoContext } from './context.js';
 import { fromItem, isConditionFailure, toItem, type Item } from './item.js';
 
@@ -10,6 +10,7 @@ import { fromItem, isConditionFailure, toItem, type Item } from './item.js';
  *   vocab#<tabKey>    category vocabulary cache
  *   migration#<id>    applied data migrations
  *   lock#<name>       leases (lease-lock.ts)
+ *   ai-usage#<date>   AI calls made on a New York day (the daily spending limit); one small item per day
  * Each kind has its own schema and its own schemaVersion, so changing one kind's shape never makes the others
  * unreadable. In particular, the applied-migration record must stay readable by every future `pnpm migrate`: its
  * shape is frozen (ADR-0015), and APPLIED_MIGRATION_SCHEMA_VERSION must never change.
@@ -17,8 +18,10 @@ import { fromItem, isConditionFailure, toItem, type Item } from './item.js';
 export const SYNC_CURSOR_SCHEMA_VERSION = 1;
 export const VOCAB_SCHEMA_VERSION = 1;
 export const APPLIED_MIGRATION_SCHEMA_VERSION = 1;
+export const AI_USAGE_SCHEMA_VERSION = 1;
 
 const SYNC_PK = 'sync#gmail';
+const AI_USAGE_PREFIX = 'ai-usage#';
 const MIGRATION_PREFIX = 'migration#';
 
 export class DynamoMetaRepo implements MetaRepo {
@@ -51,6 +54,36 @@ export class DynamoMetaRepo implements MetaRepo {
   async putVocab(vocab: VocabCache): Promise<void> {
     const item = toItem('Meta', VocabCache, VOCAB_SCHEMA_VERSION, vocab, { pk: `vocab#${vocab.tabKey}` });
     await this.ctx.doc.send(new PutCommand({ TableName: this.table, Item: item }));
+  }
+
+  /**
+   * One conditional update: add 1 to `calls` only while it is below `max` (or the item doesn't exist yet). DynamoDB
+   * applies it atomically, so two runs can't both take the last call of the day.
+   */
+  async takeAiCall(date: string, max: number): Promise<boolean> {
+    const day = LocalDate.parse(date);
+    if (!Number.isInteger(max) || max <= 0) return false;
+    try {
+      await this.ctx.doc.send(
+        new UpdateCommand({
+          TableName: this.table,
+          Key: { pk: `${AI_USAGE_PREFIX}${day}` },
+          UpdateExpression: 'SET #v = :v, #d = :d ADD #c :one',
+          ConditionExpression: 'attribute_not_exists(#c) OR #c < :max',
+          ExpressionAttributeNames: { '#v': 'schemaVersion', '#d': 'date', '#c': 'calls' },
+          ExpressionAttributeValues: { ':v': AI_USAGE_SCHEMA_VERSION, ':d': day, ':one': 1, ':max': max },
+        }),
+      );
+      return true;
+    } catch (e) {
+      if (isConditionFailure(e)) return false;
+      throw e;
+    }
+  }
+
+  async getAiUsage(date: string): Promise<AiUsage | undefined> {
+    const item = await this.getItem(`${AI_USAGE_PREFIX}${LocalDate.parse(date)}`);
+    return item ? fromItem('Meta', AiUsage, AI_USAGE_SCHEMA_VERSION, item, ['pk']) : undefined;
   }
 
   /** Sorted by id. Meta is a handful of items, so a filtered scan is fine. */

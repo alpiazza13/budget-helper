@@ -139,6 +139,19 @@ export class FakeMeta implements MetaRepo {
     this.cursor = SyncCursor.parse(copy(c));
     return Promise.resolve();
   }
+  readonly aiUsage = new Map<string, number>();
+  failAiUsage: Error | undefined;
+  takeAiCall(date: string, max: number) {
+    if (this.failAiUsage) return Promise.reject(this.failAiUsage);
+    const calls = this.aiUsage.get(date) ?? 0;
+    if (calls >= max) return Promise.resolve(false);
+    this.aiUsage.set(date, calls + 1);
+    return Promise.resolve(true);
+  }
+  getAiUsage(date: string) {
+    const calls = this.aiUsage.get(date);
+    return Promise.resolve(calls === undefined ? undefined : { date, calls });
+  }
   readonly vocab = new Map<TabKey, VocabCache>();
   getVocab(tabKey: TabKey) {
     return Promise.resolve(copy(this.vocab.get(tabKey)));

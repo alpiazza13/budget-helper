@@ -106,9 +106,10 @@ export function formatSummary(s: SyncSummary): string[] {
     lines.push(`  ${s.securitySkipped} account-security email(s) kept from the AI (they wait in Needs attention)`);
   }
   if (s.aiCallsSkipped > 0) {
+    const which = s.aiLimit === 'day' ? 'daily' : 'per-run';
     lines.push(
-      `  AI call limit reached after ${s.aiCalls} call(s): ${s.aiCallsSkipped} email(s) got placeholders or wait in ` +
-        'Needs attention (RUNBOOK: AI call limit)',
+      `  ${which} AI call limit reached after ${s.aiCalls} call(s) this run: ${s.aiCallsSkipped} email(s) got ` +
+        'placeholders or wait in Needs attention (RUNBOOK: AI call limit)',
     );
   }
   if (s.aiFailures > 0) {

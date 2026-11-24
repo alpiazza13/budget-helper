@@ -43,6 +43,7 @@ import {
   fallbackDraft,
   fallbackRequest,
   isAccountSecurityMail,
+  localDateOf,
   newCategoryWarnings,
   normalizeMerchant,
   parseView,
@@ -119,10 +120,15 @@ export const AI_UNAVAILABLE_WARNING: Warning = {
  * placeholders and unparsed emails wait in "Needs attention" (DESIGN §12).
  */
 export const MAX_AI_CALLS_PER_RUN = 100;
-/** Shown on suggestions made after the run reached MAX_AI_CALLS_PER_RUN. */
+/**
+ * Most suggester calls per New York day, across all runs (counted atomically in Meta `ai-usage#<date>`). Bounds AI
+ * spending however often sync runs (a schedule, "Sync now", retries): about 600 requests a day at most.
+ */
+export const MAX_AI_CALLS_PER_DAY = 300;
+/** Shown on suggestions made after a run or the day reached its AI call limit. */
 export const AI_CAP_WARNING: Warning = {
   code: 'needs_review',
-  message: 'this sync reached its AI call limit: description and category are placeholders',
+  message: 'the AI call limit was reached: description and category are placeholders',
 };
 /** Gmail labels of messages that are never ingested (matches the adapter's history filter). */
 const SKIPPED_LABELS = new Set(['DRAFT', 'SPAM', 'TRASH']);
@@ -162,8 +168,9 @@ export interface SyncSettings {
   build: BuildContext;
   /** AUTO_TRASH_IGNORED: trash `ignored` emails (Venmo requests, statements) right away (DESIGN §11). */
   autoTrashIgnored: boolean;
-  /** Overrides MAX_AI_CALLS_PER_RUN (tests). */
+  /** Override MAX_AI_CALLS_PER_RUN / MAX_AI_CALLS_PER_DAY (tests). */
   maxAiCallsPerRun?: number;
+  maxAiCallsPerDay?: number;
 }
 
 export interface SyncSummary {
@@ -197,8 +204,10 @@ export interface SyncSummary {
   aiFailures: number;
   /** Suggester calls made this run (each at most 2 requests). */
   aiCalls: number;
-  /** Suggester calls skipped because the run reached its AI call limit. */
+  /** Suggester calls skipped because the run or the day reached its AI call limit. */
   aiCallsSkipped: number;
+  /** Which limit stopped AI calls this run, if any (the first one reached). */
+  aiLimit?: 'run' | 'day';
   /** Suggestions created by the AI fallback for unparsed emails. */
   fallbackSuggestions: number;
   /** Unparsed account-security emails kept away from the AI (ADR-0018). */
@@ -649,7 +658,7 @@ export class SyncService {
     run: RunState,
     warnings: Warning[],
   ) {
-    if (!this.takeAiCall(run, messageId)) {
+    if (!(await this.takeAiCall(run, messageId))) {
       warnings.push(AI_CAP_WARNING);
       return placeholderEnrichment(request);
     }
@@ -665,17 +674,29 @@ export class SyncService {
   }
 
   /**
-   * Count one suggester call against the run's limit; `false` once MAX_AI_CALLS_PER_RUN calls were made (logged once).
-   * Calcio extraction isn't counted: it makes no AI request until Stage 5c.
+   * Count one suggester call against the run's limit, then the New York day's (an atomic counter in Meta, so it holds
+   * across runs). `false` once either is reached; the first limit hit is logged once and named in the summary. A
+   * failed counter write is retryable: the message is retried next run rather than calling the AI uncounted. Calcio
+   * extraction isn't counted: it makes no AI request until Stage 5c.
    */
-  private takeAiCall(run: RunState, messageId: string): boolean {
-    const max = this.settings.maxAiCallsPerRun ?? MAX_AI_CALLS_PER_RUN;
+  private async takeAiCall(run: RunState, messageId: string): Promise<boolean> {
     const s = run.summary;
-    if (s.aiCalls < max) {
-      s.aiCalls++;
-      return true;
+    const perRun = this.settings.maxAiCallsPerRun ?? MAX_AI_CALLS_PER_RUN;
+    const perDay = this.settings.maxAiCallsPerDay ?? MAX_AI_CALLS_PER_DAY;
+    let limit: 'run' | 'day' | undefined = s.aiLimit;
+    if (limit === undefined && s.aiCalls >= perRun) limit = 'run';
+    if (limit === undefined) {
+      const day = localDateOf(this.deps.clock.now());
+      if (await retryable(() => this.deps.meta.takeAiCall(day, perDay))) {
+        s.aiCalls++;
+        return true;
+      }
+      limit = 'day';
     }
-    if (s.aiCallsSkipped === 0) this.deps.logger.warn('sync.ai.limit_reached', { max, messageId });
+    if (s.aiLimit === undefined) {
+      s.aiLimit = limit;
+      this.deps.logger.warn('sync.ai.limit_reached', { limit, max: limit === 'run' ? perRun : perDay, messageId });
+    }
     s.aiCallsSkipped++;
     return false;
   }
@@ -717,7 +738,7 @@ export class SyncService {
       names: { selfNames: identity.selfNames, partnerNames: identity.partnerNames },
     });
     // Past the run's AI limit the email waits in "Needs attention" (not retried, like a failed fallback).
-    if (!this.takeAiCall(run, view.id)) return unparsed;
+    if (!(await this.takeAiCall(run, view.id))) return unparsed;
     const context = await this.context(SPENDING_TABS, run);
     let extraction;
     try {

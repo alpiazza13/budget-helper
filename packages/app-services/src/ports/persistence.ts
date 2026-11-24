@@ -6,6 +6,7 @@
  * the current one is refused (ADR-0015).
  */
 import type {
+  AiUsage,
   AppliedMigration,
   EmailDisposition,
   Interaction,
@@ -129,6 +130,12 @@ export interface MetaRepo {
   putSyncCursor(cursor: SyncCursor): Promise<void>;
   getVocab(tabKey: TabKey): Promise<VocabCache | undefined>;
   putVocab(vocab: VocabCache): Promise<void>;
+  /**
+   * Count one AI call for New York `date`, atomically, unless `max` calls were already counted that day. Returns
+   * whether the call may be made (the daily spending limit; concurrent callers can't both take the last one).
+   */
+  takeAiCall(date: string, max: number): Promise<boolean>;
+  getAiUsage(date: string): Promise<AiUsage | undefined>;
   listMigrations(): Promise<AppliedMigration[]>;
   /** @throws AlreadyExistsError if this migration is already recorded. */
   recordMigration(migration: AppliedMigration): Promise<void>;

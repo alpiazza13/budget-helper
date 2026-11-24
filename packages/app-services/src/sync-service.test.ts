@@ -815,7 +815,14 @@ describe('SyncService: AI (Stage 5b)', () => {
     listing([wf('m1'), wf('m2', '$9.99'), note('n')]);
     const summary = await service({ maxAiCallsPerRun: 1 }).run();
 
-    expect(summary).toMatchObject({ aiCalls: 1, aiCallsSkipped: 2, suggested: 2, unparsed: 1, cursorAdvanced: true });
+    expect(summary).toMatchObject({
+      aiCalls: 1,
+      aiCallsSkipped: 2,
+      aiLimit: 'run',
+      suggested: 2,
+      unparsed: 1,
+      cursorAdvanced: true,
+    });
     expect(suggester.purchaseCalls).toHaveLength(1);
     expect(suggester.fallbackCalls).toEqual([]);
     const second = all().find((s) => s.sourceMessageIds.includes('m2'));
@@ -829,6 +836,32 @@ describe('SyncService: AI (Stage 5b)', () => {
     expect(await service({ maxAiCallsPerRun: 1 }).run()).toMatchObject({ aiCalls: 1, aiCallsSkipped: 0 });
     listing([wf('m2', '$1.00')], '30');
     expect(await service({ maxAiCallsPerRun: 1 }).run()).toMatchObject({ aiCalls: 1, aiCallsSkipped: 0 });
+  });
+
+  it('holds a daily limit across runs, per New York day', async () => {
+    listing([wf('m1'), wf('m2', '$2.00')]);
+    expect(await service({ maxAiCallsPerDay: 3 }).run()).toMatchObject({ aiCalls: 2, aiCallsSkipped: 0 });
+    listing([wf('m3', '$3.00'), wf('m4', '$4.00')], '30');
+    const second = await service({ maxAiCallsPerDay: 3 }).run();
+    expect(second).toMatchObject({ aiCalls: 1, aiCallsSkipped: 1, aiLimit: 'day', suggested: 2 });
+    expect(suggester.purchaseCalls).toHaveLength(3);
+    expect(logger.lines).toContainEqual({
+      level: 'warn',
+      event: 'sync.ai.limit_reached',
+      fields: { limit: 'day', max: 3, messageId: 'm4' },
+    });
+    // 48 h after the first day: a new New York day, a fresh count.
+    clock.ms += hours(24);
+    listing([wf('m5', '$5.00')], '40');
+    expect(await service({ maxAiCallsPerDay: 3 }).run()).toMatchObject({ aiCalls: 1, aiCallsSkipped: 0 });
+    expect([...meta.aiUsage.values()]).toEqual([3, 1]);
+  });
+
+  it('retries a message (no uncounted AI call) when the daily counter can’t be written', async () => {
+    meta.failAiUsage = new Error('ThrottlingException');
+    listing([wf('m1')]);
+    expect(await service().run()).toMatchObject({ notStored: 1, aiCalls: 0, cursorAdvanced: false });
+    expect(suggester.purchaseCalls).toEqual([]);
   });
 
   it('after a crash, a fallback suggestion is reused without a second AI call', async () => {
