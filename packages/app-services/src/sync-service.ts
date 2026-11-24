@@ -737,7 +737,7 @@ export class SyncService {
       selfEmails: identity.selfEmails,
       names: { selfNames: identity.selfNames, partnerNames: identity.partnerNames },
     });
-    // Past the run's AI limit the email waits in "Needs attention" (not retried, like a failed fallback).
+    // Past the run's or the day's AI limit the email waits in "Needs attention" (not retried, like a failed fallback).
     if (!(await this.takeAiCall(run, view.id))) return unparsed;
     const context = await this.context(SPENDING_TABS, run);
     let extraction;

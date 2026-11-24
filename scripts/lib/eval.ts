@@ -89,24 +89,39 @@ export function fixtureEnrichCases(folders: ReadonlyMap<string, FixtureFiles>): 
   return { cases, unfilled };
 }
 
-/** Cases from published suggestions: the request the AI got, and the row the owner approved. */
-export function historyEnrichCases(published: readonly Suggestion[], build: BuildContext): EnrichCase[] {
-  return published.flatMap((s) => {
-    if (s.parsedEvent === undefined) return [];
-    const req = enrichmentRequest(s.parsedEvent, build);
-    if (req?.kind !== 'purchase') return [];
-    const final = s.operations.find((op) => op.type === 'append' && op.tabKey === req.request.tabKey);
-    if (final?.type !== 'append' || !('category' in final.row)) return [];
-    const { description, category, period } = final.row;
-    return [
-      {
-        name: `suggestion ${s.id}`,
-        source: 'history' as const,
-        request: req.request,
-        expected: { description, category, ...(period === undefined ? {} : { period }) },
-      },
-    ];
-  });
+/** Most approval-history cases one eval run uses (each one AI call): keeps `pnpm eval` bounded as approvals grow. */
+export const MAX_HISTORY_CASES = 50;
+
+/**
+ * Cases from published suggestions: the request the AI got, and the row the owner approved. Only the
+ * MAX_HISTORY_CASES most recently published, so a run's cost stays bounded (eval isn't counted in the daily limit).
+ */
+export function historyEnrichCases(
+  published: readonly Suggestion[],
+  build: BuildContext,
+  limit = MAX_HISTORY_CASES,
+): EnrichCase[] {
+  const newest = [...published].sort((a, b) =>
+    (b.publishedAt ?? b.updatedAt).localeCompare(a.publishedAt ?? a.updatedAt),
+  );
+  return newest
+    .flatMap((s) => {
+      if (s.parsedEvent === undefined) return [];
+      const req = enrichmentRequest(s.parsedEvent, build);
+      if (req?.kind !== 'purchase') return [];
+      const final = s.operations.find((op) => op.type === 'append' && op.tabKey === req.request.tabKey);
+      if (final?.type !== 'append' || !('category' in final.row)) return [];
+      const { description, category, period } = final.row;
+      return [
+        {
+          name: `suggestion ${s.id}`,
+          source: 'history' as const,
+          request: req.request,
+          expected: { description, category, ...(period === undefined ? {} : { period }) },
+        },
+      ];
+    })
+    .slice(0, limit);
 }
 
 const FallbackCaseSchema = z.object({

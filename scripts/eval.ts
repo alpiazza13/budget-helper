@@ -1,6 +1,6 @@
 /**
  * `pnpm eval [--env <file>] [--fake] [--show] [--only enrich|fallback]` (ARCHITECTURE §10): runs the Bedrock suggester
- * over the eval cases and reports field-level agreement. Costs Bedrock tokens (a few cents at most); never part of CI.
+ * over the eval cases and reports field-level agreement. Costs Bedrock tokens (about 24 calls plus at most 50 approval cases; under about $1 at Haiku 4.5's Bedrock price, DESIGN §12); never part of CI.
  *
  * Context is real, as in sync: the active parsing rules (local DB), and the dev sheet's categories and recent rows
  * (read-only). `--fake` runs the harness with the fake suggester (no network to Bedrock, no cost). `--show` prints
@@ -23,6 +23,7 @@ import {
 import { REPO_ROOT } from './lib/env-file.js';
 import {
   EVAL_BUILD_CONTEXT,
+  MAX_HISTORY_CASES,
   caseMarks,
   fixtureEnrichCases,
   formatScores,
@@ -139,7 +140,8 @@ try {
 
   if (values.only !== 'fallback') {
     const fixtures = fixtureEnrichCases(readFixtures());
-    const history = historyEnrichCases(await published(), {
+    const allPublished = await published();
+    const history = historyEnrichCases(allPublished, {
       cardRoutes: config.CARD_ROUTES,
       identity: {
         selfEmails: config.SELF_EMAILS,
@@ -150,6 +152,9 @@ try {
     });
     console.log(
       `\nEnrichment: ${fixtures.cases.length} fixture case(s), ${history.length} from approvals` +
+        (allPublished.length > MAX_HISTORY_CASES
+          ? ` (the newest ${MAX_HISTORY_CASES} of ${allPublished.length} published)`
+          : '') +
         (fixtures.unfilled.length > 0
           ? `; ${fixtures.unfilled.length} fixture(s) not filled in yet (enrichment.expected.json)`
           : ''),

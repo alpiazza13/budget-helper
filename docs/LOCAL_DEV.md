@@ -83,7 +83,7 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 - `BUDGET_SPREADSHEET_ID` = **dev copy**.
 - `GMAIL_TRASH_ENABLED=false`: the app logs `would trash <messageId>` instead.
 - `SUGGESTER=fake` when you're offline or don't want Bedrock charges; suggestions are deterministic placeholders.
-- `pnpm eval` reads the dev sheet (read-only) and calls Bedrock (a few cents at most); `pnpm eval --fake` checks the harness for free. Fill in `enrichment.expected.json` next to the fixtures for it to score enrichments (PARSERS.md "Fixtures"); `--show` prints the values for fixture and synthetic cases.
+- `pnpm eval` reads the dev sheet (read-only) and calls Bedrock (about 24 calls plus up to 50 approval cases; it prints the token counts); `pnpm eval --fake` checks the harness for free. Fill in `enrichment.expected.json` next to the fixtures for it to score enrichments (PARSERS.md "Fixtures"); `--show` prints the values for fixture and synthetic cases.
 - Never set `GOOGLE_SDK_NODE_LOGGING`: the Google client libraries would then log full requests and responses, including email content, rows and tab titles (ADR-0016).
 
 ## Useful commands

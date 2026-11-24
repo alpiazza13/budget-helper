@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { REPO_ROOT } from './env-file.js';
 import {
   EVAL_BUILD_CONTEXT,
+  MAX_HISTORY_CASES,
   fixtureEnrichCases,
   formatScores,
   historyEnrichCases,
@@ -79,6 +80,7 @@ describe('historyEnrichCases', () => {
   it('pairs the AI request with the row the owner approved', () => {
     const s = {
       id: '01JD0000000000000000000000',
+      updatedAt: '2026-11-21T12:00:00.000Z',
       parsedEvent: (JSON.parse(card) as { events: Suggestion['parsedEvent'][] }).events[0],
       operations: [
         {
@@ -97,6 +99,16 @@ describe('historyEnrichCases', () => {
     expect(historyEnrichCases([s, { ...s, parsedEvent: undefined }], EVAL_BUILD_CONTEXT)).toEqual([
       expect.objectContaining({ source: 'history', expected: { description: 'deli lunch', category: 'Food' } }),
     ]);
+
+    // Bounded: only the most recently published, newest first.
+    const many = Array.from({ length: 60 }, (_, i) => ({
+      ...s,
+      id: `01JD${String(i).padStart(22, '0')}`,
+      publishedAt: `2026-11-${String(1 + (i % 28)).padStart(2, '0')}T12:00:00.000Z`,
+    }));
+    const limited = historyEnrichCases(many, EVAL_BUILD_CONTEXT, 5);
+    expect(limited).toHaveLength(5);
+    expect(historyEnrichCases(many, EVAL_BUILD_CONTEXT)).toHaveLength(MAX_HISTORY_CASES);
   });
 });
 

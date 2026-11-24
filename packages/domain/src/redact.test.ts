@@ -53,6 +53,12 @@ describe('redactForAi', () => {
     );
   });
 
+  it('masks a bare 4-digit number after a card word, even if it was an amount (fails safe: the amount is entered by hand)', () => {
+    expect(r('Debit 1500 at the market')).toBe('Debit [last4] at the market');
+    expect(r('Debit $1500 at the market')).toBe('Debit $1500 at the market');
+    expect(r('credit 1500.00 refunded')).toBe('credit 1500.00 refunded');
+  });
+
   it('keeps month, weekday and money words that are also name parts, but masks the full name', () => {
     const may = { selfNames: ['First Last'], partnerNames: ['May Price'] };
     expect(redactForAi('May Price paid. Due May 5; Total Price $12', may)).toBe(
