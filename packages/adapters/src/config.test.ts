@@ -230,6 +230,8 @@ describe('loadGmailConfig / loadSheetsConfig', () => {
 
     const fake = { ...only(SYNC_CONFIG_KEYS), SUGGESTER: 'fake', BEDROCK_MODEL_ID: '', BEDROCK_REGION: '' };
     expect(loadSyncConfig(fake).SUGGESTER).toBe('fake');
+    // AI off in production: no Bedrock keys needed either.
+    expect(loadSyncConfig({ ...fake, SUGGESTER: 'off' }).SUGGESTER).toBe('off');
     expect(() => loadSyncConfig({ ...only(SYNC_CONFIG_KEYS), BEDROCK_MODEL_ID: '' })).toThrow(/BEDROCK_MODEL_ID/);
   });
 });

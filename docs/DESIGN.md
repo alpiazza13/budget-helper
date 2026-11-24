@@ -125,7 +125,7 @@ User: edit / approve / reject ◀───────────────�
 5. **Enrich with AI** (Bedrock): description, category and period for purchases; extraction for calcio; best-effort fields for `unparsed`. The AI gets the parsed event, not the raw email (except for the `unparsed` fallback, which is redacted first; see §12).
 6. **Create a Suggestion** with `aiOperations` (immutable) and `operations` (editable), plus warnings and confidence.
 
-Warnings shown in the UI include: `possible_duplicate` (same tab, date and amount already in the sheet's last 200 rows or in a pending suggestion; also a Venmo transfer that matched another's dedupe key without being linkable), `needs_review` (AI fallback, unknown card or Venmo account, calcio venue not from memory, the AI unavailable so description and category are placeholders, or a validation check failed), `new_category` (category not in the tab's vocabulary; not checked when the vocabulary couldn't be read), `no_candidate_row` (reimbursement with no match).
+Warnings shown in the UI include: `possible_duplicate` (same tab, date and amount already in the sheet's last 200 rows or in a pending suggestion; also a Venmo transfer that matched another's dedupe key without being linkable), `needs_review` (AI fallback, unknown card or Venmo account, calcio venue not from memory, the AI unavailable so description and category are placeholders, or a validation check failed), `new_category` (category not in the tab's vocabulary; not checked when the vocabulary couldn't be read, nor for the placeholder `Uncategorized` used when the AI is off or failed), `no_candidate_row` (reimbursement with no match).
 
 ## 7. Routing
 

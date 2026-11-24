@@ -35,7 +35,14 @@ Needs `GMAIL_OAUTH_CLIENT_ID`, `GMAIL_OAUTH_CLIENT_SECRET` and `GMAIL_ACCOUNT` i
    5. Dashboard → copy the **AWS access portal URL** (the IPv4-only one, `https://d-…awsapps.com/start`).
 2. Configure the CLI profile `budget-helper`: `aws configure sso --profile budget-helper` (session name `budget-helper`, the portal URL, the Identity Center region, the account and `AdministratorAccess`, default region = `AWS_REGION`, output `json`). Set `AWS_PROFILE=budget-helper` in `.env`. Sessions expire after some hours: `aws sso login --profile budget-helper` renews them.
 3. **Bedrock**: in `BEDROCK_REGION`, open Bedrock → Model catalog → **Claude Haiku 5.5** and request access (Anthropic's short use-case form). New or little-used accounts may get *"Your account is not authorized to perform this action"*: open a free **Account and billing** support case asking for Anthropic model access on Bedrock (state the region, the model and the use case); AWS answers within a few business days. Set `BEDROCK_MODEL_ID=us.anthropic.claude-haiku-5-5` (US-only inference profile; ADR-0019). If the first real call reports the model ID as unknown (`http_400`/`http_404`), try the bare `anthropic.claude-haiku-5-5`.
-   Confirm the current Bedrock data-privacy statement (Bedrock User Guide → Security → Data protection: prompts and completions aren't stored or used to train models) and note the date you checked here. Last checked: 2026-11-23, in the Amazon Bedrock FAQ (Security): AWS and third-party model providers don't use Bedrock inputs or outputs to train models, and inputs and outputs aren't shared with model providers.
+   Confirm the current Bedrock data-privacy statement (no training on, or sharing of, prompts and completions) and note the date you checked here, with the source and the exact wording.
+
+   **Last checked: 2026-11-23** (by the owner), [Amazon Bedrock FAQs → Security](https://aws.amazon.com/bedrock/faqs/#security--banojj):
+   > **Will AWS and third-party model providers use customer inputs to or outputs from Amazon Bedrock to train Amazon Nova, Amazon Titan or any third-party models?**
+   > No, AWS and the third-party model providers will not use any inputs to or outputs from Amazon Bedrock to train Amazon Nova, Amazon Titan, or any third-party models.
+   >
+   > **Are user inputs and model outputs made available to third-party model providers?**
+   > No. Users' inputs and model outputs are not shared with any model providers.
 4. **Billing guardrail**: create an AWS Budget of $5/month with an email alert now. Don't wait for Stage 9.
 5. **Bedrock kill switch** (optional, recommended): when the budget is exceeded, AWS denies the role that Bedrock calls use, so AI spending stops on its own, without anyone acting. The code's own limits (100 AI calls per sync run, 100 per day; DESIGN §12) limit the rate; this limits the total. Billing data lags by some hours, so it fires a little after the threshold is crossed. Replace `<ACCOUNT_ID>` (12 digits, top right of the console) and `<AWS_REGION>`; never commit them.
    1. **Role for Bedrock calls.** IAM → Roles → Create role → *Custom trust policy*:

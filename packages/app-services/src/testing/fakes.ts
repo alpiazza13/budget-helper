@@ -318,12 +318,14 @@ export class StubSuggester implements SuggesterPort {
   /** What `fallbackExtract` answers (default: not budget-related). */
   fallbackAnswer: FallbackExtraction = { relevant: false, confidence: 0.9 };
   failFallback: Error | undefined;
+  /** The category `enrichPurchase` answers (default: the placeholder). */
+  category = 'Uncategorized';
   enrichPurchase(input: PurchaseEnrichmentRequest, context: SuggestionContext): Promise<PurchaseEnrichment> {
     this.purchaseCalls.push(input);
     this.contexts.push(context);
     if (this.fail) return Promise.reject(this.fail);
     const description = input.source === 'card' ? input.merchantRaw : input.note || 'Venmo';
-    return Promise.resolve({ description, category: 'Uncategorized', confidence: 0.5 });
+    return Promise.resolve({ description, category: this.category, confidence: 0.5 });
   }
   extractCalcio(input: CalcioExtractionRequest): Promise<CalcioExtraction> {
     if (this.fail) return Promise.reject(this.fail);

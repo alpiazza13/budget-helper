@@ -111,7 +111,8 @@ const fields = {
   BLOB_S3_BUCKET: nonEmpty.optional(),
 
   // AI
-  SUGGESTER: z.enum(['bedrock', 'fake']),
+  /** `bedrock` = AI on; `off` = AI off (production without Bedrock); `fake` = the same placeholders, for dev/tests. */
+  SUGGESTER: z.enum(['bedrock', 'off', 'fake']),
   BEDROCK_REGION: z
     .string()
     .regex(/^[a-z]{2}(-[a-z]+)+-\d$/, 'must be an AWS region')

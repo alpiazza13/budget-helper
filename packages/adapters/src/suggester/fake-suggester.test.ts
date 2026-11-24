@@ -26,6 +26,11 @@ describe('FakeSuggester', () => {
     expect(venmo.description).toBe('Venmo');
   });
 
+  it('records `fake` by default and `off` for AI-off production', () => {
+    expect(new FakeSuggester().modelId).toBe('fake');
+    expect(new FakeSuggester('off').modelId).toBe('off');
+  });
+
   it('answers "not budget-related" to every fallback, so unparsed mail keeps waiting in Needs attention', async () => {
     expect(await s.fallbackExtract()).toEqual({ relevant: false, confidence: 0 });
   });

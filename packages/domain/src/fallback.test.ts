@@ -203,6 +203,12 @@ describe('newCategoryWarnings', () => {
     expect(newCategoryWarnings([op('spending', 'Gifts')], undefined, { spending: [] })).toEqual([]);
   });
 
+  it('never flags the placeholder category (AI off or failed): it is obviously to be filled in', () => {
+    const vocab = { spending: ['Food'], partner_spending: ['Gifts'] };
+    expect(newCategoryWarnings([op('spending', 'Uncategorized')], undefined, vocab)).toEqual([]);
+    expect(newCategoryWarnings([], { description: 'd', category: ' uncategorized ' }, vocab)).toEqual([]);
+  });
+
   it('checks a draft row against its tab, or against both tabs when it has none', () => {
     const vocab = { spending: ['Food'], partner_spending: ['Gifts'] };
     expect(newCategoryWarnings([], { description: 'd', category: 'Gifts' }, vocab)).toEqual([]);

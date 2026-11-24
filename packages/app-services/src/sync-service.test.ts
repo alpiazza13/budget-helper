@@ -768,6 +768,7 @@ describe('SyncService: AI (Stage 5b)', () => {
       'spending',
       Array.from({ length: 60 }, (_, i) => ({ date: '2026-11-01', priceCents: 100 + i, category: 'Food' })),
     );
+    suggester.category = 'Gifts';
     listing([wf('m1'), wf('m2', '$9.99')]);
     await service().run();
 
@@ -784,7 +785,7 @@ describe('SyncService: AI (Stage 5b)', () => {
     expect(sheets.vocabReads).toEqual(['spending']);
     expect(sheets.reads).toEqual(['spending']);
     expect(all().every((s) => s.rulesVersion === 3)).toBe(true);
-    // The stub's "Uncategorized" isn't in the tab's vocabulary.
+    // "Gifts" isn't in the tab's vocabulary (the placeholder "Uncategorized" would not be flagged).
     expect(all()[0]?.warnings).toContainEqual({
       code: 'new_category',
       opIndex: 0,
