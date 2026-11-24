@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { IsoDateTime, Ulid } from './primitives.js';
+import { IsoDateTime, LocalDate, Ulid } from './primitives.js';
 import { CalcioRow, SpendingRow, SpendingTabKey, TabKey } from './rows.js';
 
 /*
@@ -143,6 +143,11 @@ export const SyncCursor = z.strictObject({
     )
     .max(500)
     .optional(),
+  /**
+   * Set when a run allowed past the flood breaker (`pnpm sync --allow-flood`) couldn't advance the cursor: later runs
+   * keep processing that same backlog instead of tripping again, until the cursor advances (then it is dropped).
+   */
+  floodAllowed: z.literal(true).optional(),
 });
 export type SyncCursor = z.infer<typeof SyncCursor>;
 
@@ -153,6 +158,13 @@ export const VocabCache = z.strictObject({
   fetchedAt: IsoDateTime,
 });
 export type VocabCache = z.infer<typeof VocabCache>;
+
+/** AI calls made on one New York day (`Meta` item `ai-usage#<date>`): the daily spending limit (DESIGN §12). */
+export const AiUsage = z.strictObject({
+  date: LocalDate,
+  calls: z.number().int().min(0),
+});
+export type AiUsage = z.infer<typeof AiUsage>;
 
 /**
  * A migration id: `NNNN-kebab-name`, the migration's file name without `.ts` (`0001-suggestion-source`). Words are

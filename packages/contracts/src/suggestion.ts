@@ -2,6 +2,23 @@ import { z } from 'zod';
 import { ParsedEvent } from './events.js';
 import { OpStatus, Operation } from './operations.js';
 import { IsoDateTime, Ulid } from './primitives.js';
+import { SpendingRow, SpendingTabKey } from './rows.js';
+
+/**
+ * A row the AI fallback could only partly fill (Stage 5b, decision D2): e.g. a known sender whose format drifted
+ * (description and category only; amounts never come from the AI for known senders) or a note whose amount couldn't
+ * be found in the text. The suggestion then has no operations; the user completes the row in the editor (Stage 7a).
+ */
+export const DraftRow = z.strictObject({
+  tabKey: SpendingTabKey.optional(),
+  date: SpendingRow.shape.date.optional(),
+  description: SpendingRow.shape.description,
+  category: SpendingRow.shape.category.optional(),
+  method: SpendingRow.shape.method.optional(),
+  priceCents: SpendingRow.shape.priceCents.optional(),
+  period: SpendingRow.shape.period,
+});
+export type DraftRow = z.infer<typeof DraftRow>;
 
 export const WarningCode = z.enum([
   'possible_duplicate',
@@ -40,6 +57,8 @@ export const Suggestion = z.strictObject({
   aiOperations: z.array(Operation),
   /** What will be published; editable while pending. */
   operations: z.array(Operation),
+  /** `fallback` suggestions only: a partial row to complete by hand (then `operations` is empty). Never edited. */
+  draft: DraftRow.optional(),
   opStatus: z.array(OpStatus),
   warnings: z.array(Warning),
   confidence: z.number().min(0).max(1),

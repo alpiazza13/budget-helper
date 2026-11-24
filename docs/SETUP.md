@@ -27,10 +27,60 @@ pnpm gmail:authorize
 Needs `GMAIL_OAUTH_CLIENT_ID`, `GMAIL_OAUTH_CLIENT_SECRET` and `GMAIL_ACCOUNT` in `.env`. A browser opens. Sign in **as the budget inbox account** (not your personal one); Google warns "Google hasn't verified this app" → **Continue**, then approve `gmail.modify`. The script writes the refresh token straight into `.env` as `GMAIL_REFRESH_TOKEN` (it is never printed) and refuses, and revokes, a token for any account other than `GMAIL_ACCOUNT`. Then run `pnpm config:check` and `pnpm secrets:gitleaks`. While the app is in *Testing* the token expires after about 7 days: fine for capturing fixtures, not for sync. Redo this if you see `invalid_grant` (see RUNBOOK).
 
 ## 4. AWS account
-1. Create an AWS account (or reuse one). Turn on MFA for root; create an admin IAM Identity Center user for yourself.
-2. Configure the CLI profile `budget-helper` (`aws configure sso`).
-3. **Bedrock**: in `BEDROCK_REGION`, open Bedrock → Model access → enable a Claude Haiku-class model. Put its model or inference-profile ID in `BEDROCK_MODEL_ID`. Confirm the current Bedrock data-privacy statement (no training on inputs) and note the date you checked here.
+1. Create an AWS account (or reuse one). Turn on MFA for root. Create an admin **IAM Identity Center** user for yourself; this isn't a classic IAM user with access keys, so no permanent secret sits on disk:
+   1. IAM Identity Center → choose the region you use for `AWS_REGION` → **Enable** (organization instance).
+   2. **Users → Add user** (yourself); accept the email invite, set a password and MFA.
+   3. **Permission sets → Create** → predefined `AdministratorAccess`.
+   4. **AWS accounts** → your account → **Assign users or groups** → your user with that permission set.
+   5. Dashboard → copy the **AWS access portal URL** (the IPv4-only one, `https://d-…awsapps.com/start`).
+2. Configure the CLI profile `budget-helper`: `aws configure sso --profile budget-helper` (session name `budget-helper`, the portal URL, the Identity Center region, the account and `AdministratorAccess`, default region = `AWS_REGION`, output `json`). Set `AWS_PROFILE=budget-helper` in `.env`. Sessions expire after some hours: `aws sso login --profile budget-helper` renews them.
+3. **Bedrock**: in `BEDROCK_REGION`, open Bedrock → Model catalog → **Claude Haiku 5.5** and request access (Anthropic's short use-case form). New or little-used accounts may get *"Your account is not authorized to perform this action"*: open a free **Account and billing** support case asking for Anthropic model access on Bedrock (state the region, the model and the use case); AWS answers within a few business days. Set `BEDROCK_MODEL_ID=us.anthropic.claude-haiku-5-5` (US-only inference profile; ADR-0019). If the first real call reports the model ID as unknown (`http_400`/`http_404`), try the bare `anthropic.claude-haiku-5-5`.
+   Confirm the current Bedrock data-privacy statement (no training on, or sharing of, prompts and completions) and note the date you checked here, with the source and the exact wording.
+
+   **Last checked: 2026-11-23** (by the owner), [Amazon Bedrock FAQs → Security](https://aws.amazon.com/bedrock/faqs/#security--banojj):
+   > **Will AWS and third-party model providers use customer inputs to or outputs from Amazon Bedrock to train Amazon Nova, Amazon Titan or any third-party models?**
+   >
+   > No, AWS and the third-party model providers will not use any inputs to or outputs from Amazon Bedrock to train Amazon Nova, Amazon Titan, or any third-party models.
+   >
+   > **Are user inputs and model outputs made available to third-party model providers?**
+   >
+   > No. Users' inputs and model outputs are not shared with any model providers.
 4. **Billing guardrail**: create an AWS Budget of $5/month with an email alert now. Don't wait for Stage 9.
+5. **Bedrock kill switch** (optional, recommended): when the budget is exceeded, AWS denies the role that Bedrock calls use, so AI spending stops on its own, without anyone acting. The code's own limits (100 AI calls per sync run, 100 per day; DESIGN §12) limit the rate; this limits the total. Billing data lags by some hours, so it fires a little after the threshold is crossed. Replace `<ACCOUNT_ID>` (12 digits, top right of the console) and `<AWS_REGION>`; never commit them.
+   1. **Role for Bedrock calls.** IAM → Roles → Create role → *Custom trust policy*:
+      ```json
+      { "Version": "2012-10-17", "Statement": [{ "Effect": "Allow",
+          "Principal": { "AWS": "arn:aws:iam::<ACCOUNT_ID>:root" }, "Action": "sts:AssumeRole",
+          "Condition": { "ArnLike": { "aws:PrincipalArn":
+            "arn:aws:iam::<ACCOUNT_ID>:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_AdministratorAccess_*" } } }] }
+      ```
+      Add no permissions on that screen; name it `budget-helper-bedrock`. Then, on the role → *Add permissions* → *Create inline policy* (JSON), named `bedrock-invoke`:
+      ```json
+      { "Version": "2012-10-17", "Statement": [{ "Effect": "Allow",
+          "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "bedrock-mantle:*"], "Resource": "*" }] }
+      ```
+      The console may warn that it doesn't recognize `bedrock-mantle` (the endpoint the SDK uses signs requests as that service; ADR-0019). Save anyway: the first real call shows whether the role is enough.
+   2. **Profile.** Add to `~/.aws/config`:
+      ```ini
+      [profile budget-helper-bedrock]
+      role_arn = arn:aws:iam::<ACCOUNT_ID>:role/budget-helper-bedrock
+      source_profile = budget-helper
+      region = <AWS_REGION>
+      ```
+      Check: `aws sts get-caller-identity --profile budget-helper-bedrock` prints an `assumed-role/budget-helper-bedrock/…` ARN. Then set `BEDROCK_AWS_PROFILE=budget-helper-bedrock` in `.env`: only Bedrock calls use it, everything else keeps `AWS_PROFILE`.
+   3. **Deny policy.** IAM → Policies → Create policy (JSON), named `budget-helper-bedrock-kill-switch`:
+      ```json
+      { "Version": "2012-10-17", "Statement": [{ "Effect": "Deny", "Action": "*", "Resource": "*" }] }
+      ```
+      Don't attach it to anything yourself: the budget action does that.
+   4. **Service role for AWS Budgets.** IAM → Roles → Create role → *AWS service* → **Budgets** → attach the AWS-managed policy `AWSBudgetsActionsWithAWSResourceControlAccess` → name it `budget-helper-budgets-actions`.
+   5. **Budget action.** Billing and Cost Management → Budgets → your $5 budget → *Actions* → add an action:
+      - threshold: 100% of the budgeted amount, actual cost;
+      - action type: *IAM policy* → `budget-helper-bedrock-kill-switch` → apply to the role `budget-helper-bedrock`;
+      - IAM role for the action: `budget-helper-budgets-actions`;
+      - run automatically: **Yes**; notify your usual email.
+
+   When it fires, every Bedrock call fails with `http_403`: card and Venmo suggestions get placeholders, unparsed emails wait in Needs attention. To undo it after checking the bill: Budgets → your budget → *Action history* → reverse the action (RUNBOOK).
 
 ## 5. Local secrets and private rules
 Requires gitleaks on PATH (`brew install gitleaks`; see LOCAL_DEV prerequisites).
@@ -51,4 +101,6 @@ Lines starting with `#` are ignored. CI **fails** on pushes and same-repo PRs if
 ```bash
 pnpm users:add you@example.com --perms read,write,admin
 pnpm rules:set ./my-rules.md     # my-rules.md is gitignored; rules live in the DB
+pnpm rules:show                  # the active version (--text prints it)
 ```
+`my-rules.md` is plain English for the AI: how you write descriptions, which category to use when, and period rules (e.g. groceries → the store name; subway → the week as `11/17-11/23`). The AI already sees your categories and recent rows, so write the rules those don't show. Refer to the partner as "partner". The text is sent with every AI request.

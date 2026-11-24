@@ -2,11 +2,13 @@ import type { DecodedMessage, Suggestion } from '@budget-helper/contracts';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GoogleApiError, WrongMailboxError } from './ports/google.js';
 import {
+  AI_CAP_WARNING,
   GIVE_UP_AFTER_MS,
   MAX_MESSAGE_RUNS,
   SHEET_LOOKBACK_ROWS,
   SYNC_LOCK,
   SYNC_LOCK_TTL_MS,
+  SyncFloodError,
   SyncLockLostError,
   SyncService,
   type SyncSettings,
@@ -18,6 +20,7 @@ import {
   FakeEmails,
   FakeLock,
   FakeMail,
+  FakeMemory,
   FakeMeta,
   FakeRules,
   FakeSheets,
@@ -102,6 +105,8 @@ let blobs: FakeBlobs;
 let sheets: FakeSheets;
 let suggester: StubSuggester;
 let logger: CapturingLogger;
+let rules: FakeRules;
+let memory: FakeMemory;
 
 function service(over: Partial<SyncSettings> = {}) {
   return new SyncService(
@@ -111,7 +116,8 @@ function service(over: Partial<SyncSettings> = {}) {
       emails,
       suggestions,
       meta,
-      rules: new FakeRules(),
+      rules,
+      memory,
       lock,
       blobs,
       suggester,
@@ -141,6 +147,8 @@ beforeEach(() => {
   sheets = new FakeSheets();
   suggester = new StubSuggester();
   logger = new CapturingLogger();
+  rules = new FakeRules();
+  memory = new FakeMemory();
 });
 
 describe('SyncService.run', () => {
@@ -484,8 +492,9 @@ describe('SyncService.run', () => {
   });
 
   it('stores the email as unparsed when processing fails after the fetch, and moves on', async () => {
+    // Calcio extraction still throws on failure (until 5c); card enrichment degrades instead (see "Stage 5b").
     suggester.fail = new Error('model exploded');
-    listing([wf('m1')]);
+    listing([{ id: 'm1', internalDate: NOON_NY, from: SELF, subject: 'calcio update', text: '45 minutes' }]);
     const summary = await service().run();
     expect(summary).toMatchObject({ stored: 1, unparsed: 1, processingErrors: 1, cursorAdvanced: true });
     expect(emails.items.get('m1')).toMatchObject({ disposition: 'unparsed', suggestionIds: [] });
@@ -632,5 +641,330 @@ describe('SyncService.run', () => {
     const summary = await service().run();
     expect(summary).toMatchObject({ linked: 1, notStored: 0 });
     expect(all()[0]?.sourceMessageIds).toEqual(['fwd', 'dir']);
+  });
+});
+
+describe('SyncService: AI (Stage 5b)', () => {
+  const note = (id: string, over: Partial<DecodedMessage> = {}): DecodedMessage => ({
+    id,
+    internalDate: NOON_NY,
+    from: `First Last <${SELF}>`,
+    subject: 'whole foods',
+    text: 'today I went to Whole Foods and paid 15 dollars for groceries. Partner Name came too.',
+    ...over,
+  });
+  const fullAnswer = {
+    relevant: true as const,
+    tabKey: 'spending' as const,
+    description: 'Groceries at Whole Foods',
+    category: 'Groceries',
+    method: 'Cash',
+    date: '2026-11-20',
+    amountText: '15',
+    confidence: 0.8,
+  };
+
+  it("turns the owner's free-text note into a fallback suggestion from the redacted text", async () => {
+    suggester.fallbackAnswer = fullAnswer;
+    listing([note('n')]);
+    const summary = await service().run();
+
+    expect(summary).toMatchObject({
+      stored: 1,
+      suggested: 1,
+      unparsed: 0,
+      suggestionsCreated: 1,
+      fallbackSuggestions: 1,
+    });
+    const [s] = all();
+    expect(s).toMatchObject({
+      kind: 'fallback',
+      operations: [
+        { type: 'append', tabKey: 'spending', row: { date: '2026-11-20', priceCents: 1500, method: 'Cash' } },
+      ],
+      warnings: [{ code: 'needs_review' }],
+      confidence: 0.5,
+    });
+    expect(s?.parsedEvent).toBeUndefined();
+    expect(emails.items.get('n')).toMatchObject({ disposition: 'suggested', suggestionIds: [s?.id] });
+    const [req] = suggester.fallbackCalls;
+    expect(req).toMatchObject({ mode: 'full', sender: { kind: 'owner' }, sentDate: '2026-11-20' });
+    expect(req?.text).toContain('[partner] came too');
+    expect(req?.text).not.toContain('Partner Name');
+  });
+
+  it('leaves a non-budget email in "Needs attention" with no suggestion', async () => {
+    listing([{ id: 'x', internalDate: NOON_NY, from: 'news@shop.example.com', subject: 'Sale!', text: 'Big sale' }]);
+    const summary = await service().run();
+    expect(summary).toMatchObject({ unparsed: 1, fallbackSuggestions: 0 });
+    expect(suggester.fallbackCalls).toHaveLength(1);
+    expect(emails.items.get('x')).toMatchObject({ disposition: 'unparsed', suggestionIds: [] });
+  });
+
+  it('never sends account-security mail to the AI', async () => {
+    listing([
+      { id: 'g', internalDate: NOON_NY, from: 'no-reply@accounts.google.com', subject: 'Security alert', text: 'x' },
+      note('v', { from: 'noreply@example.com', subject: 'Your verification code', text: 'code 123456' }),
+    ]);
+    const summary = await service().run();
+    expect(summary).toMatchObject({ unparsed: 2, securitySkipped: 2 });
+    expect(suggester.fallbackCalls).toEqual([]);
+  });
+
+  it('a known sender the parser cannot read gets description and category only (rule 4)', async () => {
+    suggester.fallbackAnswer = fullAnswer;
+    listing([
+      {
+        id: 'd',
+        internalDate: NOON_NY,
+        from: 'alerts@notify.wellsfargo.com',
+        subject: 'You made a purchase over $1.00',
+        text: 'A brand-new layout: 15 at CORNER DELI',
+      },
+    ]);
+    await service().run();
+    expect(suggester.fallbackCalls[0]).toMatchObject({ mode: 'judgment_only', parserId: 'wellsfargo-card' });
+    const [s] = all();
+    expect(s?.operations).toEqual([]);
+    expect(s?.draft).toEqual({ description: 'Groceries at Whole Foods', category: 'Groceries' });
+    expect(emails.items.get('d')).toMatchObject({ disposition: 'suggested', parserId: 'wellsfargo-card' });
+  });
+
+  it('when the fallback fails, the email waits in "Needs attention" and the run carries on', async () => {
+    suggester.failFallback = new Error('ThrottlingException: content…');
+    listing([note('n'), wf('m1')]);
+    const summary = await service().run();
+    expect(summary).toMatchObject({ stored: 2, unparsed: 1, suggested: 1, aiFailures: 1, cursorAdvanced: true });
+    expect(logger.lines).toContainEqual({
+      level: 'warn',
+      event: 'sync.ai.fallback_failed',
+      fields: { messageId: 'n', error: 'Error' },
+    });
+  });
+
+  it('when enrichment fails, a card alert still gets its suggestion, with placeholders and needs_review', async () => {
+    suggester.fail = new Error('ThrottlingException');
+    listing([wf('m1')]);
+    const summary = await service().run();
+    expect(summary).toMatchObject({ suggested: 1, aiFailures: 1, processingErrors: 0 });
+    expect(all()[0]).toMatchObject({
+      kind: 'purchase',
+      operations: [{ row: { description: 'CORNER DELI', category: 'Uncategorized', priceCents: 2350 } }],
+      warnings: [{ code: 'needs_review', message: expect.stringContaining('placeholders') as string }],
+    });
+  });
+
+  it('gives the AI rules, vocabulary, the last 50 rows, methods and memory, reading each once per run', async () => {
+    rules.active = {
+      ruleset: 'default',
+      version: 3,
+      text: 'Coffee is Coffee.',
+      createdBy: 'cli',
+      createdAt: new Date(NOON_NY).toISOString(),
+      active: true,
+    };
+    sheets.vocab.set('spending', ['Food', 'Groceries']);
+    sheets.rows.set(
+      'spending',
+      Array.from({ length: 60 }, (_, i) => ({ date: '2026-11-01', priceCents: 100 + i, category: 'Food' })),
+    );
+    suggester.category = 'Gifts';
+    listing([wf('m1'), wf('m2', '$9.99')]);
+    await service().run();
+
+    const [ctx] = suggester.contexts;
+    expect(ctx).toMatchObject({
+      rulesText: 'Coffee is Coffee.',
+      vocab: { spending: ['Food', 'Groceries'] },
+      methods: { spending: ['Autograph Card', 'Venmo'] },
+      memory: [],
+    });
+    expect(ctx?.recentRows.spending).toHaveLength(50);
+    expect(ctx?.recentRows.spending?.at(-1)?.priceCents).toBe(159);
+    expect(memory.keys).toEqual(['merchant#corner deli', 'merchant#corner deli']);
+    expect(sheets.vocabReads).toEqual(['spending']);
+    expect(sheets.reads).toEqual(['spending']);
+    expect(all().every((s) => s.rulesVersion === 3)).toBe(true);
+    // "Gifts" isn't in the tab's vocabulary (the placeholder "Uncategorized" would not be flagged).
+    expect(all()[0]?.warnings).toContainEqual({
+      code: 'new_category',
+      opIndex: 0,
+      message: 'this category is not used in the tab yet',
+    });
+    expect(meta.vocab.get('spending')?.categories).toEqual(['Food', 'Groceries']);
+  });
+
+  it('uses a fresh vocabulary cache without reading the sheet, and survives a failed read', async () => {
+    meta.vocab.set('spending', {
+      tabKey: 'spending',
+      categories: ['Uncategorized'],
+      fetchedAt: clock.now().toISOString(),
+    });
+    listing([wf('m1')]);
+    await service().run();
+    expect(sheets.vocabReads).toEqual([]);
+    expect(all()[0]?.warnings).toEqual([]);
+
+    meta.vocab.clear();
+    sheets.failVocab = new Error('boom');
+    listing([wf('m2', '$1.00')], '30');
+    expect(await service().run()).toMatchObject({ suggested: 1, cursorAdvanced: true });
+    expect(all().find((s) => s.sourceMessageIds.includes('m2'))?.warnings).toEqual([]);
+  });
+
+  it('stops calling the AI once the run reaches its limit (spending guard)', async () => {
+    suggester.fallbackAnswer = fullAnswer;
+    listing([wf('m1'), wf('m2', '$9.99'), note('n')]);
+    const summary = await service({ maxAiCallsPerRun: 1 }).run();
+
+    expect(summary).toMatchObject({
+      aiCalls: 1,
+      aiCallsSkipped: 2,
+      aiLimit: 'run',
+      suggested: 2,
+      unparsed: 1,
+      cursorAdvanced: true,
+    });
+    expect(suggester.purchaseCalls).toHaveLength(1);
+    expect(suggester.fallbackCalls).toEqual([]);
+    const second = all().find((s) => s.sourceMessageIds.includes('m2'));
+    expect(second?.warnings).toContainEqual(AI_CAP_WARNING);
+    expect(second?.operations[0]).toMatchObject({ row: { description: 'CORNER DELI', priceCents: 999 } });
+    expect(logger.lines.filter((l) => l.event === 'sync.ai.limit_reached')).toHaveLength(1);
+  });
+
+  it('with AI off (SUGGESTER=off), applies no AI limits, counts nothing and skips the prompt reads', async () => {
+    suggester.usesAi = false;
+    sheets.vocab.set('spending', ['Food']);
+    sheets.rows.set('spending', [{ date: '2026-11-01', priceCents: 100, category: 'Food' }]);
+    listing([wf('m1'), wf('m2', '$2.00'), wf('m3', '$3.00')]);
+    const summary = await service({ maxAiCallsPerRun: 1, maxAiCallsPerDay: 1 }).run();
+
+    expect(summary).toMatchObject({ suggested: 3, aiCalls: 0, aiCallsSkipped: 0 });
+    expect(summary.aiLimit).toBeUndefined();
+    expect(all().every((s) => s.warnings.length === 0)).toBe(true);
+    expect(meta.aiUsage.size).toBe(0);
+    expect(sheets.vocabReads).toEqual([]);
+    expect(memory.keys).toEqual([]);
+    // The duplicate check still reads the tab.
+    expect(sheets.reads).toEqual(['spending']);
+  });
+
+  it('counts calls per run: the next run starts again from zero', async () => {
+    listing([wf('m1')]);
+    expect(await service({ maxAiCallsPerRun: 1 }).run()).toMatchObject({ aiCalls: 1, aiCallsSkipped: 0 });
+    listing([wf('m2', '$1.00')], '30');
+    expect(await service({ maxAiCallsPerRun: 1 }).run()).toMatchObject({ aiCalls: 1, aiCallsSkipped: 0 });
+  });
+
+  it('holds a daily limit across runs, per New York day', async () => {
+    listing([wf('m1'), wf('m2', '$2.00')]);
+    expect(await service({ maxAiCallsPerDay: 3 }).run()).toMatchObject({ aiCalls: 2, aiCallsSkipped: 0 });
+    listing([wf('m3', '$3.00'), wf('m4', '$4.00')], '30');
+    const second = await service({ maxAiCallsPerDay: 3 }).run();
+    expect(second).toMatchObject({ aiCalls: 1, aiCallsSkipped: 1, aiLimit: 'day', suggested: 2 });
+    expect(suggester.purchaseCalls).toHaveLength(3);
+    expect(logger.lines).toContainEqual({
+      level: 'warn',
+      event: 'sync.ai.limit_reached',
+      fields: { limit: 'day', max: 3, messageId: 'm4' },
+    });
+    // 48 h after the first day: a new New York day, a fresh count.
+    clock.ms += hours(24);
+    listing([wf('m5', '$5.00')], '40');
+    expect(await service({ maxAiCallsPerDay: 3 }).run()).toMatchObject({ aiCalls: 1, aiCallsSkipped: 0 });
+    expect([...meta.aiUsage.values()]).toEqual([3, 1]);
+  });
+
+  it('flood breaker: above the listing limit, processes nothing, keeps the cursor and records the error', async () => {
+    listing([wf('m1'), wf('m2', '$2.00'), wf('m3', '$3.00')]);
+    const before = meta.cursor;
+    await expect(service({ maxNewMessagesPerRun: 2 }).run()).rejects.toBeInstanceOf(SyncFloodError);
+    expect(mail.fetched).toEqual([]);
+    expect(emails.items.size).toBe(0);
+    expect(suggester.purchaseCalls).toEqual([]);
+    expect(meta.cursor).toMatchObject({ historyId: before?.historyId, lastSuccessAt: before?.lastSuccessAt });
+    expect(meta.cursor?.lastError).toBe(
+      'SyncFloodError: 3 messages listed, more than 2 of them new (the flood limit); nothing was processed',
+    );
+    expect(lock.held.has(SYNC_LOCK)).toBe(false);
+
+    // After a look at the inbox, one run with allowFlood processes the backlog (AI limits still apply).
+    const summary = await service({ maxNewMessagesPerRun: 2, allowFlood: true, maxAiCallsPerRun: 2 }).run();
+    expect(summary).toMatchObject({ stored: 3, aiCalls: 2, aiCallsSkipped: 1, cursorAdvanced: true });
+  });
+
+  it('an --allow-flood run that could not advance the cursor does not re-arm the breaker', async () => {
+    listing([wf('m1'), wf('m2', '$2.00'), wf('m3', '$3.00')]);
+    mail.fail.get = (id) => (id === 'm2' ? new Error('Gmail 503') : undefined);
+    const first = await service({ maxNewMessagesPerRun: 2, allowFlood: true }).run();
+    expect(first).toMatchObject({ stored: 2, notStored: 1, cursorAdvanced: false });
+
+    // The next normal run re-lists all three, but only one isn't stored yet: under the limit, so it proceeds.
+    mail.fail.get = undefined;
+    expect(await service({ maxNewMessagesPerRun: 2 }).run()).toMatchObject({
+      alreadyStored: 2,
+      stored: 1,
+      cursorAdvanced: true,
+    });
+  });
+
+  it('a trashed flood allowed once stays allowed until the cursor advances, then the breaker is armed again', async () => {
+    // A flood the owner trashed: still listed (history), fetched and skipped, never stored; plus one real alert.
+    for (const id of ['f1', 'f2', 'f3'])
+      mail.add({ id, internalDate: NOON_NY, from: 'spam@x.example', subject: 'x' }, ['TRASH']);
+    mail.add(wf('real'));
+    mail.listing = { ids: ['f1', 'f2', 'f3', 'real'], nextHistoryId: '20' };
+    mail.fail.get = (id) => (id === 'real' ? new Error('Gmail 503') : undefined);
+    const first = await service({ maxNewMessagesPerRun: 2, allowFlood: true }).run();
+    expect(first).toMatchObject({ skipped: 3, notStored: 1, cursorAdvanced: false });
+    expect(meta.cursor?.floodAllowed).toBe(true);
+
+    // A normal scheduled run re-lists the same backlog (3 skipped, never stored) and keeps going instead of tripping.
+    mail.fail.get = undefined;
+    expect(await service({ maxNewMessagesPerRun: 2 }).run()).toMatchObject({ stored: 1, cursorAdvanced: true });
+    expect(meta.cursor?.floodAllowed).toBeUndefined();
+
+    // A new flood later trips the breaker again.
+    listing([wf('n1', '$1.00'), wf('n2', '$2.00'), wf('n3', '$3.00')], '30');
+    await expect(service({ maxNewMessagesPerRun: 2 }).run()).rejects.toBeInstanceOf(SyncFloodError);
+  });
+
+  it('a small --allow-flood run (under the limit) does not mark the cursor', async () => {
+    listing([wf('m1'), wf('m2', '$2.00')]);
+    mail.fail.get = (id) => (id === 'm2' ? new Error('Gmail 503') : undefined);
+    expect(await service({ maxNewMessagesPerRun: 5, allowFlood: true }).run()).toMatchObject({ cursorAdvanced: false });
+    expect(meta.cursor?.floodAllowed).toBeUndefined();
+  });
+
+  it('a run-stopping error keeps floodAllowed on the cursor', async () => {
+    meta.cursor = { historyId: '10', lastSuccessAt: new Date(NOON_NY).toISOString(), floodAllowed: true };
+    mail.fail.list = () => new Error('Gmail 500');
+    await expect(service().run()).rejects.toThrow();
+    expect(meta.cursor).toMatchObject({ floodAllowed: true, lastError: 'Error' });
+  });
+
+  it('a listing at the limit is processed normally', async () => {
+    listing([wf('m1'), wf('m2', '$2.00')]);
+    expect(await service({ maxNewMessagesPerRun: 2 }).run()).toMatchObject({ stored: 2 });
+  });
+
+  it('retries a message (no uncounted AI call) when the daily counter can’t be written', async () => {
+    meta.failAiUsage = new Error('ThrottlingException');
+    listing([wf('m1')]);
+    expect(await service().run()).toMatchObject({ notStored: 1, aiCalls: 0, cursorAdvanced: false });
+    expect(suggester.purchaseCalls).toEqual([]);
+  });
+
+  it('after a crash, a fallback suggestion is reused without a second AI call', async () => {
+    suggester.fallbackAnswer = fullAnswer;
+    listing([note('n')]);
+    emails.failCreate = () => new Error('crashed before the email was stored');
+    await service().run();
+    emails.failCreate = undefined;
+    expect(await service().run()).toMatchObject({ stored: 1, suggestionsCreated: 0, fallbackSuggestions: 0 });
+    expect(all()).toHaveLength(1);
+    expect(suggester.fallbackCalls).toHaveLength(1);
+    expect(emails.items.get('n')).toMatchObject({ disposition: 'suggested' });
   });
 });

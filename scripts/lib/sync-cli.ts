@@ -6,6 +6,7 @@ import {
   GoogleApiError,
   SYNC_LOCK,
   SYNC_LOCK_TTL_MS,
+  SyncFloodError,
   SyncLockLostError,
   WrongMailboxError,
   type LockPort,
@@ -99,16 +100,34 @@ export function formatSummary(s: SyncSummary): string[] {
   const lines = [
     `Listed ${s.listed} message(s)${s.usedFallback ? ' (history expired: fell back to listing all mail since the last success)' : ''}.`,
     `  stored ${s.stored}: ${s.suggested} suggested, ${s.ignored} ignored, ${s.unparsed} unparsed`,
-    `  suggestions created ${s.suggestionsCreated}, Venmo copies linked ${s.linked}`,
+    `  suggestions created ${s.suggestionsCreated}${s.fallbackSuggestions > 0 ? ` (${s.fallbackSuggestions} from the AI fallback, flagged for review)` : ''}, Venmo copies linked ${s.linked}`,
     `  already stored ${s.alreadyStored}, skipped ${s.skipped} (deleted, spam/trash/draft, or sent by the inbox)`,
   ];
+  if (s.securitySkipped > 0) {
+    lines.push(`  ${s.securitySkipped} account-security email(s) kept from the AI (they wait in Needs attention)`);
+  }
+  if (s.aiCallsSkipped > 0) {
+    const which = s.aiLimit === 'day' ? 'daily' : 'per-run';
+    lines.push(
+      `  ${which} AI call limit reached after ${s.aiCalls} call(s) this run: ${s.aiCallsSkipped} email(s) got ` +
+        'placeholders or wait in Needs attention (RUNBOOK: AI call limit)',
+    );
+  }
+  if (s.aiFailures > 0) {
+    lines.push(
+      `  ${s.aiFailures} AI call(s) failed: placeholders used, or the email left in Needs attention (RUNBOOK: Bedrock)`,
+    );
+  }
   if (s.trashed + s.wouldTrash > 0) lines.push(`  trashed ${s.trashed}, would trash ${s.wouldTrash} (trash disabled)`);
   if (s.processingErrors > 0) lines.push(`  ${s.processingErrors} stored as unparsed after a processing error`);
   if (s.gaveUp.length > 0) {
     lines.push(`  gave up on ${s.gaveUp.join(', ')} after repeated failures (RUNBOOK: "sync gave up on a message")`);
   }
   if (s.duplicateCheckSkipped.length > 0) {
-    lines.push(`  duplicate check skipped the sheet for: ${s.duplicateCheckSkipped.join(', ')} (couldn't read it)`);
+    lines.push(
+      `  couldn't read the sheet for: ${s.duplicateCheckSkipped.join(', ')} ` +
+        '(no sheet duplicate check and no AI examples from it this run)',
+    );
   }
   lines.push(
     s.cursorAdvanced
@@ -125,6 +144,15 @@ export function explainSyncError(e: unknown): string {
     return `${e.message}: the Gmail refresh token was revoked or expired. Run \`pnpm gmail:authorize\` (RUNBOOK: invalid_grant).`;
   }
   if (e instanceof SyncLockLostError) return `${e.message}. Nothing past the last stored message was lost; re-run.`;
+  if (e instanceof SyncFloodError) {
+    return (
+      `Flood breaker: ${e.message}. Look at the inbox. If it's flooded: select the flood and delete it (Trash), add a ` +
+      'Gmail filter that deletes new ones, then run `pnpm sync --allow-flood` once (trashed mail is skipped: no AI, no ' +
+      'storage). If the mail is real (e.g. a first `sync:init --since` over months), just run ' +
+      '`pnpm sync --allow-flood` once; the AI limits still apply, and later runs finish the backlog if that one ' +
+      "can't (RUNBOOK: flood breaker)."
+    );
+  }
   if (e instanceof GoogleApiError) return `${e.message} (RUNBOOK lists Google errors).`;
   return `sync failed: ${e instanceof Error ? e.name : 'unknown error'}`;
 }

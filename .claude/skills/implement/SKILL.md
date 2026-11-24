@@ -80,7 +80,11 @@ Then **STOP**: report the table and anything learned, and wait for the owner's g
 1. `pnpm typecheck && pnpm lint && pnpm test`, all green. Then `gitleaks git --no-banner --log-opts="main..HEAD"` (add `-c .gitleaks.private.toml` if that file exists).
 2. Run the **reviewer agent** (`Agent` with `subagent_type: "reviewer"`). In its prompt, give it: the stage/feature/bug, the owner's decisions from Phase 2, your own design choices that deserve scrutiny, and the assumptions you couldn't verify.
 3. Fix every finding you agree with, each as its own `fix:` commit (or a small group of related fixes). If you disagree with one, don't fix it; explain why in the PR and to the owner. Re-run the checks.
-4. Re-run the reviewer if the fixes were substantial (beyond nits or localized changes). Otherwise say you didn't.
+4. **No unreviewed code leaves the session.** This is mechanical, not a judgment call:
+   - Before **every push** to the PR branch (the first one in Phase 5, then review fixes, walkthrough additions, owner requests), run the reviewer on all commits not yet reviewed, scoped to just those commits (`git log <last-reviewed>..HEAD`), with the same context as step 2 plus what changed and why. Nothing is pushed unreviewed.
+   - Commits that touch **spending** (AI calls, limits, anything billed), **credentials/IAM**, **privacy** (redaction, logging, what goes to the AI or into tracked files, **including fixtures**) or **data safety** (sheet writes, trashing, the sync cursor, stored records) are reviewed as soon as they're made, before any further work is stacked on them.
+   - Docs-only commits and plain data commits (e.g. eval expectations; not fixtures, which are privacy-sensitive) may share a review run with other commits instead of getting their own, but are still reviewed before the push that carries them.
+   - Fix findings as in step 3; a fix to one of the areas above is itself reviewed before it is pushed. Tell the owner each time which commits were reviewed and the verdict.
 
 ## Phase 5 — Pull request
 `git push -u origin <branch>` and `gh pr create` with a body containing:

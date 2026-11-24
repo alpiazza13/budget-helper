@@ -229,6 +229,16 @@ describe.skipIf(!available)('DynamoDB repositories (DynamoDB Local)', () => {
       if (lease) await repos.lock.release(lease);
     });
 
+    it('counts AI calls per day atomically: concurrent callers never pass the daily limit', async () => {
+      expect(await repos.meta.getAiUsage('2026-11-24')).toBeUndefined();
+      const results = await Promise.all(Array.from({ length: 10 }, () => repos.meta.takeAiCall('2026-11-24', 3)));
+      expect(results.filter(Boolean)).toHaveLength(3);
+      expect(await repos.meta.getAiUsage('2026-11-24')).toEqual({ date: '2026-11-24', calls: 3 });
+      expect(await repos.meta.takeAiCall('2026-11-25', 3)).toBe(true);
+      expect(await repos.meta.takeAiCall('2026-11-25', 0)).toBe(false);
+      await expect(repos.meta.takeAiCall('11/25/2026', 3)).rejects.toThrow();
+    });
+
     it('versions each Meta kind separately: a newer sync cursor never blocks reading migration records', async () => {
       const { ctx } = tables();
       await ctx.doc.send(

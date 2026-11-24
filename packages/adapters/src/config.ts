@@ -111,12 +111,15 @@ const fields = {
   BLOB_S3_BUCKET: nonEmpty.optional(),
 
   // AI
-  SUGGESTER: z.enum(['bedrock', 'fake']),
+  /** `bedrock` = AI on; `off` = AI off (production without Bedrock); `fake` = the same placeholders, for dev/tests. */
+  SUGGESTER: z.enum(['bedrock', 'off', 'fake']),
   BEDROCK_REGION: z
     .string()
     .regex(/^[a-z]{2}(-[a-z]+)+-\d$/, 'must be an AWS region')
     .optional(),
   BEDROCK_MODEL_ID: nonEmpty.optional(),
+  /** AWS profile for Bedrock calls only (a role the budget kill switch can deny; SETUP §4). Defaults to AWS_PROFILE. */
+  BEDROCK_AWS_PROFILE: nonEmpty.optional(),
 
   // Testing
   LIVE_TESTS: z.enum(['0', '1']).transform((v) => v === '1'),
@@ -377,8 +380,9 @@ export function loadSheetsConfig(env: RawEnv): SheetsConfig {
 }
 
 /**
- * What `pnpm sync` / `sync:init` need: data, Gmail, Sheets (the duplicate check reads the tabs), identity and routing,
- * and the suggester choice. Not the login keys (Stage 6a). `BEDROCK_*` join when the Bedrock suggester does (5b).
+ * What `pnpm sync` / `sync:init` need: data, Gmail, Sheets (the duplicate check and the AI's examples read the tabs),
+ * identity and routing, and the suggester (`BEDROCK_*` are required only with `SUGGESTER=bedrock`). Not the login keys
+ * (Stage 6a).
  */
 export const SYNC_CONFIG_KEYS = [
   ...DATA_CONFIG_KEYS,
@@ -392,6 +396,9 @@ export const SYNC_CONFIG_KEYS = [
   'CALCIO_SUBJECT_REGEX',
   'CARD_ROUTES',
   'SUGGESTER',
+  'BEDROCK_REGION',
+  'BEDROCK_MODEL_ID',
+  'BEDROCK_AWS_PROFILE',
 ] as const satisfies readonly ConfigKey[];
 export const SyncConfigSchema = subsetSchema(SYNC_CONFIG_KEYS);
 export type SyncConfig = z.infer<typeof SyncConfigSchema>;

@@ -1,5 +1,39 @@
 import { describe, expect, it } from 'vitest';
-import { CalcioExtraction, PurchaseEnrichment, SyncCursor } from './index.js';
+import { CalcioExtraction, DraftRow, FallbackExtraction, PurchaseEnrichment, SyncCursor } from './index.js';
+
+describe('FallbackExtraction', () => {
+  const full = {
+    relevant: true,
+    tabKey: 'spending',
+    description: 'Groceries at Whole Foods',
+    category: 'Groceries',
+    method: 'Cash',
+    date: '2026-11-20',
+    amountText: '15',
+    confidence: 0.6,
+  };
+  it('accepts "not budget-related" and a full row', () => {
+    expect(FallbackExtraction.safeParse({ relevant: false, confidence: 0.9 }).success).toBe(true);
+    expect(FallbackExtraction.safeParse(full).success).toBe(true);
+  });
+  it('lets the fact fields be absent, but never takes an amount in cents', () => {
+    const minimal = { relevant: true, description: 'Groceries', category: 'Groceries', confidence: 0.6 };
+    expect(FallbackExtraction.safeParse(minimal).success).toBe(true);
+    expect(FallbackExtraction.safeParse({ ...full, priceCents: 1500 }).success).toBe(false);
+  });
+  it('rejects row fields on a "not budget-related" answer, and a bad date', () => {
+    expect(FallbackExtraction.safeParse({ relevant: false, confidence: 1, description: 'x' }).success).toBe(false);
+    expect(FallbackExtraction.safeParse({ ...full, date: '2026-13-01' }).success).toBe(false);
+  });
+});
+
+describe('DraftRow', () => {
+  it('needs only a description', () => {
+    expect(DraftRow.safeParse({ description: 'Lunch' }).success).toBe(true);
+    expect(DraftRow.safeParse({ category: 'Food' }).success).toBe(false);
+    expect(DraftRow.parse({ description: 'Lunch', period: '' }).period).toBeUndefined();
+  });
+});
 
 describe('PurchaseEnrichment', () => {
   it('requires description and category, trims, and caps text', () => {

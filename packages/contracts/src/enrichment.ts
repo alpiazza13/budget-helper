@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { LocalDate } from './primitives.js';
+import { SpendingTabKey } from './rows.js';
 
 /*
  * What the suggester (AI, or the fake one) returns: judgment fields only, never amounts, routing or accounts
@@ -35,3 +36,29 @@ export const CalcioExtraction = z.strictObject({
   confidence: z.number().min(0).max(1),
 });
 export type CalcioExtraction = z.infer<typeof CalcioExtraction>;
+
+const confidence = z.number().min(0).max(1);
+
+/**
+ * The AI fallback for an `unparsed` email (DESIGN §12, ADR-0018): is it budget-related, and if so, the row it
+ * suggests. The AI never states an amount: `amountText` is the amount **quoted** from the (redacted) email text,
+ * e.g. `"15"` or `"$1,234.50"`; code checks the quote is really there and parses it (`fallbackDraft`). For a known
+ * sender (the email has a `parserId`), every fact field is ignored: only description, category and period are used.
+ */
+export const FallbackExtraction = z.discriminatedUnion('relevant', [
+  z.strictObject({ relevant: z.literal(false), confidence }),
+  z.strictObject({
+    relevant: z.literal(true),
+    /** Whose spending it is; absent when the email doesn't say. */
+    tabKey: SpendingTabKey.optional(),
+    description: text.min(1),
+    category: text.min(1),
+    period: text.optional(),
+    method: text.min(1).optional(),
+    /** Resolved against the send date in New York ("today" → the New York send date). */
+    date: LocalDate.optional(),
+    amountText: z.string().trim().min(1).max(40).optional(),
+    confidence,
+  }),
+]);
+export type FallbackExtraction = z.infer<typeof FallbackExtraction>;

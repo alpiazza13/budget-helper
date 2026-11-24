@@ -18,6 +18,9 @@ overrides:
   gaxios: 8.3.2
   google-logging-utils: 2.1.0
   object-inspect: 1.13.4
+  # Transitive deps of the Anthropic SDK, same rule (Stage 5b).
+  standardwebhooks: 1.1.1
+  '@babel/runtime': 7.29.13
 
 # Install scripts are opt-in. esbuild (used by tsx/vitest) needs its binary; lefthook's postinstall
 # would install git hooks implicitly, so that stays an explicit `pnpm hooks:install`.

@@ -24,32 +24,45 @@
  */
 import {
   Suggestion,
+  type MemoryEntry,
   type ParsedEvent,
+  type SheetSpendingRow,
   type SourceEmail,
+  type SpendingTabKey,
   type SyncCursor,
   type TabKey,
   type Warning,
 } from '@budget-helper/contracts';
 import {
+  VENMO_METHOD,
   allSuggestionsResolved,
   buildDraft,
   buildParserRegistry,
   duplicateWarnings,
   enrichmentRequest,
+  fallbackDraft,
+  fallbackRequest,
+  isAccountSecurityMail,
+  localDateOf,
+  newCategoryWarnings,
+  normalizeMerchant,
   parseView,
   pendingEntries,
+  placeholderEnrichment,
   planVenmo,
   untrustedForwardWarning,
   unwrapForwarded,
   venmoDedupeLookupKeys,
   venmoLinkDecision,
   type BuildContext,
+  type Draft,
   type EmailParser,
   type Enrichment,
   type ExistingEntry,
   type MessageView,
   type ParserContext,
   type Party,
+  type PurchaseEnrichmentRequest,
 } from '@budget-helper/domain';
 import { emailBlobKeys } from './blob-keys.js';
 import {
@@ -58,6 +71,7 @@ import {
   type FetchedMessage,
   type MailPort,
   type SheetPort,
+  type SheetRowRead,
 } from './ports/google.js';
 import type { Logger } from './ports/logger.js';
 import {
@@ -68,11 +82,12 @@ import {
   type EmailsRepo,
   type Lease,
   type LockPort,
+  type MemoryRepo,
   type MetaRepo,
   type RulesRepo,
   type SuggestionsRepo,
 } from './ports/persistence.js';
-import type { SuggesterPort } from './ports/suggester.js';
+import type { SuggesterPort, SuggestionContext } from './ports/suggester.js';
 import { suggestionIdFor } from './suggestion-id.js';
 
 export const SYNC_LOCK = 'sync';
@@ -87,6 +102,40 @@ export const GIVE_UP_AFTER_MS = 24 * 60 * 60_000;
 const MAX_FAILING = 500;
 /** How many of a tab's last rows the duplicate check reads. */
 export const SHEET_LOOKBACK_ROWS = 200;
+/** How many of those rows the AI gets as style examples (DESIGN §12: ~50). */
+export const AI_EXAMPLE_ROWS = 50;
+/** How many earlier approvals for the same merchant the AI gets. */
+export const AI_MEMORY_HITS = 3;
+/** A tab's category vocabulary (Meta `vocab#<tab>`) is re-read from the sheet when older than this. */
+export const VOCAB_TTL_MS = 6 * 60 * 60_000;
+const SPENDING_TABS: readonly SpendingTabKey[] = ['spending', 'partner_spending'];
+/** Shown when the AI couldn't answer and placeholders were used (DESIGN §12). */
+export const AI_UNAVAILABLE_WARNING: Warning = {
+  code: 'needs_review',
+  message: 'the AI could not suggest a description or category: these are placeholders',
+};
+/**
+ * Most suggester calls (enrichment or fallback; each at most 2 requests) one run makes. A spending guard: a flood of
+ * mail or a bug that keeps re-processing messages can't run up an AI bill. Past it, card/Venmo suggestions get
+ * placeholders and unparsed emails wait in "Needs attention" (DESIGN §12).
+ */
+export const MAX_AI_CALLS_PER_RUN = 100;
+/**
+ * Most suggester calls per New York day, across all runs (counted atomically in Meta `ai-usage#<date>`). Bounds AI
+ * spending however often sync runs (a schedule, "Sync now", retries): about 200 requests a day at most.
+ */
+export const MAX_AI_CALLS_PER_DAY = 100;
+/**
+ * Flood breaker: a run whose listing has more not-yet-stored messages than this processes none of them and stops
+ * with SyncFloodError (cursor kept), so a flooded inbox costs almost nothing until someone looks (DESIGN §12). A normal run lists
+ * a handful; a first `sync:init --since` over months may need `allowFlood`.
+ */
+export const MAX_NEW_MESSAGES_PER_RUN = 500;
+/** Shown on suggestions made after a run or the day reached its AI call limit. */
+export const AI_CAP_WARNING: Warning = {
+  code: 'needs_review',
+  message: 'the AI call limit was reached: description and category are placeholders',
+};
 /** Gmail labels of messages that are never ingested (matches the adapter's history filter). */
 const SKIPPED_LABELS = new Set(['DRAFT', 'SPAM', 'TRASH']);
 
@@ -102,12 +151,17 @@ function isSkipped(labelIds: readonly string[]): boolean {
 
 export interface SyncDeps {
   mail: MailPort;
-  /** Read-only here: the duplicate check reads the last rows of the tabs a run appends to. */
-  sheets: Pick<SheetPort, 'findNextEmptyRow' | 'readRows'>;
+  /**
+   * Read-only here: the duplicate check and the AI's examples read the last rows of the tabs involved; the category
+   * vocabulary refreshes the Meta cache.
+   */
+  sheets: Pick<SheetPort, 'findNextEmptyRow' | 'readRows' | 'readCategoryVocab'>;
   emails: EmailsRepo;
   suggestions: SuggestionsRepo;
   meta: MetaRepo;
   rules: Pick<RulesRepo, 'getActive'>;
+  /** Earlier approvals for the same merchant, given to the AI (empty until publishing records them, Stage 6b). */
+  memory: Pick<MemoryRepo, 'latest'>;
   lock: LockPort;
   blobs: BlobPort;
   suggester: SuggesterPort;
@@ -120,6 +174,15 @@ export interface SyncSettings {
   build: BuildContext;
   /** AUTO_TRASH_IGNORED: trash `ignored` emails (Venmo requests, statements) right away (DESIGN §11). */
   autoTrashIgnored: boolean;
+  /** Override MAX_AI_CALLS_PER_RUN / MAX_AI_CALLS_PER_DAY / MAX_NEW_MESSAGES_PER_RUN (tests). */
+  maxAiCallsPerRun?: number;
+  maxAiCallsPerDay?: number;
+  maxNewMessagesPerRun?: number;
+  /**
+   * Process a listing above the flood limit (`pnpm sync --allow-flood`, after checking the inbox). If that run can't
+   * advance the cursor, the cursor is marked `floodAllowed` and later runs keep going until it advances.
+   */
+  allowFlood?: boolean;
 }
 
 export interface SyncSummary {
@@ -149,6 +212,18 @@ export interface SyncSummary {
   cursorAdvanced: boolean;
   /** Tabs whose sheet rows couldn't be read, so the duplicate check only used pending suggestions. */
   duplicateCheckSkipped: TabKey[];
+  /** Suggester calls that failed after their retry (placeholders used, or the fallback skipped). */
+  aiFailures: number;
+  /** Suggester calls made this run (each at most 2 requests). */
+  aiCalls: number;
+  /** Suggester calls skipped because the run or the day reached its AI call limit. */
+  aiCallsSkipped: number;
+  /** Which limit stopped AI calls this run, if any (the first one reached). */
+  aiLimit?: 'run' | 'day';
+  /** Suggestions created by the AI fallback for unparsed emails. */
+  fallbackSuggestions: number;
+  /** Unparsed account-security emails kept away from the AI (ADR-0018). */
+  securitySkipped: number;
 }
 
 /** Another holder took `lock#sync` (this run's lease expired). The run stops; the cursor isn't advanced. */
@@ -156,6 +231,20 @@ export class SyncLockLostError extends Error {
   override readonly name = 'SyncLockLostError';
   constructor() {
     super('lost lock#sync during the run (lease expired)');
+  }
+}
+
+/**
+ * The flood breaker tripped: the listing had more than MAX_NEW_MESSAGES_PER_RUN messages not yet stored, so nothing
+ * was processed and the cursor wasn't advanced (DESIGN §12). Fix the cause, then run once with `allowFlood`.
+ */
+export class SyncFloodError extends Error {
+  override readonly name = 'SyncFloodError';
+  constructor(
+    readonly listed: number,
+    readonly max: number,
+  ) {
+    super(`${listed} messages listed, more than ${max} of them new (the flood limit); nothing was processed`);
   }
 }
 
@@ -197,6 +286,7 @@ export function describeError(e: unknown): string {
     e instanceof GoogleApiError ||
     e instanceof WrongMailboxError ||
     e instanceof SyncLockLostError ||
+    e instanceof SyncFloodError ||
     e instanceof VersionConflictError ||
     e instanceof AlreadyExistsError;
   if (ours) return `${e.name}: ${e.message}`.slice(0, 500);
@@ -223,10 +313,14 @@ class RunState {
   /** Suggestions created or linked this run, by id, at their latest stored version. */
   readonly touched = new Map<string, Suggestion>();
   pending: ExistingEntry[] | undefined;
-  readonly sheetEntries = new Map<TabKey, ExistingEntry[]>();
-  rulesVersion: number | undefined;
+  /** Each tab's last SHEET_LOOKBACK_ROWS rows, read once; `undefined` when the read failed. */
+  readonly sheetRows = new Map<TabKey, SheetRowRead<TabKey>[] | undefined>();
+  readonly vocab = new Map<SpendingTabKey, readonly string[] | undefined>();
+  rules: { version: number; text?: string } | undefined;
   /** Messages that couldn't be fetched or stored this run. */
   readonly failed = new Set<string>();
+  /** Keep `floodAllowed` on the cursor if this run can't advance it (an allowed flood's backlog isn't through). */
+  floodAllowed = false;
 
   constructor(usedFallback: boolean, listed: number) {
     this.summary = {
@@ -248,6 +342,11 @@ class RunState {
       gaveUp: [],
       cursorAdvanced: false,
       duplicateCheckSkipped: [],
+      aiFailures: 0,
+      aiCalls: 0,
+      aiCallsSkipped: 0,
+      fallbackSuggestions: 0,
+      securitySkipped: 0,
     };
   }
 }
@@ -268,7 +367,7 @@ export class SyncService {
 
   /**
    * One sync run. Returns `locked` if another run holds the lock and `not_initialized` if there is no cursor yet
-   * (run `pnpm sync:init`). Throws on a run-stopping error (wrong mailbox, revoked token, lost lock, listing failed),
+   * (run `pnpm sync:init`). Throws on a run-stopping error (wrong mailbox, revoked token, lost lock, listing failed, flood),
    * after recording it as the cursor's `lastError`.
    */
   async run(): Promise<SyncSummary> {
@@ -285,7 +384,14 @@ export class SyncService {
       try {
         const listing = await this.list(cursor);
         if (listing.usedFallback) logger.warn('sync.history_expired', { fallback: 'messages.list' });
+        // Skipped while an earlier --allow-flood run's backlog is still being worked through (cursor.floodAllowed).
+        if (this.settings.allowFlood !== true && cursor.floodAllowed !== true) await this.checkFlood(listing.ids);
         const run = new RunState(listing.usedFallback, listing.ids.length);
+        // Only an allowed run that was actually over the limit marks the cursor (a small --allow-flood run doesn't).
+        run.floodAllowed =
+          cursor.floodAllowed === true ||
+          (this.settings.allowFlood === true &&
+            listing.ids.length > (this.settings.maxNewMessagesPerRun ?? MAX_NEW_MESSAGES_PER_RUN));
         for (const id of listing.ids) {
           await this.keepLease();
           await this.processMessage(id, run);
@@ -343,6 +449,8 @@ export class SyncService {
         lastError: `${holding.length} message(s) could not be stored; the cursor was not advanced`,
         // Given-up ones are kept too (so they don't count from 1 again); oldest failures first if over the cap.
         failing: failing.sort((a, b) => a.firstFailedAt.localeCompare(b.firstFailedAt)).slice(0, MAX_FAILING),
+        // An allowed flood stays allowed until its backlog is through (the advanced cursor below drops the flag).
+        ...(run.floodAllowed ? { floodAllowed: true as const } : {}),
       };
     }
     const gaveUp = run.summary.gaveUp;
@@ -366,6 +474,26 @@ export class SyncService {
     const base = cursor.lastSuccessAt ?? cursor.startFrom ?? cursor.lastRunAt ?? clock.now().toISOString();
     const fallbackSince = new Date(new Date(base).getTime() - FALLBACK_MARGIN_MS);
     return mail.listNewMessageIds({ historyId: cursor.historyId, fallbackSince });
+  }
+
+  /**
+   * Flood breaker (DESIGN §12): throws SyncFloodError, before any fetch, storage or AI call, when the listing has
+   * more than MAX_NEW_MESSAGES_PER_RUN messages that aren't stored yet. Only a listing over the limit is checked
+   * against storage, and counting stops at limit + 1, so a flood costs at most that many reads per run. (After an
+   * `--allow-flood` run that couldn't advance the cursor, `cursor.floodAllowed` skips this check entirely, so neither
+   * stored nor skipped messages of that backlog trip it again.)
+   */
+  private async checkFlood(ids: readonly string[]): Promise<void> {
+    const max = this.settings.maxNewMessagesPerRun ?? MAX_NEW_MESSAGES_PER_RUN;
+    if (ids.length <= max) return;
+    let unstored = 0;
+    for (const id of ids) {
+      if (!(await this.deps.emails.exists(id))) unstored++;
+      if (unstored > max) {
+        this.deps.logger.error('sync.flood', { listed: ids.length, max });
+        throw new SyncFloodError(ids.length, max);
+      }
+    }
   }
 
   /** The current lease (renewals replace it), cleared for the next run. */
@@ -452,6 +580,9 @@ export class SyncService {
     s.stored++;
     s[processed.disposition]++;
     s.suggestionsCreated += processed.created.length - processed.resumed.size;
+    s.fallbackSuggestions += processed.created.filter(
+      (c) => c.kind === 'fallback' && !processed.resumed.has(c.id),
+    ).length;
     s.linked += processed.newLinks;
     logger.info('sync.message.stored', {
       messageId: id,
@@ -474,14 +605,7 @@ export class SyncService {
       newLinks: 0,
     };
     if (result.kind === 'ignored') return { disposition: 'ignored', parserId: result.parserId, ...none };
-    if (result.kind === 'unparsed') {
-      // Stage 5b adds the AI fallback for these; until then they wait in "Needs attention".
-      return {
-        disposition: 'unparsed',
-        ...(result.parserId === undefined ? {} : { parserId: result.parserId }),
-        ...none,
-      };
-    }
+    if (result.kind === 'unparsed') return this.fallback(view, result.parserId, run);
     const created: Suggestion[] = [];
     const linkTo: Suggestion[] = [];
     const linkOwners = new Map<string, Party>();
@@ -556,53 +680,274 @@ export class SyncService {
     forwardWarning: Warning | undefined,
   ): Promise<Suggestion> {
     const { suggester } = this.deps;
-    // Storage reads first (both cached per run): if one fails, the message is retried without having paid for an
+    // Storage reads first (all cached per run): if one fails, the message is retried without having paid for an
     // AI call that would then be made again.
-    const rulesVersion = await this.rulesVersion(run);
+    await this.loadRules(run);
     await this.loadPending(run);
     const req = enrichmentRequest(event, this.settings.build);
     let enrichment: Enrichment | undefined;
-    if (req?.kind === 'purchase') enrichment = { kind: 'purchase', value: await suggester.enrichPurchase(req.request) };
+    let context: SuggestionContext | undefined;
+    const pre: Warning[] = forwardWarning ? [forwardWarning] : [];
+    if (req?.kind === 'purchase') {
+      context = await this.context([req.request.tabKey], run, req.request);
+      enrichment = { kind: 'purchase', value: await this.enrich(req.request, context, messageId, run, pre) };
+    }
     if (req?.kind === 'calcio') enrichment = { kind: 'calcio', value: await suggester.extractCalcio(req.request) };
     const draft = buildDraft(event, this.settings.build, enrichment);
+    const post: Warning[] = nearMiss
+      ? [
+          {
+            code: 'possible_duplicate',
+            message: 'another Venmo transfer of this amount within a day already has its suggestion',
+          },
+        ]
+      : [];
+    return this.toSuggestion(draft, { id, messageId, event, pre, post, vocab: context?.vocab ?? {} }, run);
+  }
 
+  /**
+   * The AI's judgment fields for a row. If the suggester fails (after its own retry), the deterministic placeholders
+   * are used and the suggestion is flagged, so a Bedrock outage or throttle never loses a known-sender email.
+   */
+  private async enrich(
+    request: PurchaseEnrichmentRequest,
+    context: SuggestionContext,
+    messageId: string,
+    run: RunState,
+    warnings: Warning[],
+  ) {
+    if (!(await this.takeAiCall(run, messageId))) {
+      warnings.push(AI_CAP_WARNING);
+      return placeholderEnrichment(request);
+    }
+    try {
+      return await this.deps.suggester.enrichPurchase(request, context);
+    } catch (e) {
+      if (isFatal(e)) throw e;
+      run.summary.aiFailures++;
+      this.deps.logger.warn('sync.ai.enrich_failed', { messageId, error: describeError(e) });
+      warnings.push(AI_UNAVAILABLE_WARNING);
+      return placeholderEnrichment(request);
+    }
+  }
+
+  /**
+   * Count one suggester call against the run's limit, then the New York day's (an atomic counter in Meta, so it holds
+   * across runs). `false` once either is reached; the first limit hit is logged once and named in the summary. A
+   * failed counter write is retryable: the message is retried next run rather than calling the AI uncounted. Calcio
+   * extraction isn't counted: it makes no AI request until Stage 5c. A suggester that doesn't use AI
+   * (`SUGGESTER=off`/`fake`) is never limited or counted: its placeholders cost nothing.
+   */
+  private async takeAiCall(run: RunState, messageId: string): Promise<boolean> {
+    if (!this.deps.suggester.usesAi) return true;
+    const s = run.summary;
+    const perRun = this.settings.maxAiCallsPerRun ?? MAX_AI_CALLS_PER_RUN;
+    const perDay = this.settings.maxAiCallsPerDay ?? MAX_AI_CALLS_PER_DAY;
+    let limit: 'run' | 'day' | undefined = s.aiLimit;
+    if (limit === undefined && s.aiCalls >= perRun) limit = 'run';
+    if (limit === undefined) {
+      const day = localDateOf(this.deps.clock.now());
+      if (await retryable(() => this.deps.meta.takeAiCall(day, perDay))) {
+        s.aiCalls++;
+        return true;
+      }
+      limit = 'day';
+    }
+    if (s.aiLimit === undefined) {
+      s.aiLimit = limit;
+      this.deps.logger.warn('sync.ai.limit_reached', { limit, max: limit === 'run' ? perRun : perDay, messageId });
+    }
+    s.aiCallsSkipped++;
+    return false;
+  }
+
+  /**
+   * An unparsed email (ADR-0018): account-security mail never goes to the AI; anything else gets the AI fallback on
+   * its redacted text. No suggestion when the AI finds nothing budget-related or fails: the email then waits in
+   * "Needs attention" (stored as `unparsed`, never retried).
+   */
+  private async fallback(view: MessageView, parserId: string | undefined, run: RunState): Promise<Processed> {
+    const unparsed: Processed = {
+      disposition: 'unparsed',
+      ...(parserId === undefined ? {} : { parserId }),
+      created: [],
+      linkTo: [],
+      linkOwners: new Map(),
+      resumed: new Set(),
+      newLinks: 0,
+    };
+    if (isAccountSecurityMail(view)) {
+      run.summary.securitySkipped++;
+      return unparsed;
+    }
+    const suggested = (s: Suggestion, resumed: boolean): Processed => ({
+      ...unparsed,
+      disposition: 'suggested',
+      created: [s],
+      resumed: resumed ? new Set([s.id]) : new Set(),
+    });
+    const id = suggestionIdFor(view.id, 0, view.internalDate);
+    const earlier = await retryable(() => this.deps.suggestions.get(id));
+    if (earlier?.sourceMessageIds.includes(view.id)) return suggested(earlier, true);
+
+    await this.loadRules(run);
+    await this.loadPending(run);
+    const identity = this.settings.build.identity;
+    const request = fallbackRequest(view, parserId, {
+      selfEmails: identity.selfEmails,
+      names: { selfNames: identity.selfNames, partnerNames: identity.partnerNames },
+    });
+    // Past the run's or the day's AI limit the email waits in "Needs attention" (not retried, like a failed fallback).
+    if (!(await this.takeAiCall(run, view.id))) return unparsed;
+    const context = await this.context(SPENDING_TABS, run);
+    let extraction;
+    try {
+      extraction = await this.deps.suggester.fallbackExtract(request, context);
+    } catch (e) {
+      if (isFatal(e)) throw e;
+      run.summary.aiFailures++;
+      this.deps.logger.warn('sync.ai.fallback_failed', { messageId: view.id, error: describeError(e) });
+      return unparsed;
+    }
+    const draft = fallbackDraft(extraction, request);
+    if (!draft) return unparsed;
+    const s = await this.toSuggestion(draft, { id, messageId: view.id, pre: [], post: [], vocab: context.vocab }, run);
+    return suggested(s, false);
+  }
+
+  /** A pending suggestion from a draft, with the duplicate and new-category checks. */
+  private async toSuggestion(
+    draft: Draft,
+    o: {
+      id: string;
+      messageId: string;
+      event?: ParsedEvent;
+      /** Warnings shown before / after the draft's own. */
+      pre: Warning[];
+      post: Warning[];
+      vocab: SuggestionContext['vocab'];
+    },
+    run: RunState,
+  ): Promise<Suggestion> {
     const tabs = new Set(draft.operations.filter((op) => op.type === 'append').map((op) => op.tabKey));
     const existing = await this.existingEntries([...tabs], run);
     const warnings = [
-      ...(forwardWarning ? [forwardWarning] : []),
+      ...o.pre,
       ...draft.warnings,
       ...duplicateWarnings(draft.operations, existing),
+      ...newCategoryWarnings(draft.operations, draft.draftRow, o.vocab),
+      ...o.post,
     ];
-    if (nearMiss) {
-      warnings.push({
-        code: 'possible_duplicate',
-        message: 'another Venmo transfer of this amount within a day already has its suggestion',
-      });
-    }
     const now = this.deps.clock.now().toISOString();
     return Suggestion.parse({
-      id,
+      id: o.id,
       kind: draft.kind,
       status: 'pending',
       version: 0,
-      sourceMessageIds: [messageId],
+      sourceMessageIds: [o.messageId],
       ...(draft.dedupeKey === undefined ? {} : { dedupeKey: draft.dedupeKey }),
       aiOperations: draft.operations,
       operations: draft.operations,
+      ...(draft.draftRow === undefined ? {} : { draft: draft.draftRow }),
       opStatus: draft.operations.map((_, index) => ({ index, state: 'todo' })),
       warnings,
       confidence: draft.confidence,
-      rulesVersion,
-      modelId: suggester.modelId,
-      parsedEvent: event,
+      rulesVersion: run.rules?.version ?? 0,
+      modelId: this.deps.suggester.modelId,
+      ...(o.event === undefined ? {} : { parsedEvent: o.event }),
       createdAt: now,
       updatedAt: now,
     });
   }
 
-  private async rulesVersion(run: RunState): Promise<number> {
-    run.rulesVersion ??= (await retryable(() => this.deps.rules.getActive()))?.version ?? 0;
-    return run.rulesVersion;
+  /** The active parsing rules (version and text), read once per run. */
+  private async loadRules(run: RunState): Promise<void> {
+    if (run.rules) return;
+    const active = await retryable(() => this.deps.rules.getActive());
+    run.rules = active ? { version: active.version, text: active.text } : { version: 0 };
+  }
+
+  /**
+   * What the AI gets besides the request (DESIGN §12): rules, and per tab the vocabulary, recent rows and methods,
+   * plus memory hits for a card merchant. Everything but the rules is best-effort: a failed read leaves it out.
+   */
+  private async context(
+    tabs: readonly SpendingTabKey[],
+    run: RunState,
+    request?: PurchaseEnrichmentRequest,
+  ): Promise<SuggestionContext> {
+    const vocab: SuggestionContext['vocab'] = {};
+    const recentRows: SuggestionContext['recentRows'] = {};
+    const methods: SuggestionContext['methods'] = {};
+    // Without AI nothing reads the prompt context: skip the Sheets/Meta/memory reads (the duplicate check still reads
+    // the tab's rows on its own; `new_category` has nothing to flag on the placeholder category).
+    if (!this.deps.suggester.usesAi) return { vocab, recentRows, methods, memory: [] };
+    for (const tab of tabs) {
+      const v = await this.vocabFor(tab, run);
+      if (v !== undefined) vocab[tab] = v;
+      const rows = await this.sheetRows(tab, run);
+      if (rows !== undefined) {
+        recentRows[tab] = rows
+          .flatMap((r) => (r.result.ok ? [r.result.row as SheetSpendingRow] : []))
+          .slice(-AI_EXAMPLE_ROWS);
+      }
+      methods[tab] = this.methodsFor(tab);
+    }
+    return {
+      ...(run.rules?.text === undefined ? {} : { rulesText: run.rules.text }),
+      vocab,
+      recentRows,
+      methods,
+      memory: request?.source === 'card' ? await this.memoryFor(request.merchantRaw) : [],
+    };
+  }
+
+  /** CARD_ROUTES methods for the tab, then `Venmo`. */
+  private methodsFor(tab: SpendingTabKey): string[] {
+    const fromRoutes = Object.values(this.settings.build.cardRoutes)
+      .filter((r) => r.tab === tab)
+      .map((r) => r.method);
+    return [...new Set([...fromRoutes, VENMO_METHOD])];
+  }
+
+  private async memoryFor(merchantRaw: string): Promise<MemoryEntry[]> {
+    const normalized = normalizeMerchant(merchantRaw);
+    if (normalized === '') return [];
+    try {
+      return await this.deps.memory.latest(`merchant#${normalized}`, AI_MEMORY_HITS);
+    } catch (e) {
+      if (isFatal(e)) throw e;
+      this.deps.logger.warn('sync.ai.memory_unavailable', { error: describeError(e) });
+      return [];
+    }
+  }
+
+  /**
+   * The tab's category vocabulary: the Meta cache if younger than VOCAB_TTL_MS, else re-read from the sheet and
+   * cached. On a failure, a stale cache is better than nothing; with no cache, `undefined` (no `new_category`).
+   */
+  private async vocabFor(tab: SpendingTabKey, run: RunState): Promise<readonly string[] | undefined> {
+    if (run.vocab.has(tab)) return run.vocab.get(tab);
+    const { meta, sheets, clock, logger } = this.deps;
+    let result: readonly string[] | undefined;
+    const cached = await meta.getVocab(tab).catch(() => undefined);
+    if (cached && clock.now().getTime() - new Date(cached.fetchedAt).getTime() < VOCAB_TTL_MS) {
+      result = cached.categories;
+    } else {
+      try {
+        const categories = await sheets.readCategoryVocab(tab);
+        result = categories;
+        await meta.putVocab({ tabKey: tab, categories, fetchedAt: clock.now().toISOString() }).catch((e: unknown) => {
+          logger.warn('sync.vocab.cache_write_failed', { tabKey: tab, error: describeError(e) });
+        });
+      } catch (e) {
+        if (isFatal(e)) throw e;
+        logger.warn('sync.vocab.unavailable', { tabKey: tab, error: describeError(e) });
+        result = cached?.categories;
+      }
+    }
+    run.vocab.set(tab, result);
+    return result;
   }
 
   /** Pending suggestions' appends as they were when the run started (listed once per run). */
@@ -631,30 +976,36 @@ export class SyncService {
     return [...pending, ...fromRun, ...sheet.flat()];
   }
 
-  /** The tab's last rows (dates and amounts only). A read failure skips the sheet check for that tab this run. */
+  /** The tab's last rows as duplicate-check entries (dates and amounts only). */
   private async sheetEntries(tabKey: TabKey, run: RunState): Promise<ExistingEntry[]> {
-    const cached = run.sheetEntries.get(tabKey);
-    if (cached) return cached;
-    let entries: ExistingEntry[] = [];
+    const rows = (await this.sheetRows(tabKey, run)) ?? [];
+    return rows.flatMap((r) =>
+      r.result.ok
+        ? [{ tabKey, date: r.result.row.date, priceCents: r.result.row.priceCents, source: 'sheet' as const }]
+        : [],
+    );
+  }
+
+  /**
+   * The tab's last SHEET_LOOKBACK_ROWS rows, read once per run (duplicate check and AI examples). A read failure
+   * skips the sheet duplicate check for that tab this run, and the AI gets no examples from it.
+   */
+  private async sheetRows(tabKey: TabKey, run: RunState): Promise<SheetRowRead<TabKey>[] | undefined> {
+    if (run.sheetRows.has(tabKey)) return run.sheetRows.get(tabKey);
+    let rows: SheetRowRead<TabKey>[] | undefined = [];
     try {
       const next = await this.deps.sheets.findNextEmptyRow(tabKey);
       const toRow = next - 1;
       const fromRow = Math.max(2, next - SHEET_LOOKBACK_ROWS);
-      if (toRow >= fromRow) {
-        const rows = await this.deps.sheets.readRows(tabKey, { fromRow, toRow });
-        entries = rows.flatMap((r) =>
-          r.result.ok
-            ? [{ tabKey, date: r.result.row.date, priceCents: r.result.row.priceCents, source: 'sheet' as const }]
-            : [],
-        );
-      }
+      if (toRow >= fromRow) rows = await this.deps.sheets.readRows(tabKey, { fromRow, toRow });
     } catch (e) {
       if (isFatal(e)) throw e;
+      rows = undefined;
       run.summary.duplicateCheckSkipped.push(tabKey);
       this.deps.logger.warn('sync.duplicate_check.sheet_unavailable', { tabKey, error: describeError(e) });
     }
-    run.sheetEntries.set(tabKey, entries);
-    return entries;
+    run.sheetRows.set(tabKey, rows);
+    return rows;
   }
 
   // ---------- Writes ----------

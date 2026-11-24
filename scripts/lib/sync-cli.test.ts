@@ -1,6 +1,7 @@
 import {
   GoogleApiError,
   SYNC_LOCK,
+  SyncFloodError,
   WrongMailboxError,
   type Lease,
   type LockPort,
@@ -111,6 +112,11 @@ const summary = (over: Partial<SyncSummary> = {}): SyncSummary => ({
   gaveUp: [],
   cursorAdvanced: true,
   duplicateCheckSkipped: [],
+  aiFailures: 0,
+  aiCalls: 0,
+  aiCallsSkipped: 0,
+  fallbackSuggestions: 0,
+  securitySkipped: 0,
   ...over,
 });
 
@@ -121,6 +127,21 @@ describe('formatSummary', () => {
     expect(formatSummary(summary({ outcome: 'not_initialized' }))[0]).toMatch(/sync:init/);
     expect(formatSummary(summary({ gaveUp: ['abc123'] })).join('\n')).toMatch(/gave up on abc123/);
   });
+
+  it('reports the AI fallback, skipped security mail and AI failures only when there are any', () => {
+    const quiet = formatSummary(summary()).join('\n');
+    expect(quiet).not.toMatch(/AI|security/);
+    const busy = formatSummary(summary({ fallbackSuggestions: 2, securitySkipped: 1, aiFailures: 3 })).join('\n');
+    expect(busy).toMatch(/2 from the AI fallback/);
+    expect(busy).toMatch(/1 account-security email\(s\) kept from the AI/);
+    expect(busy).toMatch(/3 AI call\(s\) failed/);
+    expect(formatSummary(summary({ aiCalls: 100, aiCallsSkipped: 7, aiLimit: 'run' })).join('\n')).toMatch(
+      /per-run AI call limit reached after 100 call\(s\) this run: 7 email\(s\)/,
+    );
+    expect(formatSummary(summary({ aiCalls: 3, aiCallsSkipped: 1, aiLimit: 'day' })).join('\n')).toMatch(
+      /daily AI call limit reached after 3 call\(s\)/,
+    );
+  });
 });
 
 describe('explainSyncError', () => {
@@ -130,5 +151,8 @@ describe('explainSyncError', () => {
     );
     expect(explainSyncError(new WrongMailboxError())).toMatch(/RUNBOOK/);
     expect(explainSyncError(new Error('secret content'))).toBe('sync failed: Error');
+    expect(explainSyncError(new SyncFloodError(4213, 500))).toMatch(
+      /^Flood breaker: 4213 messages listed, more than 500 of them new \(the flood limit\); nothing was processed\..*delete it \(Trash\).*--allow-flood/,
+    );
   });
 });

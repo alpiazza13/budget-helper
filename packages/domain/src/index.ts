@@ -8,4 +8,8 @@ export * from './dedupe.js';
 export * from './suggestion-builder.js';
 export * from './duplicates.js';
 export * from './trash.js';
+export * from './redact.js';
+export * from './account-security.js';
+export * from './fallback.js';
+export * from './categories.js';
 export * from './parsers/index.js';

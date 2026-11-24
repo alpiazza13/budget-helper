@@ -5,8 +5,10 @@
  */
 import { dirname, isAbsolute, resolve } from 'node:path';
 import {
+  BedrockSuggester,
   ConfigError,
   FakeSuggester,
+  createBedrockClient,
   createBlobStore,
   createGmailAdapter,
   createPersistence,
@@ -16,7 +18,7 @@ import {
   type Persistence,
   type SyncConfig,
 } from '@budget-helper/adapters';
-import { SyncService, type LogFields, type Logger } from '@budget-helper/app-services';
+import { SyncService, type LogFields, type Logger, type SuggesterPort } from '@budget-helper/app-services';
 import { REPO_ROOT, readEnvFile } from './env-file.js';
 
 export interface SyncEnv {
@@ -43,14 +45,45 @@ export function loadSyncEnvOrExit(envFlag: string | undefined): SyncEnv {
     }
     throw e;
   }
-  if (config.SUGGESTER !== 'fake') {
-    console.error('SUGGESTER=bedrock arrives in Stage 5b. Set SUGGESTER=fake in your env file for now.');
-    process.exit(1);
-  }
   return { config, baseDir: dirname(envPath) };
 }
 
+/** The AWS profile Bedrock calls are signed with: BEDROCK_AWS_PROFILE, else AWS_PROFILE, else the default chain. */
+export const bedrockProfileOf = (config: Pick<SyncConfig, 'BEDROCK_AWS_PROFILE' | 'AWS_PROFILE'>) =>
+  config.BEDROCK_AWS_PROFILE ?? config.AWS_PROFILE;
+
+/**
+ * The suggester from config: `off` / `fake` (no AI, no network; recorded as that model ID), or Claude on Bedrock
+ * signed with `BEDROCK_AWS_PROFILE` (the kill-switch role, SETUP §4) or else `AWS_PROFILE`. SSO: run
+ * `aws sso login --profile <name>` when the session has expired.
+ */
+export function createSuggester(
+  config: SyncConfig,
+  logger: Logger,
+  kind: SyncConfig['SUGGESTER'] = config.SUGGESTER,
+): SuggesterPort {
+  if (kind === 'fake' || kind === 'off') return new FakeSuggester(kind);
+  if (config.BEDROCK_REGION === undefined || config.BEDROCK_MODEL_ID === undefined) {
+    // loadSyncConfig already requires both with SUGGESTER=bedrock; `pnpm eval` asks for Bedrock regardless.
+    throw new Error('BEDROCK_REGION and BEDROCK_MODEL_ID must be set in the env file to use Bedrock');
+  }
+  const profile = bedrockProfileOf(config);
+  const client = createBedrockClient({
+    region: config.BEDROCK_REGION,
+    ...(profile === undefined ? {} : { profile }),
+  });
+  return new BedrockSuggester({ client, modelId: config.BEDROCK_MODEL_ID, logger });
+}
+
 const under = (base: string, p: string) => (isAbsolute(p) ? p : resolve(base, p));
+
+/** A Sheets adapter with the key file resolved against the env file's directory. */
+export function createSheets({ config, baseDir }: SyncEnv) {
+  return createSheetsAdapter({
+    ...config,
+    GOOGLE_SERVICE_ACCOUNT_KEY_FILE: under(baseDir, config.GOOGLE_SERVICE_ACCOUNT_KEY_FILE),
+  });
+}
 
 /** Persistence (DynamoDB client) shared by every run of a process. */
 export function syncPersistence({ config }: SyncEnv): Persistence {
@@ -58,16 +91,18 @@ export function syncPersistence({ config }: SyncEnv): Persistence {
 }
 
 /** A SyncService with fresh Google adapters (one per run: each checks the mailbox and caches headers once). */
-export function createSyncService(env: SyncEnv, p: Persistence, logger: Logger): SyncService {
+export function createSyncService(
+  env: SyncEnv,
+  p: Persistence,
+  logger: Logger,
+  opts: { allowFlood?: boolean } = {},
+): SyncService {
   const { config, baseDir } = env;
   const blobs = createBlobStore({
     ...config,
     ...(config.BLOB_FS_DIR === undefined ? {} : { BLOB_FS_DIR: under(baseDir, config.BLOB_FS_DIR) }),
   });
-  const sheets = createSheetsAdapter({
-    ...config,
-    GOOGLE_SERVICE_ACCOUNT_KEY_FILE: under(baseDir, config.GOOGLE_SERVICE_ACCOUNT_KEY_FILE),
-  });
+  const sheets = createSheets(env);
   return new SyncService(
     {
       mail: createGmailAdapter(config),
@@ -76,9 +111,10 @@ export function createSyncService(env: SyncEnv, p: Persistence, logger: Logger):
       suggestions: p.suggestions,
       meta: p.meta,
       rules: p.rules,
+      memory: p.memory,
       lock: p.lock,
       blobs,
-      suggester: new FakeSuggester(),
+      suggester: createSuggester(config, logger),
       clock: systemClock,
       logger,
     },
@@ -94,6 +130,7 @@ export function createSyncService(env: SyncEnv, p: Persistence, logger: Logger):
         },
       },
       autoTrashIgnored: config.AUTO_TRASH_IGNORED,
+      ...(opts.allowFlood === true ? { allowFlood: true } : {}),
     },
   );
 }

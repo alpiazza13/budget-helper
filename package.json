@@ -31,7 +31,10 @@
     "sync:init": "tsx scripts/sync-init.ts",
     "users:add": "tsx scripts/users.ts add",
     "users:list": "tsx scripts/users.ts list",
-    "users:remove": "tsx scripts/users.ts remove"
+    "users:remove": "tsx scripts/users.ts remove",
+    "rules:set": "tsx scripts/rules.ts set",
+    "rules:show": "tsx scripts/rules.ts show",
+    "eval": "tsx scripts/eval.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
