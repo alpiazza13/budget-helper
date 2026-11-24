@@ -88,6 +88,22 @@ describe('amountFromQuote', () => {
     expect(amountFromQuote('0', 'paid 0')).toBeUndefined();
     expect(amountFromQuote('fifteen', 'fifteen')).toBeUndefined();
   });
+  it('never takes a number out of a date, time, code, ordinal or year', () => {
+    const receipt = 'Nov 20, 2026 1:14 PM, flight UA1234, order #77, due 11/15/2026, the 15th, total $9.50';
+    for (const q of ['14', '1234', '77', '15', '2026', '20', '11']) {
+      expect(amountFromQuote(q, receipt), q).toBeUndefined();
+    }
+    expect(amountFromQuote('$9.50', receipt)).toBe(950);
+    expect(amountFromQuote('15,', 'paid 15, then left')).toBe(1500);
+  });
+});
+
+describe('fallbackDraft: amount in the subject', () => {
+  it('finds a quoted amount that is only in the subject', () => {
+    const req = fallbackRequest(view({ subject: 'Lunch $12.50', text: 'with coworkers' }), undefined, ctx);
+    const draft = fallbackDraft({ ...full, amountText: '$12.50' }, req);
+    expect(draft?.operations[0]).toMatchObject({ row: { priceCents: 1250 } });
+  });
 });
 
 describe('fallbackDraft', () => {

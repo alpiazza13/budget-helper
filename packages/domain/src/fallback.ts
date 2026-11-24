@@ -29,7 +29,7 @@ export interface FallbackRequest {
   parserId?: string;
   /** Redacted (`redactForAi`). */
   subject: string;
-  /** Redacted, at most MAX_FALLBACK_TEXT characters. The amount check runs against exactly this text. */
+  /** Redacted, at most MAX_FALLBACK_TEXT characters. The amount check runs against the subject and this text. */
   text: string;
   truncated: boolean;
   /** The original sender as a class, never an address: the owner (a note to themself), or the sender's domain. */
@@ -78,18 +78,31 @@ const AMOUNT_IN_QUOTE_RE = /\d[\d,]*(?:\.\d{1,2})?/g;
 
 /**
  * Cents for an amount the AI quoted, only if the quote is an amount and appears **as a whole token** in `text`:
- * `"15"` matches "paid 15 dollars" but not "150" or "15.75"; `"$1,234.50"` matches "$1,234.50". Words around the
- * number in the quote (`$`, "dollars") are allowed; a second number is not.
+ * `"15"` matches "paid 15 dollars" and "$15" but not "150", "15.75", "15th", "11/15/2026", "1:15 PM", "UA15" or
+ * "order #15". Words around the number in the quote (`$`, "dollars") are allowed; a second number is not.
  */
 export function amountFromQuote(quote: string, text: string): number | undefined {
   const numbers = quote.match(AMOUNT_IN_QUOTE_RE) ?? [];
-  const core = numbers[0];
+  const core = numbers[0]?.replace(/,+$/, '');
   if (core === undefined || numbers.length !== 1) return undefined;
   const cents = parseMoneyToCents(core);
   if (cents === undefined || cents <= 0) return undefined;
-  const escaped = core.replace(/[.,]/g, '\\$&');
-  return new RegExp(`(?<![\\d.,])${escaped}(?![\\d]|[.,]\\d)`).test(text) ? cents : undefined;
+  const escaped = core.replace(/\./g, '\\.');
+  // Not part of a word, code, date, time or longer number on either side (a `$` before is fine).
+  const token = new RegExp(`(?<![\\p{L}\\p{N}.,/:#-])${escaped}(?![\\p{L}\\p{N}/:]|[.,]\\d)`, 'gu');
+  const hasCents = core.includes('.');
+  const yearLike = !hasCents && /^(19|20)\d\d$/.test(core);
+  for (const m of text.matchAll(token)) {
+    const before = text.slice(Math.max(0, m.index - 12), m.index);
+    const money = hasCents || /\$\s?$/.test(before);
+    // "2026" or the "20" of "Nov 20" is a date, unless it is written as money.
+    if (!money && (yearLike || MONTH_BEFORE_RE.test(before))) continue;
+    return cents;
+  }
+  return undefined;
 }
+
+const MONTH_BEFORE_RE = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+$/i;
 
 const review = (message: string): Warning => ({ code: 'needs_review', message });
 
@@ -124,7 +137,8 @@ export function fallbackDraft(x: FallbackExtraction, req: FallbackRequest): Draf
   let priceCents: number | undefined;
   if (x.amountText === undefined) warnings.push(review('no amount found: enter it by hand'));
   else {
-    priceCents = amountFromQuote(x.amountText, req.text);
+    // The AI saw the subject too (owner notes often put the amount there).
+    priceCents = amountFromQuote(x.amountText, `${req.subject}\n${req.text}`);
     if (priceCents === undefined) warnings.push(review('the amount the AI found is not in the email text: enter it'));
   }
   let date: LocalDate | undefined;
