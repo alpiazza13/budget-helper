@@ -93,16 +93,25 @@ Then **STOP**: report the table and anything learned, and wait for the owner's g
 
 ## Phase 6 — Hand-off — **STOP**
 Tell the owner, concisely:
-1. The PR link and a short summary (lead with what they asked for; flag anything surprising).
-2. **How to verify locally**: the exact commands (e.g. `git switch <branch> && pnpm install && pnpm typecheck && pnpm lint && pnpm test`, what output to expect), plus manual checks specific to this task (e.g. "run `pnpm sync` against the dev sheet and confirm no duplicates on a second run"). Mention CI status (`gh pr checks`).
-3. Offer the **commit-by-commit walkthrough**.
-4. Remind them nothing is merged; merging is theirs.
+1. The PR link and a short summary (lead with what they asked for; flag anything surprising). Mention CI status (`gh pr checks`).
+2. Offer the **commit-by-commit walkthrough**, and say the verification steps come right after it (the owner verifies after the walkthrough, because the walkthrough often adds commits that change what to expect). If they decline the walkthrough, go straight to "Verification" below.
+3. Remind them nothing is merged; merging is theirs.
 
 ## Walkthrough (when the owner accepts)
 1. List the commits oldest-first in a table: #, short hash, message, size (`git log --reverse --format='%h %s' main..HEAD` + `git show --stat`). Group them, e.g. "1–6 build, 7–10 review fixes". Mention which files change more than once.
 2. On each "next", show **one** commit: read its actual diff first (never describe it from memory). Then explain what it does and why, with concrete examples, then "Changed later in this PR" if a later commit revises it. End with "Any questions, or "next"?".
 3. Answer questions before moving on. If you notice you said something wrong earlier, correct it explicitly.
 4. After the last commit, list any small gaps you noticed and offer to fix them.
+5. Then, once those are settled, move on to **Verification** (below) without waiting to be asked.
+
+## Verification (after the walkthrough, or instead of it) — **STOP**
+Give the owner the **how to verify locally** steps, re-derived from the branch **as it is now**: commits added during the walkthrough often change test counts, expected command output and local data. Never reuse numbers from an earlier message without re-checking them.
+1. The exact commands, with what output to expect: `git switch <branch> && git pull && pnpm install`, then `pnpm typecheck && pnpm lint && pnpm test` (current file/test counts; whether a "SKIPPED" notice is expected), plus the task's manual checks (e.g. "run `pnpm sync` against the dev sheet and confirm no duplicates on a second run"), saying what each should print given the current local data.
+2. The best real-data check for the task (e.g. "leave a self↔partner Venmo transfer in the inbox, sync, and confirm both copies are on one suggestion"), where to look at the result, and what would count as wrong.
+3. Point to where these commands live in the docs (e.g. LOCAL_DEV sections) so the owner can rerun them later; if a command used during the session isn't documented, add it.
+4. Offer to go through them together: run the safe ones yourself when asked, read results with the owner using value-free checks (counts, codes, booleans), and explain anything surprising before suggesting a fix. A data reset or other destructive step needs the owner's explicit yes.
+
+Then **STOP** until the owner is satisfied; remind them merging is theirs.
 
 ## After merge (when the owner says it's merged)
 - Confirm with `gh pr view <n> --json state`. Then **offer** (and do it only with the owner's yes): switch to `main` and pull, `git branch -d <branch>`, delete the remote branch if it still exists (the repo auto-deletes merged branches), `git fetch --prune`.
