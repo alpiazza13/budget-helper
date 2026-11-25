@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bedrockProfileOf } from './sync-wiring.js';
+import { bedrockProfileOf } from './sync.js';
 
 describe('bedrockProfileOf', () => {
   it('prefers the Bedrock-only profile (the kill-switch role), then AWS_PROFILE', () => {
