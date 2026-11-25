@@ -115,15 +115,44 @@ describe('GET /api/auth/google/callback', () => {
     expect(body).toContain('&lt;b&gt;');
   });
 
-  it('refuses an unverified email even if allowlisted', async () => {
+  it('refuses an unverified email even if allowlisted, and neither logs nor shows the address', async () => {
     const t = makeTestApp();
     t.users.add('owner@example.com', ['read']);
     const res = await signInAs(t, 'owner@example.com', false);
     expect(res.status).toBe(403);
     expect(cookiesOf(res).has(SESSION_COOKIE)).toBe(false);
-    expect(t.logger.lines.find((l) => l.event === 'auth.login.denied')?.fields).toMatchObject({
+    expect(t.logger.lines.find((l) => l.event === 'auth.login.denied')?.fields).toEqual({
       reason: 'email_unverified',
+      requestId: expect.any(String) as string,
     });
+    expect(t.logger.text() + (await res.text())).not.toContain('owner@example.com');
+    expect(t.users.map.get('owner@example.com')?.lastLoginAt).toBeUndefined();
+  });
+
+  it('answers a repeated query parameter with the HTML failure page and clears the state cookie', async () => {
+    const t = makeTestApp();
+    const s = await start(t);
+    const res = await t.app.request(`${CALLBACK}?code=a&code=b&state=${s.state}`, {
+      headers: { cookie: `${STATE_COOKIE}=${s.stateCookie}` },
+    });
+    expect(res.status).toBe(400);
+    expect(res.headers.get('content-type')).toMatch(/text\/html/);
+    expect(setCookieHeader(res, STATE_COOKIE)).toMatch(/Max-Age=0/);
+    expect(t.logger.lines.find((l) => l.event === 'auth.login.failed')?.fields).toMatchObject({
+      reason: 'query_invalid',
+    });
+    expect(t.login.calls).toHaveLength(0);
+  });
+
+  it('answers a storage failure with an HTML 500 page, logging only the error class', async () => {
+    const t = makeTestApp();
+    t.users.get = () => Promise.reject(new Error('dynamo-sentinel'));
+    const res = await signInAs(t, 'owner@example.com');
+    expect(res.status).toBe(500);
+    expect(res.headers.get('content-type')).toMatch(/text\/html/);
+    expect(cookiesOf(res).has(SESSION_COOKIE)).toBe(false);
+    expect(t.logger.lines.find((l) => l.event === 'api.error')?.fields).toMatchObject({ error: 'Error' });
+    expect(t.logger.text() + (await res.text())).not.toContain('sentinel');
   });
 
   it('refuses a user removed between the allowlist check and the login record', async () => {
@@ -270,7 +299,9 @@ describe('POST /api/auth/test-login (NODE_ENV=test only)', () => {
     const t = makeTestApp();
     t.users.add('owner@example.com', ['read']);
     expect((await post(t, { email: 'stranger@example.com' })).status).toBe(403);
-    expect((await post(t, { nope: true })).status).toBe(403);
+    const bad = await post(t, { nope: true });
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({ error: { code: 'validation_failed' } });
     expect((await post(t, { email: 'owner@example.com' }, {})).status).toBe(403);
   });
 

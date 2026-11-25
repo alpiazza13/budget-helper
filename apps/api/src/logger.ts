@@ -8,7 +8,8 @@ type Level = 'info' | 'warn' | 'error';
  */
 export function jsonLogger(write: (line: string) => void = (l) => process.stdout.write(`${l}\n`)): Logger {
   const at = (level: Level) => (event: string, fields?: LogFields) => {
-    write(JSON.stringify({ level, time: new Date().toISOString(), event, ...fields }));
+    // Fields first, so a field can't overwrite level, time or event.
+    write(JSON.stringify({ ...fields, level, time: new Date().toISOString(), event }));
   };
   return { info: at('info'), warn: at('warn'), error: at('error') };
 }

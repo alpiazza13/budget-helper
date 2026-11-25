@@ -10,7 +10,7 @@ import { LoginError, type SignInClaims } from '../auth/google-login.js';
 import { pkceChallenge, randomToken, safeEqual } from '../auth/pkce.js';
 import { STATE_COOKIE, STATE_TTL_SECONDS, type Tokens } from '../auth/tokens.js';
 import type { AppDeps, AppEnv } from '../env.js';
-import { forbidden } from '../errors.js';
+import { HttpError, forbidden } from '../errors.js';
 import { clearSessionCookie, setSessionCookie, stateCookieOptions } from '../middleware/session.js';
 import { PAGE_CSP, notAllowedPage, signInCancelledPage, signInFailedPage, unverifiedEmailPage } from '../pages.js';
 import { errorResponses, html } from '../schemas.js';
@@ -26,6 +26,11 @@ const startRoute = createRoute({
   responses: { 302: { description: 'Redirect to Google' } },
 });
 
+const queryParam = z.union([z.string(), z.array(z.string())]).optional();
+
+/** The single value of a query parameter; `null` when it was repeated. */
+const single = (v: string | string[] | undefined): string | undefined | null => (Array.isArray(v) ? null : v);
+
 const callbackRoute = createRoute({
   method: 'get',
   path: CALLBACK_PATH,
@@ -35,12 +40,14 @@ const callbackRoute = createRoute({
     'Checks `state`, exchanges the code (PKCE), verifies the ID token and checks the allowlist. ' +
     'Allowlisted: sets the 12-hour session cookie and redirects to `/`. Otherwise an HTML page.',
   request: {
-    query: z.object({ code: z.string().optional(), state: z.string().optional(), error: z.string().optional() }),
+    // A repeated key arrives as an array; accepted here and refused in the handler, so the browser gets the HTML page.
+    query: z.object({ code: queryParam, state: queryParam, error: queryParam }),
   },
   responses: {
     302: { description: 'Signed in; redirect to `/`' },
     400: html('Sign-in failed or was cancelled'),
     403: html('The account is not allowlisted, or its email is unverified'),
+    500: html('Unexpected error (e.g. storage unavailable)'),
   },
 });
 
@@ -81,48 +88,53 @@ export function registerAuthRoutes(app: OpenAPIHono<AppEnv>, deps: AppDeps, toke
     deleteCookie(c, STATE_COOKIE, stateCookieOptions);
     c.header('Content-Security-Policy', PAGE_CSP);
 
-    const fail = (reason: string, status: 400 = 400) => {
+    const fail = (reason: string) => {
       log.warn('auth.login.failed', { reason });
-      return c.html(reason === 'consent_denied' ? signInCancelledPage() : signInFailedPage(), status);
+      return c.html(reason === 'consent_denied' ? signInCancelledPage() : signInFailedPage(), 400);
     };
 
-    if (query.error !== undefined) return fail('consent_denied');
+    const [code, state, error] = [single(query.code), single(query.state), single(query.error)];
+    if (code === null || state === null || error === null) return fail('query_invalid');
+    if (error !== undefined) return fail('consent_denied');
     if (cookie === undefined) return fail('state_missing');
-    const saved = await tokens.verifyState(cookie);
-    if (saved === undefined) return fail('state_invalid');
-    if (query.state === undefined || !safeEqual(query.state, saved.state)) return fail('state_mismatch');
-    if (query.code === undefined) return fail('code_missing');
 
-    let claims: SignInClaims;
     try {
-      claims = await deps.login.signIn({
-        code: query.code,
-        codeVerifier: saved.verifier,
-        redirectUri,
-        nonce: saved.nonce,
-      });
-    } catch (e) {
-      if (e instanceof LoginError) {
-        log.warn('auth.login.failed', { reason: e.code, status: e.status });
-        return c.html(signInFailedPage(), 400);
-      }
-      throw e;
-    }
+      const saved = await tokens.verifyState(cookie);
+      if (saved === undefined) return fail('state_invalid');
+      if (state === undefined || !safeEqual(state, saved.state)) return fail('state_mismatch');
+      if (code === undefined) return fail('code_missing');
 
-    // DESIGN §13: sign-in events log the (verified) email, so the owner can see who signs in or is turned away.
-    if (!claims.emailVerified) {
-      log.warn('auth.login.denied', { email: claims.email, reason: 'email_unverified' });
-      return c.html(unverifiedEmailPage(), 403);
+      let claims: SignInClaims;
+      try {
+        claims = await deps.login.signIn({ code, codeVerifier: saved.verifier, redirectUri, nonce: saved.nonce });
+      } catch (e) {
+        if (e instanceof LoginError) {
+          log.warn('auth.login.failed', { reason: e.code, status: e.status });
+          return c.html(signInFailedPage(), 400);
+        }
+        throw e;
+      }
+
+      // An unverified address may not belong to whoever signed in, so it isn't logged (or shown).
+      if (!claims.emailVerified) {
+        log.warn('auth.login.denied', { reason: 'email_unverified' });
+        return c.html(unverifiedEmailPage(), 403);
+      }
+      // DESIGN §13: from here the email is verified and logged, so the owner can see who signs in or is turned away.
+      const user = await deps.users.get(claims.email);
+      // recordLogin is conditional: it never re-creates a user removed since the lookup.
+      if (user === undefined || !(await deps.users.recordLogin(user.email, deps.clock.now().toISOString()))) {
+        log.warn('auth.login.denied', { email: claims.email, reason: 'not_allowlisted' });
+        return c.html(notAllowedPage(claims.email), 403);
+      }
+      setSessionCookie(c, await tokens.signSession(user.email));
+      log.info('auth.login.allowed', { email: user.email });
+      return c.redirect('/', 302);
+    } catch (e) {
+      // A browser navigation: an HTML page rather than the JSON 500. Only the error's class name is logged.
+      log.error('api.error', { error: e instanceof Error ? e.name : 'unknown' });
+      return c.html(signInFailedPage(), 500);
     }
-    const user = await deps.users.get(claims.email);
-    // recordLogin is conditional: it never re-creates a user removed since the lookup.
-    if (user === undefined || !(await deps.users.recordLogin(user.email, deps.clock.now().toISOString()))) {
-      log.warn('auth.login.denied', { email: claims.email, reason: 'not_allowlisted' });
-      return c.html(notAllowedPage(claims.email), 403);
-    }
-    setSessionCookie(c, await tokens.signSession(user.email));
-    log.info('auth.login.allowed', { email: user.email });
-    return c.redirect('/', 302);
   });
 
   app.openapi(logoutRoute, (c) => {
@@ -140,7 +152,7 @@ export function registerTestLogin(app: OpenAPIHono<AppEnv>, deps: AppDeps, token
   if (deps.config.NODE_ENV !== 'test') throw new Error('test-login is only available with NODE_ENV=test');
   app.post('/api/auth/test-login', async (c: Context<AppEnv>) => {
     const body = z.object({ email: UserEmail }).safeParse(await c.req.json().catch(() => undefined));
-    if (!body.success) throw forbidden('Unknown user.');
+    if (!body.success) throw new HttpError(400, 'validation_failed', 'The request is invalid.');
     const user = await deps.users.get(body.data.email);
     if (user === undefined) throw forbidden('Unknown user.');
     setSessionCookie(c, await tokens.signSession(user.email));

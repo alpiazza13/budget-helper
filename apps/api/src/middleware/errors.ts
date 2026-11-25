@@ -3,6 +3,14 @@ import type { Context, ErrorHandler, NotFoundHandler } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { AppEnv } from '../env.js';
 import { HttpError, errorBody } from '../errors.js';
+import type { ErrorCode } from '@budget-helper/contracts';
+
+/** Codes for Hono's own `HTTPException`s; any other client error is `validation_failed`. */
+const HTTP_EXCEPTION_CODES: Partial<Record<number, ErrorCode>> = {
+  401: 'unauthorized',
+  403: 'forbidden',
+  404: 'not_found',
+};
 
 /**
  * Maps every error to `{ error: { code, message, details? } }`. Unexpected errors become a 500 `internal`; only the
@@ -12,7 +20,8 @@ export const onError: ErrorHandler<AppEnv> = (err, c) => {
   if (err instanceof HttpError) return c.json(errorBody(err.code, err.message, err.details), err.status);
   if (err instanceof HTTPException && err.status < 500) {
     // Hono's own client errors, e.g. a malformed JSON body.
-    return c.json(errorBody('validation_failed', 'The request is malformed.'), err.status);
+    const code = HTTP_EXCEPTION_CODES[err.status] ?? 'validation_failed';
+    return c.json(errorBody(code, 'The request was refused.'), err.status);
   }
   logOf(c)?.error('api.error', { error: err.name });
   return c.json(errorBody('internal', 'Something went wrong.'), 500);
