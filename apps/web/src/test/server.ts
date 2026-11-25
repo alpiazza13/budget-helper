@@ -1,0 +1,52 @@
+/**
+ * The fake API for the web tests (MSW): intercepts the app's fetches in Node. Every test starts with a signed-in
+ * writer and empty lists; tests override single routes with `server.use(...)`. All data is synthetic.
+ */
+import { http, HttpResponse } from 'msw';
+import { setupServer } from 'msw/node';
+
+export const ME = { email: 'you@example.com', permissions: ['read', 'write'] };
+
+export const SYNC_STATUS = {
+  initialized: true,
+  lastRunAt: '2026-11-20T15:00:00.000Z',
+  lastSuccessAt: '2026-11-20T15:00:00.000Z',
+  pendingCount: 0,
+};
+
+export const TABS = {
+  tabs: [
+    {
+      tabKey: 'spending',
+      headers: ['Date', 'Description', 'Category', 'Method', 'Price', 'Period'],
+      dateFormat: 'M/D/YYYY',
+      categories: ['Groceries', 'Dining', 'Transit'],
+      methods: ['Card A', 'Card B', 'Venmo'],
+    },
+    {
+      tabKey: 'partner_spending',
+      headers: ['Date', 'Description', 'Category', 'Method', 'Price', 'Period'],
+      dateFormat: 'M/D/YYYY',
+      categories: ['Groceries', 'Dining'],
+      methods: ['Card C', 'Venmo'],
+    },
+    {
+      tabKey: 'calcio',
+      headers: ['Date', 'Duration (minutes)', 'Location', 'Price', 'Notes', 'period'],
+      dateFormat: 'M/D/YY',
+      categories: [],
+      methods: [],
+    },
+  ],
+};
+
+export const emptyPage = { items: [] };
+
+export const defaultHandlers = [
+  http.get('*/api/me', () => HttpResponse.json(ME)),
+  http.get('*/api/suggestions', () => HttpResponse.json(emptyPage)),
+  http.get('*/api/meta/tabs', () => HttpResponse.json(TABS)),
+  http.get('*/api/sync/status', () => HttpResponse.json(SYNC_STATUS)),
+];
+
+export const server = setupServer(...defaultHandlers);
