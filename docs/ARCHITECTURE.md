@@ -224,7 +224,7 @@ Base path `/api`. Every endpoint except `auth/*` and `health` requires a session
 | `GET /rules` | read | active parsing rules |
 | `PUT /rules` | admin | new rules version |
 | `GET /openapi.json` | read | the spec (Swagger UI at `/api/docs` in dev only) |
-| `POST /auth/test-login` | — | **test mode only** (`NODE_ENV=test`): `{email}` of an allowlisted user → the real session cookie, for e2e tests. Not in the spec; the Lambda refuses to start with `NODE_ENV=test` |
+| `POST /auth/test-login` | — | **test mode only** (`NODE_ENV=test`): `{email}` of an allowlisted user → the real session cookie, for e2e tests. Not in the spec; the Lambda refuses to start with any `NODE_ENV` but `production` |
 
 Built in Stage 6a: `health`, `auth/*`, `me`, `openapi.json`, `docs`; the rest in 6b.
 

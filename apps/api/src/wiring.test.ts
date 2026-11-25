@@ -16,8 +16,9 @@ const env = (NODE_ENV: string) => ({
 });
 
 describe('loadLambdaConfig', () => {
-  it('refuses NODE_ENV=test, which would enable test sign-in', () => {
+  it('refuses NODE_ENV=test (test sign-in) and development (Swagger UI, no https check)', () => {
     expect(() => loadLambdaConfig(env('test'))).toThrow(/NODE_ENV=test/);
+    expect(() => loadLambdaConfig(env('development'))).toThrow(/NODE_ENV=development/);
   });
 
   it('accepts production', () => {

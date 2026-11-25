@@ -33,10 +33,14 @@ export function wireApp(config: ApiConfig, logger: Logger = jsonLogger()): Wired
   };
 }
 
-/** The Lambda refuses test mode, so the test-only sign-in route can never be deployed. */
+/**
+ * The Lambda runs only with `NODE_ENV=production`: `test` would enable test sign-in, and `development` would serve
+ * Swagger UI and skip the https check on `APP_BASE_URL`.
+ */
 export function loadLambdaConfig(env: RawEnv): ApiConfig {
   const config = loadApiConfig(env);
-  if (config.NODE_ENV === 'test')
-    throw new Error('NODE_ENV=test is not allowed in the Lambda (it enables test sign-in)');
+  if (config.NODE_ENV !== 'production') {
+    throw new Error(`NODE_ENV=${config.NODE_ENV} is not allowed in the Lambda (production only)`);
+  }
   return config;
 }

@@ -47,7 +47,7 @@ Browse and edit items in each table. Every item has a `schemaVersion`; Meta item
 ## Daily loop
 ```bash
 docker compose up -d        # DynamoDB Local on :8000 (see Local database)
-pnpm dev                    # api (:8787, watch) + web (:5173, HMR); web proxies /api → api
+pnpm dev                    # api (:8787, watch) + web (:5173, HMR); web proxies /api → api (from Stage 7a; until then pnpm dev:api)
 pnpm sync                   # one sync run; prints a summary
 pnpm sync:watch             # sync every 15 min in the foreground
 ```
@@ -150,7 +150,7 @@ pnpm dev:api                 # API on http://localhost:8787 (tsx watch; --env <f
 
 Swagger UI is at http://localhost:8787/api/docs (`NODE_ENV=development` only; signed in, since it loads `/api/openapi.json`, which needs `read`). From Stage 7a, `APP_BASE_URL` goes back to `http://localhost:5173` and the same paths work through the web app's proxy.
 
-Signing out: `POST /api/auth/logout` with the header `X-Requested-With: budget-helper` (every non-GET request needs it: CSRF). Sessions last 12 h. With `NODE_ENV=test` only, `POST /api/auth/test-login {"email": …}` signs in an allowlisted user without Google (for e2e tests); the Lambda refuses that mode.
+Signing out: `POST /api/auth/logout` with the header `X-Requested-With: budget-helper` (every non-GET request needs it: CSRF). Sessions last 12 h. With `NODE_ENV=test` only, `POST /api/auth/test-login {"email": …}` signs in an allowlisted user without Google (for e2e tests); the Lambda runs only with `NODE_ENV=production`.
 
 ## Running against the real sheet (after cut-over)
 Only after Stage 8 sign-off: set `BUDGET_SPREADSHEET_ID` to the real ID and `GMAIL_TRASH_ENABLED=true` in a separate `.env.prod-local`, and run with `pnpm dev --env .env.prod-local`. Don't make this your default `.env`.

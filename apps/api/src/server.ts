@@ -51,8 +51,18 @@ if (config.NODE_ENV === 'development') {
   });
 }
 
-const server = serve({ fetch: app.fetch, port: config.API_PORT, hostname: '127.0.0.1' }, (info) => {
+const port = config.API_PORT;
+const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' }, (info) => {
   console.log(`API on http://localhost:${info.port} (NODE_ENV=${config.NODE_ENV}, tables ${config.TABLE_PREFIX}*)`);
+});
+server.on('error', (e: NodeJS.ErrnoException) => {
+  console.error(
+    e.code === 'EADDRINUSE'
+      ? `Port ${port} is already in use (another pnpm dev:api?). Stop it or change API_PORT.`
+      : `API server error: ${e.code ?? e.name}`,
+  );
+  close();
+  process.exit(1);
 });
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
