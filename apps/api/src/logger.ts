@@ -1,0 +1,29 @@
+import type { LogFields, Logger } from '@budget-helper/app-services';
+
+type Level = 'info' | 'warn' | 'error';
+
+/**
+ * One JSON object per line (ARCHITECTURE §9; pino is left to Stage 9). Callers pass IDs, counts and codes only
+ * (`Logger` port); the one exception is the signed-in email on `auth.login.*` events (DESIGN §13).
+ */
+export function jsonLogger(write: (line: string) => void = (l) => process.stdout.write(`${l}\n`)): Logger {
+  const at = (level: Level) => (event: string, fields?: LogFields) => {
+    write(JSON.stringify({ level, time: new Date().toISOString(), event, ...fields }));
+  };
+  return { info: at('info'), warn: at('warn'), error: at('error') };
+}
+
+/** A logger that adds `fields` (e.g. the request ID) to every line. */
+export function withFields(logger: Logger, fields: LogFields): Logger {
+  return {
+    info: (event, f) => {
+      logger.info(event, { ...fields, ...f });
+    },
+    warn: (event, f) => {
+      logger.warn(event, { ...fields, ...f });
+    },
+    error: (event, f) => {
+      logger.error(event, { ...fields, ...f });
+    },
+  };
+}
