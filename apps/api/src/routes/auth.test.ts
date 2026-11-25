@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { LoginError } from '../auth/google-login.js';
 import { pkceChallenge } from '../auth/pkce.js';
 import { SESSION_COOKIE, STATE_COOKIE, Tokens } from '../auth/tokens.js';
@@ -13,6 +13,18 @@ import {
 } from '../test-helpers.js';
 
 const CALLBACK = '/api/auth/google/callback';
+
+/**
+ * `s` with the character `fromEnd` places from the end replaced by a different one. Tokens are random, so a fixed
+ * replacement (`…A`) sometimes equals the original, and the "tampered" value is the real one (a CI flake, 1 run in
+ * 64). For a JWT, use `fromEnd = 2`: the last base64url character of a 32-byte signature carries only 4 bits, so
+ * changing just its 2 padding bits could decode to the same signature.
+ */
+function tamper(s: string, fromEnd = 1): string {
+  const i = s.length - fromEnd;
+  const replacement = s[i] === 'A' ? 'B' : 'A';
+  return `${s.slice(0, i)}${replacement}${s.slice(i + 1)}`;
+}
 
 /** Run `/start` and return what the browser would carry to the callback. */
 async function start(t: TestApp) {
@@ -191,7 +203,7 @@ describe('GET /api/auth/google/callback', () => {
       'state_invalid',
       async (t: TestApp) => {
         const s = await start(t);
-        return callback(t, { code: 'c', state: s.state }, `${s.stateCookie.slice(0, -2)}xx`);
+        return callback(t, { code: 'c', state: s.state }, tamper(s.stateCookie, 2));
       },
     ],
     [
@@ -199,7 +211,7 @@ describe('GET /api/auth/google/callback', () => {
       'state_mismatch',
       async (t: TestApp) => {
         const s = await start(t);
-        return callback(t, { code: 'c', state: `${s.state.slice(0, -1)}A` }, s.stateCookie);
+        return callback(t, { code: 'c', state: tamper(s.state) }, s.stateCookie);
       },
     ],
     [
@@ -244,6 +256,33 @@ describe('GET /api/auth/google/callback', () => {
     expect(cookiesOf(res).has(SESSION_COOKIE)).toBe(false);
     expect(t.login.calls).toHaveLength(0);
     expect(t.logger.lines.find((l) => l.event === 'auth.login.failed')?.fields).toMatchObject({ reason });
+  });
+
+  it('tamper always changes the value, whatever the random token ends in', () => {
+    for (const s of ['abcA', 'abcB', 'AAAA', 'xyAB']) {
+      expect(tamper(s)).not.toBe(s);
+      expect(tamper(s, 2)).not.toBe(s);
+      expect(tamper(s, 2).slice(-1)).toBe(s.slice(-1)); // only the chosen character changes
+    }
+  });
+
+  it('state_mismatch even when the real state happens to end in "A" (1 run in 64 did before; CI flake)', async () => {
+    // All-zero random bytes: state, verifier and nonce are all "AAAA…A".
+    const spy = vi.spyOn(crypto, 'getRandomValues').mockImplementation((a) => {
+      if (a instanceof Uint8Array) a.fill(0);
+      return a;
+    });
+    try {
+      const t = makeTestApp();
+      t.users.add('owner@example.com', ['read']);
+      const s = await start(t);
+      expect(s.state.endsWith('A')).toBe(true);
+      const res = await callback(t, { code: 'c', state: tamper(s.state) }, s.stateCookie);
+      expect(res.status).toBe(400);
+      expect(t.login.calls).toHaveLength(0);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('a state cookie from one sign-in cannot be replayed with another sign-in’s state', async () => {
