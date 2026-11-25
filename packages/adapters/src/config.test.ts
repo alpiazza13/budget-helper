@@ -34,7 +34,6 @@ const validEnv = (): Record<string, string> => ({
   GMAIL_OAUTH_CLIENT_SECRET: 'gmail-secret-sentinel',
   GMAIL_REFRESH_TOKEN: 'refresh-token-sentinel',
   GMAIL_TRASH_ENABLED: 'false',
-  AUTO_TRASH_IGNORED: 'false',
   INGEST_SENDERS: 'alerts@example.com,venmo@example.com',
   CALCIO_SUBJECT_REGEX: '^\\s*calcio update\\s*$',
   GOOGLE_SERVICE_ACCOUNT_KEY_FILE: './secrets/sa.json',
@@ -141,6 +140,16 @@ describe('config', () => {
   it('lists unknown keys only from the provided key set', () => {
     const statuses = checkConfig({ ...validEnv(), TYPO_KEY: 'x' }, ['TYPO_KEY', 'NODE_ENV']);
     expect(statuses.filter((s) => s.status === 'unknown').map((s) => s.key)).toEqual(['TYPO_KEY']);
+  });
+
+  it('accepts a leftover removed key (AUTO_TRASH_IGNORED, Stage 7b) in every loader and drops it', () => {
+    const env = { ...validEnv(), AUTO_TRASH_IGNORED: 'true' };
+    expect(checkConfig(env, ['AUTO_TRASH_IGNORED']).find((s) => s.key === 'AUTO_TRASH_IGNORED')?.status).toBe(
+      'unknown',
+    );
+    expect(loadConfig(env)).not.toHaveProperty('AUTO_TRASH_IGNORED');
+    expect(loadSyncConfig(env)).not.toHaveProperty('AUTO_TRASH_IGNORED');
+    expect(loadApiConfig(env)).not.toHaveProperty('AUTO_TRASH_IGNORED');
   });
 
   it('never includes input values in reports or errors', () => {

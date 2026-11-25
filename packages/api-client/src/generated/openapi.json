@@ -3771,6 +3771,57 @@
         ],
         "additionalProperties": false
       },
+      "RulesVersions": {
+        "type": "object",
+        "properties": {
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "ruleset": {
+                  "type": "string",
+                  "enum": [
+                    "default"
+                  ]
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "text": {
+                  "type": "string"
+                },
+                "createdBy": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "active": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ruleset",
+                "version",
+                "text",
+                "createdBy",
+                "createdAt",
+                "active"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 50
+          }
+        },
+        "required": [
+          "versions"
+        ],
+        "additionalProperties": false
+      },
       "ParsingRules": {
         "type": "object",
         "properties": {
@@ -5274,7 +5325,7 @@
           "emails"
         ],
         "summary": "List emails by disposition",
-        "description": "Default `unparsed` (\"Needs attention\"), newest first.",
+        "description": "Default `unparsed`, newest first. `dismissed=false` lists only emails still waiting (\"Needs attention\"), `dismissed=true` only dismissed ones. A filtered page can hold fewer than `limit` emails while `cursor` is set.",
         "security": [
           {
             "session": []
@@ -5293,6 +5344,18 @@
             },
             "required": false,
             "name": "disposition",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "dismissed",
             "in": "query"
           },
           {
@@ -5980,6 +6043,62 @@
           },
           "409": {
             "description": "Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rules/versions": {
+      "get": {
+        "tags": [
+          "rules"
+        ],
+        "summary": "Every rules version, newest first",
+        "description": "At most 50. Permission `read`, like the active rules; saving needs `admin`.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The versions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulesVersions"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
             "content": {
               "application/json": {
                 "schema": {

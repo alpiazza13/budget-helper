@@ -37,6 +37,19 @@ export function describeError(e: unknown): string {
   }
 }
 
+/** Like `describeError`, for refusals of an email action (Dismiss), which name the email instead of a suggestion. */
+export function describeEmailError(e: unknown): string {
+  if (isApiErrorCode(e, 'version_conflict')) {
+    return 'This email changed since the list was loaded (a sync, or another tab). It has been reloaded: try again.';
+  }
+  if (isApiErrorCode(e, 'invalid_state')) {
+    return "This email can't be dismissed: it is already dismissed, or it has suggestions to approve or reject.";
+  }
+  return describeError(e);
+}
+
+const isApiErrorCode = (e: unknown, code: string) => e instanceof ApiRequestError && e.code === code;
+
 const PUBLISH_ERRORS: Record<PublishErrorCode, string> = {
   schema_mismatch: "The tab's header row (A–F) doesn't match what the app expects. Nothing was written.",
   row_moved: 'The row picked for this reimbursement changed or moved. Pick the row again, then retry.',

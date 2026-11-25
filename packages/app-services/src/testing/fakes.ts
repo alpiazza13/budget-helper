@@ -49,6 +49,7 @@ import {
   VersionConflictError,
   type BlobPort,
   type Clock,
+  type EmailListFilter,
   type EmailsRepo,
   type InteractionsRepo,
   type Lease,
@@ -56,6 +57,7 @@ import {
   type MemoryRepo,
   type MetaRepo,
   type Page,
+  type PageRequest,
   type RulesRepo,
   type SuggestionsRepo,
 } from '../ports/persistence.js';
@@ -99,8 +101,17 @@ export class FakeEmails implements EmailsRepo {
     this.items.set(next.messageId, stored);
     return Promise.resolve(copy(stored));
   }
-  listByDisposition(disposition: SourceEmail['disposition']): Promise<Page<SourceEmail>> {
-    return Promise.resolve({ items: [...this.items.values()].filter((e) => e.disposition === disposition).map(copy) });
+  /** Everything on one page (no cursor), newest first like the real index. */
+  listByDisposition(
+    disposition: SourceEmail['disposition'],
+    _page?: PageRequest,
+    filter: EmailListFilter = {},
+  ): Promise<Page<SourceEmail>> {
+    const items = [...this.items.values()]
+      .filter((e) => e.disposition === disposition)
+      .filter((e) => filter.dismissed === undefined || (e.dismissedAt !== undefined) === filter.dismissed)
+      .sort((a, b) => b.internalDate - a.internalDate);
+    return Promise.resolve({ items: items.map(copy) });
   }
 }
 
@@ -131,8 +142,12 @@ export class FakeSuggestions implements SuggestionsRepo {
     this.items.set(next.id, stored);
     return Promise.resolve(copy(stored));
   }
+  /** Everything on one page (no cursor), newest `createdAt` first like the real index. */
   listByStatus(status: SuggestionStatus): Promise<Page<Suggestion>> {
-    return Promise.resolve({ items: [...this.items.values()].filter((s) => s.status === status).map(copy) });
+    const items = [...this.items.values()]
+      .filter((s) => s.status === status)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return Promise.resolve({ items: items.map(copy) });
   }
   findByDedupeKey(key: string) {
     return Promise.resolve(

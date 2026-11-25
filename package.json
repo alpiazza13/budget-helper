@@ -9,7 +9,9 @@
     "pnpm": ">=12"
   },
   "scripts": {
-    "typecheck": "tsc -b && tsc -p scripts",
+    "typecheck": "tsc -b && tsc -p scripts && tsc -p apps/web/e2e",
+    "e2e": "pnpm --filter @budget-helper/web exec playwright test -c e2e/playwright.config.ts",
+    "e2e:install": "pnpm --filter @budget-helper/web exec playwright install chromium",
     "build": "tsc -b && pnpm build:web",
     "build:web": "pnpm --filter @budget-helper/web build",
     "lint": "eslint . && prettier --check .",

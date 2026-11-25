@@ -26,6 +26,7 @@ describe('generated API contract (packages/api-client/src/generated)', () => {
       '/api/me',
       '/api/meta/tabs',
       '/api/rules',
+      '/api/rules/versions',
       '/api/suggestions',
       '/api/suggestions/{id}',
       '/api/suggestions/{id}/approve',

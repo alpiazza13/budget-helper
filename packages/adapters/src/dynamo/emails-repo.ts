@@ -1,5 +1,11 @@
 import { EmailDisposition, SourceEmail } from '@budget-helper/contracts';
-import { AlreadyExistsError, type EmailsRepo, type Page, type PageRequest } from '@budget-helper/app-services';
+import {
+  AlreadyExistsError,
+  type EmailListFilter,
+  type EmailsRepo,
+  type Page,
+  type PageRequest,
+} from '@budget-helper/app-services';
 import { GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { z } from 'zod';
 import type { DynamoContext } from './context.js';
@@ -7,6 +13,9 @@ import { decodeCursor, encodeCursor, fromItem, isConditionFailure, pageSize, toI
 import { versionedPut } from './versioned-put.js';
 
 export const EMAILS_SCHEMA_VERSION = 1;
+
+/** Most queries one filtered listing makes (each reads at most a page of the index). */
+const FILTERED_QUERIES = 5;
 
 /** `LastEvaluatedKey` of the byDisposition index: table key + index key. */
 const ByDispositionCursor = z.strictObject({
@@ -65,23 +74,44 @@ export class DynamoEmailsRepo implements EmailsRepo {
     return stored;
   }
 
-  async listByDisposition(disposition: EmailDisposition, page: PageRequest = {}): Promise<Page<SourceEmail>> {
-    const out = await this.ctx.doc.send(
-      new QueryCommand({
-        TableName: this.table,
-        IndexName: 'byDisposition',
-        KeyConditionExpression: 'disposition = :d',
-        ExpressionAttributeValues: { ':d': EmailDisposition.parse(disposition) },
-        ScanIndexForward: false,
-        Limit: pageSize(page.limit),
-        // A cursor from another disposition's listing is refused rather than passed to DynamoDB.
-        ExclusiveStartKey: decodeCursor(
-          page.cursor,
-          ByDispositionCursor.refine((c) => c.disposition === disposition),
-        ),
-      }),
+  async listByDisposition(
+    disposition: EmailDisposition,
+    page: PageRequest = {},
+    filter: EmailListFilter = {},
+  ): Promise<Page<SourceEmail>> {
+    const limit = pageSize(page.limit);
+    // A cursor from another disposition's listing is refused rather than passed to DynamoDB.
+    let startKey = decodeCursor(
+      page.cursor,
+      ByDispositionCursor.refine((c) => c.disposition === disposition),
     );
-    const cursor = encodeCursor(out.LastEvaluatedKey);
-    return { items: (out.Items ?? []).map(from), ...(cursor !== undefined && { cursor }) };
+    const dismissedFilter =
+      filter.dismissed === undefined
+        ? {}
+        : {
+            FilterExpression: filter.dismissed ? 'attribute_exists(dismissedAt)' : 'attribute_not_exists(dismissedAt)',
+          };
+    // DynamoDB applies `Limit` before the filter, so a filtered query is repeated (at most FILTERED_QUERIES times,
+    // each asking for only what's still missing) until the page is full or the index ends. Bounded reads per request.
+    const items: SourceEmail[] = [];
+    for (let i = 0; i < (filter.dismissed === undefined ? 1 : FILTERED_QUERIES); i++) {
+      const out = await this.ctx.doc.send(
+        new QueryCommand({
+          TableName: this.table,
+          IndexName: 'byDisposition',
+          KeyConditionExpression: 'disposition = :d',
+          ExpressionAttributeValues: { ':d': EmailDisposition.parse(disposition) },
+          ScanIndexForward: false,
+          Limit: limit - items.length,
+          ExclusiveStartKey: startKey,
+          ...dismissedFilter,
+        }),
+      );
+      items.push(...(out.Items ?? []).map(from));
+      startKey = out.LastEvaluatedKey;
+      if (startKey === undefined || items.length >= limit) break;
+    }
+    const cursor = encodeCursor(startKey);
+    return { items, ...(cursor !== undefined && { cursor }) };
   }
 }

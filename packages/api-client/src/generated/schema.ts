@@ -161,12 +161,13 @@ export interface paths {
         };
         /**
          * List emails by disposition
-         * @description Default `unparsed` ("Needs attention"), newest first.
+         * @description Default `unparsed`, newest first. `dismissed=false` lists only emails still waiting ("Needs attention"), `dismissed=true` only dismissed ones. A filtered page can hold fewer than `limit` emails while `cursor` is set.
          */
         get: {
             parameters: {
                 query?: {
                     cursor?: string;
+                    dismissed?: "true" | "false";
                     disposition?: "suggested" | "ignored" | "unparsed";
                     limit?: number;
                 };
@@ -783,6 +784,72 @@ export interface paths {
                 };
             };
         };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rules/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every rules version, newest first
+         * @description At most 50. Permission `read`, like the active rules; saving needs `admin`.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The versions */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RulesVersions"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2019,6 +2086,18 @@ export interface components {
                 text: string;
                 version: number;
             } | null;
+        };
+        RulesVersions: {
+            versions: {
+                active: boolean;
+                /** Format: date-time */
+                createdAt: string;
+                createdBy: string;
+                /** @enum {string} */
+                ruleset: "default";
+                text: string;
+                version: number;
+            }[];
         };
         SourceEmail: {
             blobKeyHeaders?: string;

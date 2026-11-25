@@ -1,15 +1,30 @@
 import type { Suggestion } from '@budget-helper/contracts';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { Badge } from '../../components/ui/badge';
 import { formatCents, formatDate, KIND_LABEL, summarize, TAB_LABEL, WARNING_LABEL } from '../../format';
 import { cn } from '../../lib/utils';
 
-/** One pending suggestion in the list: tab, date, description, amount, method, warnings, confidence. */
-export function SuggestionCard({ suggestion: s, selected }: { suggestion: Suggestion; selected: boolean }) {
+/**
+ * One suggestion in a list: tab, date, description, amount, method, warnings, confidence. `to` is where it opens
+ * (the inbox's `/suggestions/:id` by default; History passes its own), `footer` an extra line (e.g. when it was
+ * published).
+ */
+export function SuggestionCard({
+  suggestion: s,
+  selected,
+  to = `/suggestions/${s.id}`,
+  footer,
+}: {
+  suggestion: Suggestion;
+  selected: boolean;
+  to?: string;
+  footer?: ReactNode;
+}) {
   const sum = summarize(s);
   return (
     <Link
-      to={`/suggestions/${s.id}`}
+      to={to}
       aria-current={selected ? 'true' : undefined}
       className={cn(
         'hover:bg-accent block rounded-lg border p-3 text-sm transition-colors',
@@ -38,6 +53,7 @@ export function SuggestionCard({ suggestion: s, selected }: { suggestion: Sugges
           ))}
         </div>
       ) : null}
+      {footer === undefined ? null : <div className="text-muted-foreground mt-1 text-xs">{footer}</div>}
     </Link>
   );
 }

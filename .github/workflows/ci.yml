@@ -97,3 +97,26 @@ jobs:
             echo "::error::packages/api-client/src/generated is stale: run pnpm gen:openapi and commit the result."
             exit 1
           }
+
+  # Playwright e2e against the e2e API (in-memory fakes, synthetic seed; ADR-0022): no secrets, no DynamoDB.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Enable pnpm (corepack, version from packageManager)
+        run: corepack enable
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # The browser revision matching the pinned @playwright/test, plus its system libraries.
+      - name: Install Chromium
+        run: pnpm --filter @budget-helper/web exec playwright install --with-deps chromium
+
+      - run: pnpm e2e

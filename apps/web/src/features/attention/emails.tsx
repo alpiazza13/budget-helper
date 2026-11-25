@@ -1,0 +1,178 @@
+/**
+ * Stored emails without a suggestion to review: one row in a list, and the open email with its viewer and Dismiss
+ * (Needs attention and History, Stage 7b). Every email must be seen by the owner (owner rule, Stage 7b), so an email
+ * leaves Needs attention only by Dismiss.
+ */
+import type { SourceEmail } from '@budget-helper/contracts';
+import { useState } from 'react';
+import { Link } from 'react-router';
+import { isApiError } from '../../api/client';
+import { describeError } from '../../api/messages';
+import { useDismiss, useEmail } from '../../api/queries';
+import { Badge } from '../../components/ui/badge';
+import { Button } from '../../components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../../components/ui/dialog';
+import { timeAgo } from '../../format';
+import { useNow } from '../../lib/use-now';
+import { cn } from '../../lib/utils';
+import { useCanWrite } from '../auth/me-context';
+import { EmailViewer } from '../email-viewer/EmailViewer';
+
+const PARSER_LABEL: Record<string, string> = {
+  venmo: 'Venmo',
+  'wellsfargo-card': 'Wells Fargo card',
+  'bofa-card': 'Bank of America card',
+  'target-card-forwarded': 'Target card',
+  'calcio-update': 'Calcio update',
+};
+
+/** Why this email has no suggestion, in plain words (the stored email keeps only its parser, not a reason code). */
+export function whyNoSuggestion(e: SourceEmail): string {
+  const parser = e.parserId === undefined ? undefined : (PARSER_LABEL[e.parserId] ?? e.parserId);
+  if (e.disposition === 'ignored') {
+    return parser === 'Venmo'
+      ? 'Ignored by the app: a Venmo request or monthly statement, not a payment.'
+      : `Ignored by the app${parser === undefined ? '' : ` (${parser})`}.`;
+  }
+  if (e.disposition === 'unparsed') {
+    return parser === undefined
+      ? 'Not recognized. The AI found nothing for the budget, or wasn’t asked (account-security mail, the daily ' +
+          'AI limit, or the AI unavailable).'
+      : `From a known sender (${parser}), but its format wasn’t recognized.`;
+  }
+  return 'Has suggestions: approve or reject them in the inbox.';
+}
+
+export function EmailRow({ email: e, to, selected }: { email: SourceEmail; to: string; selected: boolean }) {
+  const now = useNow();
+  return (
+    <Link
+      to={to}
+      aria-current={selected ? 'true' : undefined}
+      className={cn(
+        'hover:bg-accent block rounded-lg border p-3 text-sm transition-colors',
+        selected && 'border-primary bg-accent',
+      )}
+    >
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate font-medium">{e.subject || '(no subject)'}</span>
+        <span className="text-muted-foreground shrink-0 text-xs">{timeAgo(e.internalDate, now)}</span>
+      </div>
+      <div className="text-muted-foreground mt-1 truncate text-xs">{e.from}</div>
+      {e.dismissedAt === undefined ? null : (
+        <div className="text-muted-foreground mt-1 text-xs">Dismissed {timeAgo(e.dismissedAt, now)}</div>
+      )}
+    </Link>
+  );
+}
+
+export function EmailPane({ messageId, onDismissed }: { messageId: string; onDismissed: () => void }) {
+  const detail = useEmail(messageId);
+  const now = useNow();
+  if (detail.isPending) return <p className="text-muted-foreground p-4 text-sm">Loading…</p>;
+  if (detail.isError) {
+    return (
+      <p className="text-destructive p-4 text-sm">
+        {isApiError(detail.error, 'not_found') ? 'This email was not found.' : describeError(detail.error)}
+      </p>
+    );
+  }
+  const { email: e, suggestions } = detail.data;
+  return (
+    <article className="flex flex-col gap-4 p-4" aria-label="Open email">
+      <header className="flex flex-col gap-1">
+        <h2 className="text-lg font-semibold">{e.subject || '(no subject)'}</h2>
+        <p className="text-muted-foreground text-sm">
+          {e.from} · received {timeAgo(e.internalDate, now)}
+        </p>
+        <p className="text-sm">{whyNoSuggestion(e)}</p>
+      </header>
+
+      {e.dismissedAt === undefined ? (
+        e.disposition === 'suggested' ? null : (
+          <DismissButton email={e} onDismissed={onDismissed} />
+        )
+      ) : (
+        <p className="rounded-md border p-3 text-sm">
+          <Badge variant="secondary">Dismissed</Badge> {timeAgo(e.dismissedAt, now)}
+          {e.dismissedBy === undefined ? '' : ` by ${e.dismissedBy}`}
+          {e.trashedAt === undefined ? '' : ' · moved to Trash'}
+        </p>
+      )}
+
+      {suggestions.length > 0 ? (
+        <ul className="text-sm">
+          {suggestions.map((s) => (
+            <li key={s.id}>
+              <Link className="underline" to={`/suggestions/${s.id}`}>
+                Open its suggestion
+              </Link>{' '}
+              ({s.status})
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      <EmailViewer messageId={e.messageId} />
+    </article>
+  );
+}
+
+function DismissButton({ email: e, onDismissed }: { email: SourceEmail; onDismissed: () => void }) {
+  const canWrite = useCanWrite();
+  const dismiss = useDismiss(e.messageId);
+  const [confirming, setConfirming] = useState(false);
+  if (!canWrite) return null;
+  return (
+    <div>
+      <Button
+        variant="outline"
+        disabled={dismiss.isPending}
+        onClick={() => {
+          setConfirming(true);
+        }}
+      >
+        {dismiss.isPending ? 'Dismissing…' : 'Dismiss'}
+      </Button>
+      <p className="text-muted-foreground mt-1 text-xs">
+        Nothing to add? Dismiss it. Something for the budget? Type the row into the sheet, then dismiss it.
+      </p>
+      <Dialog open={confirming} onOpenChange={setConfirming}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Dismiss this email?</DialogTitle>
+            <DialogDescription>
+              It moves to Gmail’s Trash (only logged while trash is disabled locally) and leaves Needs attention. It
+              stays viewable under History → Dismissed emails.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setConfirming(false);
+              }}
+            >
+              Keep it
+            </Button>
+            <Button
+              onClick={() => {
+                setConfirming(false);
+                dismiss.mutate({ version: e.version }, { onSuccess: onDismissed });
+              }}
+            >
+              Dismiss
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

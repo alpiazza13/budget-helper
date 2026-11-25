@@ -95,6 +95,41 @@ describe.skipIf(!available)('DynamoDB repositories (DynamoDB Local)', () => {
         InvalidCursorError,
       );
     });
+
+    it('filters by dismissed, filling a page across several queries and paging on', async () => {
+      // Newest first: 9..1. Dismissed: 9, 8, 7, 5 (a run of dismissed ones ahead of the waiting ones).
+      const dismissedAt = '2026-11-22T10:00:00.000Z';
+      for (let n = 1; n <= 9; n++) {
+        await repos.emails.create(
+          makeEmail({
+            disposition: 'ignored',
+            internalDate: n * 1000,
+            ...([9, 8, 7, 5].includes(n) && { dismissedAt }),
+          }),
+        );
+      }
+      const dates = (p: { items: { internalDate: number }[] }) => p.items.map((e) => e.internalDate / 1000);
+
+      const first = await repos.emails.listByDisposition('ignored', { limit: 2 }, { dismissed: false });
+      expect(dates(first)).toEqual([6, 4]);
+      expect(first.cursor).toBeDefined();
+      const second = await repos.emails.listByDisposition(
+        'ignored',
+        { limit: 2, cursor: first.cursor },
+        { dismissed: false },
+      );
+      expect(dates(second)).toEqual([3, 2]);
+      const third = await repos.emails.listByDisposition(
+        'ignored',
+        { limit: 2, cursor: second.cursor },
+        { dismissed: false },
+      );
+      expect(dates(third)).toEqual([1]);
+
+      const done = await repos.emails.listByDisposition('ignored', { limit: 10 }, { dismissed: true });
+      expect(dates(done)).toEqual([9, 8, 7, 5]);
+      expect(dates(await repos.emails.listByDisposition('ignored', { limit: 10 }))).toHaveLength(9);
+    });
   });
 
   describe('Suggestions', () => {

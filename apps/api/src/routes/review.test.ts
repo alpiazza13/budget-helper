@@ -36,6 +36,7 @@ describe('permissions on the new routes', () => {
     '/api/sync/status',
     '/api/meta/tabs',
     '/api/rules',
+    '/api/rules/versions',
   ];
   const writes: [string, string][] = [
     ['PATCH', `/api/suggestions/${sid(1)}`],
@@ -66,6 +67,21 @@ describe('permissions on the new routes', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ version: 1, active: true, createdBy: 'admin@example.com' });
     expect(await (await get('/api/rules')).json()).toMatchObject({ rules: { version: 1 } });
+  });
+
+  it('GET /rules/versions: every version newest first, for read users (D4)', async () => {
+    expect(await (await get('/api/rules/versions')).json()).toEqual({ versions: [] });
+    const admin = await signIn('admin@example.com', ['read', 'write', 'admin']);
+    await send('PUT', '/api/rules', { text: 'v1 text' }, admin);
+    await send('PUT', '/api/rules', { text: 'v2 text' }, admin);
+    const reader = await signIn('reader@example.com', ['read']);
+    const res = (await (await get('/api/rules/versions', reader)).json()) as {
+      versions: { version: number; active: boolean; text: string }[];
+    };
+    expect(res.versions.map((v) => [v.version, v.active, v.text])).toEqual([
+      [2, true, 'v2 text'],
+      [1, false, 'v1 text'],
+    ]);
   });
 
   it('state-changing routes need the CSRF header', async () => {
@@ -220,6 +236,22 @@ describe('emails', () => {
     expect(await raw.json()).toEqual({ format: 'html', content: '<p>hi <script>x</script></p>' });
     expect((await get('/api/emails/m1/raw?format=text')).status).toBe(404);
     expect((await get('/api/emails/m1/raw?format=bogus')).status).toBe(400);
+  });
+
+  it('dismissed=false lists only emails still waiting, dismissed=true only dismissed ones, newest first', async () => {
+    await t.stores.emails.create(email('old', { disposition: 'ignored', internalDate: 1000 }));
+    await t.stores.emails.create(email('new', { disposition: 'ignored', internalDate: 3000 }));
+    await t.stores.emails.create(
+      email('done', { disposition: 'ignored', internalDate: 2000, dismissedAt: '2026-11-20T10:00:00.000Z' }),
+    );
+    const ids = async (q: string) =>
+      (
+        (await (await get(`/api/emails?disposition=ignored${q}`)).json()) as { items: { messageId: string }[] }
+      ).items.map((e) => e.messageId);
+    expect(await ids('')).toEqual(['new', 'done', 'old']);
+    expect(await ids('&dismissed=false')).toEqual(['new', 'old']);
+    expect(await ids('&dismissed=true')).toEqual(['done']);
+    expect((await get('/api/emails?dismissed=yes')).status).toBe(400);
   });
 
   it('dismiss marks it dismissed by the signed-in user; with trash disabled nothing is trashed', async () => {

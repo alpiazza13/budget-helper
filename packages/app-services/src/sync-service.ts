@@ -172,8 +172,6 @@ export interface SyncDeps {
 export interface SyncSettings {
   parser: ParserContext;
   build: BuildContext;
-  /** AUTO_TRASH_IGNORED: trash `ignored` emails (Venmo requests, statements) right away (DESIGN §11). */
-  autoTrashIgnored: boolean;
   /** Override MAX_AI_CALLS_PER_RUN / MAX_AI_CALLS_PER_DAY / MAX_NEW_MESSAGES_PER_RUN (tests). */
   maxAiCallsPerRun?: number;
   maxAiCallsPerDay?: number;
@@ -1092,13 +1090,15 @@ export class SyncService {
     }
   }
 
-  /** `ignored` with AUTO_TRASH_IGNORED, or linked only to suggestions already published/rejected (DESIGN §11). */
+  /**
+   * Only a copy linked to suggestions the owner already published or rejected (DESIGN §11). Sync never trashes an
+   * email nobody reviewed: `ignored` and `unparsed` ones wait in Needs attention for Dismiss (owner rule, Stage 7b).
+   */
   private async trashIfDue(email: SourceEmail, processed: Processed, run: RunState): Promise<void> {
     const due =
-      (processed.disposition === 'ignored' && this.settings.autoTrashIgnored) ||
-      (processed.disposition === 'suggested' &&
-        processed.created.length === 0 &&
-        allSuggestionsResolved(processed.linkTo.map((s) => s.status)));
+      processed.disposition === 'suggested' &&
+      processed.created.length === 0 &&
+      allSuggestionsResolved(processed.linkTo.map((s) => s.status));
     if (!due) return;
     const { mail, emails, logger, clock } = this.deps;
     try {

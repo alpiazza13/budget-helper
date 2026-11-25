@@ -117,7 +117,6 @@ export function createSyncService(w: SyncWiring, opts: { allowFlood?: boolean } 
           venmoDirectOwner: config.VENMO_DIRECT_OWNER,
         },
       },
-      autoTrashIgnored: config.AUTO_TRASH_IGNORED,
       ...(opts.allowFlood === true ? { allowFlood: true } : {}),
     },
   );

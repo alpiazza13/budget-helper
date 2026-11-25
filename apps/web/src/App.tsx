@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Navigate, Route, Routes } from 'react-router';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { toast } from 'sonner';
 import { describeError } from './api/messages';
 import { useMe, useSignOut, type Me } from './api/queries';
@@ -14,7 +14,12 @@ import {
 } from './components/ui/dialog';
 import { LoginPage } from './features/auth/LoginPage';
 import { MeContext } from './features/auth/me-context';
+import { Badge } from './components/ui/badge';
+import { AttentionPage, useAttentionCount } from './features/attention/AttentionPage';
+import { HistoryPage } from './features/history/HistoryPage';
 import { InboxPage } from './features/inbox/InboxPage';
+import { RulesPage } from './features/rules/RulesPage';
+import { cn } from './lib/utils';
 import { UnsavedEditsContext, useHasUnsavedEdits } from './features/suggestion-editor/unsaved-edits';
 import { SyncChip } from './features/sync/SyncChip';
 
@@ -42,6 +47,12 @@ export function App() {
           <Routes>
             <Route path="/" element={<InboxPage />} />
             <Route path="/suggestions/:id" element={<InboxPage />} />
+            <Route path="/attention" element={<AttentionPage />} />
+            <Route path="/attention/emails/:messageId" element={<AttentionPage />} />
+            <Route path="/history" element={<HistoryPage />} />
+            <Route path="/history/emails/:messageId" element={<HistoryPage />} />
+            <Route path="/history/:id" element={<HistoryPage />} />
+            <Route path="/rules" element={<RulesPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Shell>
@@ -50,7 +61,42 @@ export function App() {
   );
 }
 
+const NAV = [
+  { to: '/', label: 'Inbox', match: (p: string) => p === '/' || p.startsWith('/suggestions/') },
+  { to: '/attention', label: 'Needs attention', match: (p: string) => p.startsWith('/attention') },
+  { to: '/history', label: 'History', match: (p: string) => p.startsWith('/history') },
+  { to: '/rules', label: 'Rules', match: (p: string) => p.startsWith('/rules') },
+] as const;
+
+function Nav() {
+  const { pathname } = useLocation();
+  const attention = useAttentionCount();
+  return (
+    <nav aria-label="Screens" className="flex items-center gap-1">
+      {NAV.map((n) => (
+        <Link
+          key={n.to}
+          to={n.to}
+          aria-current={n.match(pathname) ? 'page' : undefined}
+          className={cn(
+            'rounded-md px-2 py-1 text-sm',
+            n.match(pathname) ? 'bg-accent font-medium' : 'text-muted-foreground hover:bg-accent',
+          )}
+        >
+          {n.label}
+          {n.to === '/attention' && attention !== undefined ? (
+            <Badge variant="warning" className="ml-1" aria-label={`${attention} waiting`}>
+              {attention}
+            </Badge>
+          ) : null}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
 function Shell({ me, children }: { me: Me; children: ReactNode }) {
+  const location = useLocation();
   const signOut = useSignOut();
   const hasUnsavedEdits = useHasUnsavedEdits();
   const [confirming, setConfirming] = useState(false);
@@ -62,6 +108,7 @@ function Shell({ me, children }: { me: Me; children: ReactNode }) {
     <div className="flex h-screen flex-col">
       <header className="flex items-center gap-3 border-b px-4 py-2">
         <h1 className="font-semibold">Budget Helper</h1>
+        <Nav />
         <div className="ml-auto flex items-center gap-3">
           <SyncChip />
           <span className="text-muted-foreground hidden text-sm lg:inline">{me.email}</span>
@@ -85,7 +132,9 @@ function Shell({ me, children }: { me: Me; children: ReactNode }) {
           <DialogHeader>
             <DialogTitle>Sign out and discard your changes?</DialogTitle>
             <DialogDescription>
-              The open suggestion has edits that aren’t saved. Save changes keeps them without publishing.
+              {location.pathname.startsWith('/rules')
+                ? 'The rules have edits that aren’t saved.'
+                : 'The open suggestion has edits that aren’t saved. Save changes keeps them without publishing.'}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

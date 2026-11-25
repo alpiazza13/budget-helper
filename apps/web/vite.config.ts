@@ -12,7 +12,8 @@ export default defineConfig({
     port: 5173,
     // The OAuth redirect URI names this port: never silently move to another one.
     strictPort: true,
-    proxy: { '/api': { target: 'http://127.0.0.1:8787' } },
+    // `pnpm e2e` points this at the e2e API (8788) and runs Vite on 5174 (apps/web/e2e/playwright.config.ts).
+    proxy: { '/api': { target: process.env['API_PROXY_TARGET'] ?? 'http://127.0.0.1:8787' } },
   },
   // `tsc -b` writes type-checked output to dist/; the site itself goes to dist/site (deployed in Stage 9).
   // One bundle (~600 kB, ~185 kB gzipped) is fine for a private app behind a login; no code splitting yet.

@@ -96,7 +96,7 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 | `pnpm build` / `pnpm format`                              | `tsc -b` all packages, then the site (`pnpm build:web` → `apps/web/dist/site`) / Prettier write (Markdown by hand)     |
 | `pnpm config:check [--env <file>]`                        | report which config keys are set / missing / invalid, without printing values. Run this first for any config problem   |
 | `pnpm hooks:install`                                      | install the lefthook git hooks                                                                                          |
-| `pnpm e2e`                                                | Playwright against the local stack with fake Google/Bedrock adapters                                                    |
+| `pnpm e2e` / `pnpm e2e:install`                           | Playwright e2e against the e2e API (in-memory fakes, no `.env`; see [End-to-end tests](#end-to-end-tests)) / download its Chromium once |
 | `pnpm db:create-tables`                                   | create DynamoDB Local tables from the shared definitions (existing tables are left alone; localhost only)              |
 | `pnpm db:reset --yes`                                     | drop + recreate local tables (destroys local data; localhost only)                                                     |
 | `pnpm migrate [--dry-run]`                                | run pending data migrations (`scripts/migrations/`, ADR-0015)                                                           |
@@ -116,7 +116,7 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 | `pnpm eval [--fake] [--show] [--only enrich\|fallback]`   | run the Bedrock suggester over the eval cases and report agreement per field (a few cents; `--fake` is free)            |
 | `pnpm secrets:gitleaks`                                   | regenerate private gitleaks rules after changing `.env`                                                                 |
 
-`rules:*` and `eval` exist since Stage 5b (see [Sync](#sync-budget-inbox--local-suggestions)); `dev:api` and `gen:openapi` since Stage 6a; `dev`, `dev:web` and `build:web` since 7a; `e2e` arrives with 7b. For the data commands (`db:*`, `migrate`, `users:*`, `meta:unlock`) and how tests use DynamoDB Local, see [Local database](#local-database).
+`rules:*` and `eval` exist since Stage 5b (see [Sync](#sync-budget-inbox--local-suggestions)); `dev:api` and `gen:openapi` since Stage 6a; `dev`, `dev:web` and `build:web` since 7a; `e2e` and `e2e:install` since 7b. For the data commands (`db:*`, `migrate`, `users:*`, `meta:unlock`) and how tests use DynamoDB Local, see [Local database](#local-database).
 
 ## Live Google tests
 `LIVE_TESTS=1 pnpm test:live` (or `LIVE_TESTS=1` in `.env`) runs `packages/*/src/**/*.live.test.ts` against the real APIs, using the repo's `.env` only (there's no `--env`, and apart from `LIVE_TESTS` itself, variables exported in your shell are ignored). It takes about 10 s. Run it after changing a Google adapter, after Google setup (SETUP §2), or when you suspect Google changed something.
@@ -126,6 +126,15 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 - **Gmail**: read-only against the budget inbox (history, the fallback query, decoding the newest few messages from the known alert senders or you, Trash included). Nothing is trashed: trashing is forced off.
 - Output shows pass/fail only: no email content, sheet values or tab titles.
 - Needs `GMAIL_*`, `INGEST_SENDERS` and `SELF_EMAILS` (to find alerts to decode), `BUDGET_SPREADSHEET_ID`, `TAB_*_TITLE` and the service-account key file (`pnpm config:check`).
+
+## End-to-end tests
+`pnpm e2e` drives a real Chromium through the web app ([ADR-0022](adr/0022-e2e-against-in-memory-api.md)). It starts two servers itself and stops them afterwards:
+- the **e2e API** (`apps/api/src/e2e/server.ts`, http://127.0.0.1:8788): the real `createApp` (routes, sessions, CSRF, permissions, publishing) over in-memory fakes with a synthetic seed (`apps/api/src/e2e/seed.ts`: 4 pending suggestions, 3 Spending rows, an unrecognized and an ignored email, rules v1, users `owner@example.com` with admin and `reader@example.com` with read). No `.env`, Google, Bedrock, DynamoDB or Docker is involved, and nothing it does reaches your dev sheet or inbox.
+- **Vite** on http://localhost:5174, passing `/api` to 8788 (`API_PROXY_TARGET`), so it runs alongside `pnpm dev` on 5173.
+
+The specs (`apps/web/e2e/*.e2e.ts`) reset the API before each test (`POST /__e2e/reset`, on the API's port only), sign in with `POST /api/auth/test-login` (`NODE_ENV=test` only) and check the fake sheet (`GET /__e2e/sheet`). They cover sign-in, approve, edit then approve, reject, reimbursement, the email viewer (sandbox, no remote loads, inert links), Needs attention with Dismiss, and the rules editor for an admin and a reader. About 10 s; one worker.
+
+First time (and after `@playwright/test` is upgraded): `pnpm e2e:install` downloads its Chromium (~100 MB, into `~/Library/Caches/ms-playwright`). If 8788 or 5174 is already serving from an earlier run, it is reused locally (never in CI). A failure leaves a screenshot and a trace under `.data/e2e/results/` (`pnpm --filter @budget-helper/web exec playwright show-trace <trace.zip>`). CI runs it as its own job.
 
 ## Git hooks and secret scanning
 - **pre-commit**: gitleaks scans the staged changes, then `pnpm typecheck` runs (incremental, about a second; it checks the whole working tree, so unstaged type errors also block the commit), then lint-staged runs Prettier on staged files. Lint and tests stay in CI and the `pnpm typecheck && pnpm lint && pnpm test` gate.
@@ -165,6 +174,10 @@ Sign in at http://localhost:5173 (above). The app is built for a laptop window: 
 - **Reject** asks for an optional note. With `GMAIL_TRASH_ENABLED=false` the API logs `email.would_trash` instead of trashing (approving logs it too, once every suggestion of the email is resolved).
 - **Reimbursements**: pick the original row from the ranked candidates (or type its row number), then approve. If the original purchase is still pending in the inbox, approve it first and click **Refresh**.
 - **Needs a retry** (above the inbox): a failed publish, or a publish that stopped (crash) more than 2 minutes ago, with **Retry**.
+- **Show email** (in the open suggestion) shows the source email: HTML (sandboxed; remote images don't load and links do nothing; the address shows when you hover), Text, Headers.
+- **Needs attention** (nav, with a count): emails the app couldn't turn into a suggestion, **Not recognized** and **Ignored by the app** (Venmo requests, statements), plus the retry list. Every email waits here until you **Dismiss** it (it moves to Gmail's Trash; locally only `email.would_trash` is logged). For one that belongs in the budget, type the row into the sheet, then dismiss it.
+- **History**: published and rejected suggestions (read-only, with who did what and what changed) and dismissed emails.
+- **Rules**: the parsing rules and every version. Admins can edit and save a new version (`pnpm users:add <email> --perms read,write,admin`).
 - **Sync now** in the header starts a run (refused within 5 minutes of the last one; the toast says how long to wait).
 
 ### Through the API directly

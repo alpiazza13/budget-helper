@@ -45,7 +45,6 @@ const settings: SyncSettings = {
       venmoDirectOwner: 'partner',
     },
   },
-  autoTrashIgnored: false,
 };
 
 /** 2026-11-20 15:00 New York. */
@@ -526,13 +525,19 @@ describe('SyncService.run', () => {
     expect(summary).toMatchObject({ skipped: 2, stored: 0, cursorAdvanced: true });
   });
 
-  it('auto-trashes ignored emails when AUTO_TRASH_IGNORED is on', async () => {
+  it('never trashes an ignored or unparsed email: the owner dismisses it (Stage 7b)', async () => {
     mail.trashEnabled = true;
-    listing([venmoDirect('r', 'Pal Person requests $5.00', NOON_NY)]);
-    const summary = await service({ autoTrashIgnored: true }).run();
-    expect(summary).toMatchObject({ ignored: 1, trashed: 1 });
-    expect(mail.trashed).toEqual(['r']);
-    expect(emails.items.get('r')?.trashedAt).toBe(clock.now().toISOString());
+    listing([
+      venmoDirect('r', 'Pal Person requests $5.00', NOON_NY),
+      { id: 'u', internalDate: NOON_NY, from: 'someone@shop.example', subject: 'Your receipt', text: 'thanks' },
+    ]);
+    const summary = await service().run();
+    expect(summary).toMatchObject({ ignored: 1, unparsed: 1, trashed: 0, wouldTrash: 0 });
+    expect(mail.trashed).toEqual([]);
+    expect(emails.items.get('r')).toMatchObject({ disposition: 'ignored' });
+    expect(emails.items.get('r')?.trashedAt).toBeUndefined();
+    expect(emails.items.get('u')).toMatchObject({ disposition: 'unparsed' });
+    expect(emails.items.get('u')?.trashedAt).toBeUndefined();
   });
 
   it('makes a calcio suggestion flagged for review', async () => {
