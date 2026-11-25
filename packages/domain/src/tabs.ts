@@ -59,14 +59,28 @@ export type SheetCell = string | number;
 /** Values for columns A–F, in order. */
 export type SheetValues = [SheetCell, SheetCell, SheetCell, SheetCell, SheetCell, SheetCell];
 
+/** A formula (`=`, `+`, `-`, `@`), a leading apostrophe Sheets would eat, or an error value (`#N/A`). */
+const FORCE_TEXT_START = /^[=+\-@'#]/;
+/** Any Unicode number character: covers numbers, dates, times, percent and currency (`3/4`, `Mar 5`, `$5`, `１２`). */
+const HAS_NUMBER = /\p{N}/u;
+const BOOLEAN = /^(?:true|false)$/i;
+
 /**
  * Text for a cell written with `valueInputOption=USER_ENTERED`. Without protection Sheets would interpret
- * text: `=...` as a formula (formula injection from an email's merchant name), `3/4` or `Mar 5` as a date,
- * `1-1` or `12%` as a number. A leading apostrophe forces plain text and isn't part of the cell's value.
+ * some text: `=...` as a formula (formula injection from an email's merchant name), `3/4` or `Mar 5` as a date,
+ * `1-1` or `12%` as a number, `#N/A` as an error, `TRUE` as a boolean. Such text gets a leading apostrophe,
+ * which forces plain text and isn't part of the cell's value.
+ *
+ * Everything else is written as is, because the apostrophe leaves a hidden "forced text" marker that a Table
+ * dropdown column (Category, Method) doesn't accept as a choice, so the row would lose its chip. Plain words,
+ * `$x`, `%`, `Jan`, `noon` stay text in Sheets without it. Triggers are checked after leading whitespace.
  * Empty stays empty so the cell is blank. Exported for single-cell writes (the Sheets adapter's `writeCell`).
  */
 export function textCell(value: string): string {
-  return value === '' ? '' : `'${value}`;
+  if (value === '') return '';
+  const start = value.trimStart();
+  const needsQuote = FORCE_TEXT_START.test(start) || HAS_NUMBER.test(start) || BOOLEAN.test(start.trimEnd());
+  return needsQuote ? `'${value}` : value;
 }
 
 /**

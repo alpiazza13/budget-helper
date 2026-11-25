@@ -263,7 +263,7 @@ describe('SheetsAdapter', () => {
       expect(put?.body).toEqual({
         range: "'Spending'!A42:F42",
         majorDimension: 'ROWS',
-        values: [['11/20/2026', '\'=HYPERLINK("x")', "'Restaurants", "'Credit Card", 12.5, "'3/4"]],
+        values: [['11/20/2026', '\'=HYPERLINK("x")', 'Restaurants', 'Credit Card', 12.5, "'3/4"]],
       });
       // The header matched once; the next write doesn't re-read it.
       await sheets.writeRow('spending', 43, row);
@@ -365,17 +365,20 @@ describe('SheetsAdapter', () => {
 
   describe('writeCell', () => {
     it('writes one number or plain-text cell after the header check', async () => {
-      const { sheets, calls, pending } = adapter([header(), updated(1), updated(1)]);
+      const { sheets, calls, pending } = adapter([header(), updated(1), updated(1), updated(1)]);
       await sheets.writeCell('spending', 7, 'E', 21.25);
       await sheets.writeCell('spending', 7, 'B', '=1+1');
+      await sheets.writeCell('spending', 7, 'D', 'Venmo');
       expect(target(calls[0])).toBe("/v4/spreadsheets/SHEET/values/'Spending'!A1:F1");
       expect(pending).toEqual([]);
       const puts = calls.filter((c) => c.method === 'PUT');
       expect(puts.map(target)).toEqual([
         "/v4/spreadsheets/SHEET/values/'Spending'!E7",
         "/v4/spreadsheets/SHEET/values/'Spending'!B7",
+        "/v4/spreadsheets/SHEET/values/'Spending'!D7",
       ]);
-      expect(puts.map((c) => (c.body as { values: unknown }).values)).toEqual([[[21.25]], [["'=1+1"]]]);
+      // A formula is forced to text; a plain word is written as is (no marker, so a dropdown takes it).
+      expect(puts.map((c) => (c.body as { values: unknown }).values)).toEqual([[[21.25]], [["'=1+1"]], [['Venmo']]]);
     });
 
     it('refuses to write when the header does not match', async () => {
