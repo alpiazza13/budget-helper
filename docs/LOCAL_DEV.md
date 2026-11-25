@@ -102,7 +102,7 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 | `pnpm migrate [--dry-run]`                                | run pending data migrations (`scripts/migrations/`, ADR-0015)                                                           |
 | `pnpm users:add <email> --perms read,write[,admin]`       | allowlist a user, or change an existing user's permissions                                                              |
 | `pnpm users:list` / `pnpm users:remove <email>`           | show / revoke the allowlist                                                                                             |
-| `pnpm meta:unlock <name>`                                 | force-release a stuck lease (`sync`, `migrate`, `sheet:<tab>`, `publish:<suggestion id>`)                               |
+| `pnpm meta:unlock <name>`                                 | force-release a stuck lease (`sync`, `migrate`, `sheet:<tab>`, `publish:<suggestion id in lowercase>`)                  |
 | `pnpm rules:set <file>` / `pnpm rules:show [--text]`      | store a new parsing-rules version from a file (e.g. `./my-rules.md`) / show the active one (`--text` prints it)         |
 | `pnpm sync` / `pnpm sync:watch`                           | one sync run / every 15 min (see [Sync](#sync-budget-inbox--local-suggestions))                                         |
 | `pnpm sync:init --from-now` / `--since YYYY-MM-DD`        | set where sync starts: "now" (skip existing mail) or a New York date; `--force` replaces an existing cursor             |
@@ -154,7 +154,18 @@ Swagger UI is at http://localhost:8787/api/docs (`NODE_ENV=development` only; si
 Signing out: `POST /api/auth/logout` with the header `X-Requested-With: budget-helper` (every non-GET request needs it: CSRF). Sessions last 12 h. With `NODE_ENV=test` only, `POST /api/auth/test-login {"email": …}` signs in an allowlisted user without Google (for e2e tests); the Lambda runs only with `NODE_ENV=production`.
 
 ## Reviewing through the API (until the web app, Stage 7a)
-`pnpm dev:api` now needs what sync needs too (Gmail, Sheets, identity, `SUGGESTER`; `pnpm config:check`), because the API trashes mail, writes the **dev sheet** and runs "Sync now" in its own process. Its startup line says whether trash is enabled. Sign in as above, then copy the `__Host-session` cookie's value from the browser (devtools → Application/Storage → Cookies → `http://localhost:8787`; it's a credential for 12 h: don't paste it anywhere else) and use curl. Every non-GET request needs the CSRF header.
+`pnpm dev:api` now needs what sync needs too (Gmail, Sheets, identity, `SUGGESTER`; `pnpm config:check`), because the API trashes mail, writes the **dev sheet** and runs "Sync now" in its own process. Its startup line says whether trash is enabled.
+
+**In the browser** (simplest): sign in as above. GETs work in the address bar, e.g. http://localhost:8787/api/suggestions. For POSTs, open http://localhost:8787/api/me (not the placeholder page at `/`: its Content Security Policy blocks every request from it), open the devtools console and run:
+```js
+const post = (path, body = {}) =>
+  fetch(path, { method: 'POST', headers: { 'X-Requested-With': 'budget-helper', 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    .then(async (r) => console.log(r.status, await r.json()));
+post('/api/suggestions/<id>/approve', { version: 0 });
+```
+The browser sends the session cookie itself.
+
+**With curl**: sign in as above, then copy the `__Host-session` cookie's value from the browser (devtools → Application/Storage → Cookies → `http://localhost:8787`; it's a credential for 12 h: don't paste it anywhere else) and use curl. Every non-GET request needs the CSRF header.
 ```bash
 read -rs 'V?session cookie value: '; S="__Host-session=$V"; unset V   # zsh; paste, Enter (kept out of shell history)
 H=(-b "$S" -H 'X-Requested-With: budget-helper' -H 'content-type: application/json')

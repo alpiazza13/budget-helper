@@ -67,7 +67,11 @@ export const PUBLISH_LOCK_TTL_MS = 2 * 60_000;
 /** Rows read per request when an adjust scans the whole tab for its moved row. */
 const SCAN_CHUNK = 2000;
 
-export const publishLockName = (id: string) => `publish:${id}`;
+/**
+ * Lock names are lowercase (`DynamoLeaseLock` refuses anything else); suggestion IDs are uppercase ULIDs, which are
+ * case-insensitive, so the lowercased ID still names exactly one suggestion.
+ */
+export const publishLockName = (id: string) => `publish:${id.toLowerCase()}`;
 export const sheetLockName = (tab: TabKey) => `sheet:${tab}`;
 
 export interface PublishDeps {

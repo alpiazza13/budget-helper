@@ -1,6 +1,8 @@
 // Integration tests against DynamoDB Local (see testing.ts for skip/required behavior).
+import { SYNC_LOCK, publishLockName, sheetLockName } from '@budget-helper/app-services';
+import { TabKey } from '@budget-helper/contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DynamoLeaseLock } from './lease-lock.js';
+import { DynamoLeaseLock, LockName } from './lease-lock.js';
 import { createTestTables, localDynamoAvailable, type TestTables } from './testing.js';
 
 const available = await localDynamoAvailable();
@@ -84,5 +86,12 @@ describe.skipIf(!available)('DynamoLeaseLock (DynamoDB Local)', () => {
     const lock = lockWith(manualClock());
     await expect(lock.acquire('Bad Name', 1000)).rejects.toThrow();
     await expect(lock.acquire('ok', 0)).rejects.toThrow(RangeError);
+  });
+
+  it('accepts every lock name the services build (a publish lock names an uppercase ULID)', async () => {
+    const names = [SYNC_LOCK, publishLockName('01M88CB3C0W7DYY1RMXHGPFZHT'), ...TabKey.options.map(sheetLockName)];
+    for (const name of names) expect({ name, valid: LockName.safeParse(name).success }).toEqual({ name, valid: true });
+    const lease = await lockWith(manualClock()).acquire(publishLockName('01M88CB3C0W7DYY1RMXHGPFZHT'), 1000);
+    expect(lease).toBeDefined();
   });
 });

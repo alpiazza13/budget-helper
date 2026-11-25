@@ -363,6 +363,8 @@ export class FakeLock implements LockPort {
   constructor(private readonly clock: Clock) {}
 
   acquire(name: string, ttlMs: number) {
+    // The same rule as DynamoLeaseLock's LockName, so a name the real lock refuses fails in tests too.
+    if (!/^[a-z0-9][a-z0-9:_-]{0,99}$/.test(name)) return Promise.reject(new Error(`invalid lock name: ${name}`));
     const cur = this.held.get(name);
     if (cur && cur.expiresAt > this.clock.now().getTime()) return Promise.resolve(undefined);
     const lease = { name, owner: `o${++this.n}`, expiresAt: this.clock.now().getTime() + ttlMs };
