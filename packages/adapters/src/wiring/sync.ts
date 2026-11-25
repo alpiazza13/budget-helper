@@ -12,7 +12,8 @@ import { BedrockSuggester, createBedrockClient } from '../bedrock/bedrock-sugges
 import type { DataConfig, SheetsConfig, SyncConfig } from '../config.js';
 import { createGmailAdapter, type GmailAdapter } from '../google/gmail-adapter.js';
 import { readServiceAccountKeyFile } from '../google/service-account.js';
-import { SheetsAdapter, createSheetsAdapter, createSheetsClient } from '../google/sheets-adapter.js';
+import type { GoogleClientOptions } from '../google/errors.js';
+import { SheetsAdapter, createSheetsAdapter, createSheetsClient, tabTitlesOf } from '../google/sheets-adapter.js';
 import { systemClock } from '../ids.js';
 import { createBlobStore, type Repos } from '../persistence.js';
 import { FakeSuggester } from '../suggester/fake-suggester.js';
@@ -59,13 +60,14 @@ export function createSheetsFor(config: SheetsConfig, baseDir: string): SheetsAd
  * (so its access token is reused), while each call gets a new adapter with its own header-check cache (DESIGN §10).
  * For the API, which needs a fresh adapter per request.
  */
-export function sheetsAdapterFactory(config: SheetsConfig, baseDir: string): () => SheetsAdapter {
-  const client = createSheetsClient(readServiceAccountKeyFile(under(baseDir, config.GOOGLE_SERVICE_ACCOUNT_KEY_FILE)));
-  const titles = {
-    spending: config.TAB_SPENDING_TITLE,
-    partner_spending: config.TAB_PARTNER_SPENDING_TITLE,
-    calcio: config.TAB_CALCIO_TITLE,
-  };
+export function sheetsAdapterFactory(
+  config: SheetsConfig,
+  baseDir: string,
+  opts: GoogleClientOptions = {},
+): () => SheetsAdapter {
+  const key = readServiceAccountKeyFile(under(baseDir, config.GOOGLE_SERVICE_ACCOUNT_KEY_FILE));
+  const client = createSheetsClient(key, opts);
+  const titles = tabTitlesOf(config);
   return () => new SheetsAdapter({ client, spreadsheetId: config.BUDGET_SPREADSHEET_ID, titles });
 }
 

@@ -298,16 +298,21 @@ export function createSheetsClient(key: ServiceAccountKey, opts: GoogleClientOpt
   return sheets({ version: 'v4', auth, ...clientOptions(opts) });
 }
 
+/** Tab key → configured tab title. */
+export function tabTitlesOf(config: SheetsConfig): Readonly<Record<TabKey, string>> {
+  return {
+    spending: config.TAB_SPENDING_TITLE,
+    partner_spending: config.TAB_PARTNER_SPENDING_TITLE,
+    calcio: config.TAB_CALCIO_TITLE,
+  };
+}
+
 /** The Sheets adapter for `BUDGET_SPREADSHEET_ID`, from config (reads the key file). */
 export function createSheetsAdapter(config: SheetsConfig, opts: GoogleClientOptions = {}): SheetsAdapter {
   const key = readServiceAccountKeyFile(config.GOOGLE_SERVICE_ACCOUNT_KEY_FILE);
   return new SheetsAdapter({
     client: createSheetsClient(key, opts),
     spreadsheetId: config.BUDGET_SPREADSHEET_ID,
-    titles: {
-      spending: config.TAB_SPENDING_TITLE,
-      partner_spending: config.TAB_PARTNER_SPENDING_TITLE,
-      calcio: config.TAB_CALCIO_TITLE,
-    },
+    titles: tabTitlesOf(config),
   });
 }
