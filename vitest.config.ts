@@ -19,11 +19,18 @@ const HOST_TIME_ZONES: Partial<Record<string, string[]>> = {
   'packages/domain': ['Pacific/Kiritimati', 'Australia/Lord_Howe'],
 };
 
+// The web app's tests render React components in a simulated browser (jsdom), with the fake API (MSW) set up once.
+const BROWSER_PROJECTS: Partial<Record<string, { environment: string; setupFiles: string[] }>> = {
+  'apps/web': { environment: 'jsdom', setupFiles: ['./src/test/setup.ts'] },
+};
+
 export default defineConfig({
   test: {
     globalSetup: ['./scripts/vitest-global-setup.ts'],
     projects: [...dirs('packages'), ...dirs('apps'), 'infra', 'scripts'].flatMap((root) => {
       const zones = HOST_TIME_ZONES[root];
+      const browser = BROWSER_PROJECTS[root];
+      if (browser) return [{ extends: true, test: { ...base, ...browser, root, name: root } }];
       if (!zones) return [{ extends: true, test: { ...base, root, name: root } }];
       return zones.map((TZ) => ({ extends: true, test: { ...base, root, name: `${root} (TZ=${TZ})`, env: { TZ } } }));
     }),

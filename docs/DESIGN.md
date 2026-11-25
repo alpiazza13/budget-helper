@@ -30,7 +30,7 @@ Purchases and payments generate notification emails (card alerts, Venmo, etc.) t
 - Fully automatic publishing without human approval.
 - Multi-budget / multi-tenant support. Other users only ever see *this* budget, if allowlisted.
 - Real-time push from Gmail (polling is enough; see [ADR-0005](adr/0005-poll-gmail-history.md)).
-- Mobile app. The web UI should be usable on a phone browser, but no native app.
+- Mobile app, or a phone-first design. The web UI is built for a laptop browser (Chrome) and still works in a narrow window (owner decision D1, Stage 7a); no native app.
 
 ## 3. Requirements
 
@@ -284,4 +284,4 @@ pending ──approve──▶ publishing ──ok──▶ published
 ## 16. Decisions
 
 See [docs/adr](adr/). Summary:
-0002 serverless (no containers in prod) · 0003 DynamoDB · 0004 Zod + OpenAPI with Hono · 0005 poll Gmail history · 0006 deterministic parsers, then the AI · 0007 tab schemas in code · 0008 Google OIDC + allowlist + session cookie · 0009 private values outside git · 0010 message is the unit of processing · 0011 Vite SPA, not Next.js · 0012 Docker only for local dependencies · 0013 toolchain (Node 24, pnpm 12, TypeScript 6, lefthook, pinned gitleaks) · 0014 decoded, scrubbed parser fixtures · 0015 strict schema versions, upgraded by migrations · 0016 official Google clients behind a value-free error wrapper, raw Gmail messages decoded like the fixtures · 0017 appending to a full tab adds blank rows at the bottom first · 0018 store every budget-inbox email, not only allowlisted senders · 0019 Claude on Bedrock through Anthropic's Bedrock SDK, with structured outputs · 0020 publish inside the approve request; a crash is resumed by retry.
+0002 serverless (no containers in prod) · 0003 DynamoDB · 0004 Zod + OpenAPI with Hono · 0005 poll Gmail history · 0006 deterministic parsers, then the AI · 0007 tab schemas in code · 0008 Google OIDC + allowlist + session cookie · 0009 private values outside git · 0010 message is the unit of processing · 0011 Vite SPA, not Next.js · 0012 Docker only for local dependencies · 0013 toolchain (Node 24, pnpm 12, TypeScript 6, lefthook, pinned gitleaks) · 0014 decoded, scrubbed parser fixtures · 0015 strict schema versions, upgraded by migrations · 0016 official Google clients behind a value-free error wrapper, raw Gmail messages decoded like the fixtures · 0017 appending to a full tab adds blank rows at the bottom first · 0018 store every budget-inbox email, not only allowlisted senders · 0019 Claude on Bedrock through Anthropic's Bedrock SDK, with structured outputs · 0020 publish inside the approve request; a crash is resumed by retry · 0021 shadcn/ui + Tailwind for the web app's components.

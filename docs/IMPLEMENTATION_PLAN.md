@@ -157,13 +157,39 @@ Two PRs: a usable review loop first, then everything else.
 - Optimistic updates with rollback on `version_conflict`.
 - RTL + MSW tests.
 
-**Done when**: locally, you can sign in and approve, edit-then-approve and reject suggestions from a phone-sized browser window.
+**Done when**: locally, in laptop Chrome, you can sign in and approve, edit-then-approve and reject suggestions; in a narrow window the same flows still work (owner decision D1: laptop first, phone as a fallback).
+
+*Built; notes for later stages:* Owner decisions: laptop first, two panes from 768 px, one screen at a time below (D1); shadcn/ui + Tailwind on Radix, components copied in by hand to keep pins ([ADR-0021](adr/0021-shadcn-ui-tailwind.md), D2); buttons for every action and no keyboard shortcuts (moved to Stage 10), no confirmation on Approve, Reject asks for an optional note (D3); Category and Method are **strict picks** from `GET /meta/tabs` (a value not in the list must be replaced before approving). Additions: a "Needs a retry" strip above the inbox (`publish_failed` + Retry, a crashed `publishing` + Retry after 2 minutes), since "Needs attention" is 7b; "Add row" for a suggestion with no operations (unknown card, fallback draft); Save changes without approving; asking before unsaved edits are lost (in-app "Discard your changes?" via `useBlocker`, so `main.tsx` uses a data router; the browser's prompt on reload/close; the in-app dialog isn't shown after Approve with changes or Reject, or while a write is in flight, but the browser's prompt still appears then; owner request from the walkthrough). Sign out with unsaved edits asks too ("Sign out and discard your changes?"; owner request): it doesn't navigate, so the editor reports its unsaved edits to the header through a small context. The editor never adds or removes operations otherwise, because edits keep each adjust's picked row by position (`withStoredRowRefs`), and pick-row is refused while the form has unsaved changes. The form is always editable for a pending suggestion (no separate Edit button). Responses are parsed with the contracts' zod schemas. `pnpm build` also builds the site (`apps/web/dist/site`).
+- Follow-up: reading the sheet's Category and Method dropdown lists is item 2 of [Fixes and enhancements before Stage 8](#fixes-and-enhancements-before-stage-8).
+- 7b: e2e runs against `pnpm dev:web` + `pnpm dev:api` (`NODE_ENV=test`, `POST /api/auth/test-login`); the email viewer goes in the open suggestion's pane (its `emails` already list the message IDs).
 
 ## Stage 7b — Remaining screens and e2e
 - Email viewer (sandboxed iframe + CSP, text, headers), Needs attention, History, Rules editor (admin).
 - Playwright e2e against the local stack with fakes (`pnpm e2e`).
 
 **Done when**: every screen in ARCHITECTURE §7 exists, and `pnpm e2e` passes (sign-in, approve, edit, reject, reimbursement).
+
+## Fixes and enhancements before Stage 8
+Found while verifying Stage 7a. Each is its own branch and PR from an up-to-date `main` (`fix-…` / `feature-…`, `/implement`), after the Stage 7a PR is merged, and done before the Stage 8 dogfooding week starts.
+
+1. **Bug: the app's Category and Method lose their dropdown chip** (`fix-sheet-text-quote`).
+   - *What happens:* text cells are written with a leading apostrophe (`textCell` in `packages/domain/src/tabs.ts`, DESIGN §10) so `USER_ENTERED` never turns email text into a formula or a date. Sheets hides the apostrophe in the cell but keeps it as a "forced text" marker: it shows in the formula bar (`'Venmo`), and the spending tabs' **Table** Dropdown columns (Category, Method) don't take such an entry as a dropdown choice, so the row has no chip color.
+   - *Why the tests didn't catch it:* the API reports the value without the apostrophe (`userEnteredValue`, `effectiveValue` and `formattedValue` are all plain), so the 6b live round trip passed.
+   - *Fix (owner decision: option A):* prefix the apostrophe only where Sheets would otherwise change the text. Checked on the value after `trimStart()` (rows are trimmed already, but `textCell` is exported), the triggers are:
+     - it starts with `=`, `+`, `-` or `@` (a formula);
+     - it starts with `'` (Sheets would eat the original apostrophe: `'Tis` must still become `''Tis`);
+     - it starts with `#` (`#N/A`, `#REF!`… become error values);
+     - it contains any Unicode number character (`\p{N}`, so `１２`, `٣` and `½` count as well as `0-9`), which covers numbers, dates, times, percent and currency (`1e5`, `5%`, `$5`, `3/4`, `Mar 5`, `1-1`, `3pm`);
+     - it is `TRUE` or `FALSE` (trimmed, any case).
+
+     Deliberately left unprefixed, because Sheets keeps them as text: plain words, `$x`, `%`, `Jan`, `noon`, `yes`. Don't widen the set without a reason. Everything else is written as is. One write per row, as now; formula, date and error protection unchanged with these triggers. Update DESIGN §10 and ARCHITECTURE §3.
+   - *Tests:* `textCell` cases: plain words unprefixed; each trigger prefixed, including `'Tis` → `''Tis`, `#N/A`, a full-width digit, ` true` and ` =1` with a leading space; empty stays empty. The live test also writes a plain word and an `=…` value. The marker isn't visible through the API, so confirm it on the dev sheet by eye: no `'` in the formula bar and the chip colored for a new row's Category and Method. Also check one full-width digit value, to see whether Sheets would have parsed it.
+   - *Open question:* do any dropdown options contain a digit? Under option A those keep the apostrophe and lose their chip. If some do, the cleaner rule is "a Category or Method that exactly matches one of the tab's dropdown options is never prefixed", which needs item 2's lists, so item 2 would land first.
+   - The rows already written keep their marker: re-pick their Category/Method from the dropdown (dev sheet only so far).
+2. **Enhancement: Category and Method lists from the sheet's dropdowns** (`feature-…-sheet-dropdowns`; owner request, Stage 7a).
+   - Today `GET /meta/tabs` (and the AI's category list, and the `new_category` warning) use the values found in the tab's last 500 rows, so an option you've never used doesn't appear in the editor.
+   - Both spending tabs are Sheets **Tables** whose Category and Method columns have column type `DROPDOWN` with a `ONE_OF_LIST` rule (found in Stage 7a: `spreadsheets.get` → `sheets.tables[].columnProperties[].dataValidationRule`; the cells themselves carry no data validation, and there's no conditional formatting). Read those lists, keep the 6 h Meta vocab cache, and fall back to the recent-rows values, never fail, if a tab has no such Table column or the column's rule is any other type (e.g. `ONE_OF_RANGE`, a list kept in another range).
+   - The editor's strict pick and `new_category` then match exactly what the sheet's dropdown accepts.
 
 ## Stage 8 — Local dogfooding and cut-over
 Mostly an operational checklist, not a PR. The only code is the optional `memory:backfill` (a small PR if wanted); `sync:init --from-now` lands in Stage 5a.
@@ -199,6 +225,7 @@ Two PRs: the infrastructure is reviewed (and diffed) before anything is deployed
 
 ## Stage 10 — v1.1 candidates (not committed)
 - Admin UI for users.
+- Inbox keyboard shortcuts (`a` approve, `e` edit, `r` reject, `j`/`k` move), if still wanted after using the buttons (owner decision, Stage 7a).
 - Gmail push (watch → Pub/Sub → endpoint) if polling latency ever matters.
 - Workload Identity Federation (AWS → GCP) instead of a service-account key.
 - Edit-rate metrics per field (how often the AI's description/category gets changed).

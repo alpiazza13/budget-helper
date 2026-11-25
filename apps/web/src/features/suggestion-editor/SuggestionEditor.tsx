@@ -1,0 +1,242 @@
+/**
+ * The open suggestion's form and actions (DESIGN §10).
+ * - pending: fields are editable. "Approve" publishes, sending the edited operations if anything changed
+ *   (edit-then-approve); "Save changes" stores them without publishing; "Reject" asks for an optional note.
+ * - publish_failed: fields are read-only; the row of an adjust not yet written can be picked again (the way out
+ *   of `row_moved`); "Retry" or "Reject".
+ * - publishing: "Retry" once the 2-minute lock has expired. published / rejected: read-only.
+ * Remounted (by `key`) whenever the stored version changes, so the form always starts from what the server has.
+ */
+import type { Suggestion } from '@budget-helper/contracts';
+import { useRef, useState } from 'react';
+import { describeError } from '../../api/messages';
+import { useApprove, useEdit, useReject, useRetry, useTabsMeta, useWriting } from '../../api/queries';
+import { Button } from '../../components/ui/button';
+import { useNow } from '../../lib/use-now';
+import { useCanWrite } from '../auth/me-context';
+import { CandidatePicker } from './CandidatePicker';
+import { checkForm, fromOperation, isDirty, newAppendDraft, type OpDraft } from './form-model';
+import { OperationFields } from './OperationFields';
+import { isStuckPublishing, maybeWrittenRows, writtenRows } from '../../lib/publish-result';
+import { RejectDialog } from './RejectDialog';
+import { UnsavedChangesGuard } from './UnsavedChangesGuard';
+import { useReportUnsavedEdits } from './unsaved-edits';
+
+interface Props {
+  suggestion: Suggestion;
+  /** Called after an approve that published, or a reject: the pane moves on to the next suggestion. */
+  onResolved: () => void;
+}
+
+export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
+  const tabs = useTabsMeta();
+  const canWrite = useCanWrite();
+  const now = useNow();
+  const [initial] = useState<OpDraft[]>(() => s.operations.map(fromOperation));
+  const [drafts, setDrafts] = useState<OpDraft[]>(initial);
+  const [rejecting, setRejecting] = useState(false);
+  const approve = useApprove(s.id);
+  const edit = useEdit(s.id);
+  const reject = useReject(s.id);
+  const retry = useRetry(s.id);
+
+  const pending = s.status === 'pending';
+  const failed = s.status === 'publish_failed';
+  const stuck = isStuckPublishing(s, now);
+  // Any write to this suggestion (incl. a pick-row, a Retry from the strip) blocks the others: they would race
+  // on the same version, and one could publish a row the user was in the middle of changing.
+  const busy = useWriting(s.id);
+  const dirty = isDirty(initial, drafts);
+  // For the header's Sign out: edits already being sent don't count as unsaved.
+  useReportUnsavedEdits(dirty && !busy);
+  const check = checkForm(drafts, tabs.data?.tabs);
+  // Never approve without the lists: the strict Category/Method check needs them.
+  const blockers = tabs.data
+    ? check.blockers
+    : [tabs.isError ? 'The category and method lists could not be loaded.' : 'Loading the category and method lists…'];
+
+  const opDone = (i: number) => {
+    const state = s.opStatus.find((o) => o.index === i)?.state;
+    return state === 'done' || state === 'writing';
+  };
+  const pickDisabledReason = (i: number): string | undefined => {
+    if (!canWrite) return 'You can view but not change suggestions.';
+    if (!pending && !failed) return 'This suggestion can no longer change.';
+    if (failed && opDone(i)) return 'Already written to the sheet.';
+    if (dirty) return 'Save or discard your changes before picking a row.';
+    return undefined;
+  };
+
+  // Moving on after a write that carried (or discarded) the edits isn't "leaving with unsaved changes".
+  const allowLeaving = useRef(false);
+  const leave = () => {
+    allowLeaving.current = true;
+    onResolved();
+  };
+
+  // Toasts come from the mutation hooks (they survive a remount); here only what this screen does next.
+  const onApprove = () => {
+    approve.mutate(
+      { version: s.version, ...(dirty && check.operations ? { operations: check.operations } : {}) },
+      {
+        onSuccess: (out) => {
+          if (out.status === 'published') leave();
+        },
+      },
+    );
+  };
+  const onSave = () => {
+    if (!check.operations) return;
+    edit.mutate({ version: s.version, operations: check.operations });
+  };
+  const onRetry = () => {
+    retry.mutate(
+      { version: s.version },
+      {
+        onSuccess: (out) => {
+          if (out.status === 'published') leave();
+        },
+      },
+    );
+  };
+  const onReject = (note: string) => {
+    reject.mutate(
+      { version: s.version, note },
+      {
+        onSuccess: () => {
+          setRejecting(false);
+          leave();
+        },
+        onError: () => {
+          setRejecting(false);
+        },
+      },
+    );
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      {drafts.length === 0 ? (
+        <div className="rounded-lg border border-dashed p-4 text-sm">
+          <p>
+            {s.draft
+              ? 'The AI could only fill part of this row. Complete it to approve.'
+              : 'Nothing was proposed (for example an unknown card). Add the row by hand, or reject.'}
+          </p>
+          {pending && canWrite ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="mt-3"
+              disabled={busy}
+              onClick={() => {
+                setDrafts([newAppendDraft(s.draft)]);
+              }}
+            >
+              Add row
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {drafts.map((d, i) => (
+        <div key={i}>
+          <OperationFields
+            index={i}
+            draft={d}
+            errors={check.errors[i] ?? {}}
+            tabs={tabs.data?.tabs}
+            disabled={!pending || !canWrite || busy}
+            onChange={(next) => {
+              setDrafts((all) => all.map((x, j) => (j === i ? next : x)));
+            }}
+          />
+          {d.type === 'adjust' && i < s.operations.length ? (
+            <CandidatePicker suggestion={s} opIndex={i} disabledReason={pickDisabledReason(i)} />
+          ) : null}
+        </div>
+      ))}
+
+      {pending && canWrite ? (
+        <div className="flex flex-col gap-2">
+          {blockers.length > 0 ? (
+            <ul className="text-muted-foreground text-xs" aria-label="Why it can't be approved yet">
+              {blockers.map((b) => (
+                <li key={b}>{b}</li>
+              ))}
+            </ul>
+          ) : null}
+          {tabs.isError ? (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-destructive">{describeError(tabs.error)}</span>
+              <Button size="sm" variant="outline" disabled={tabs.isFetching} onClick={() => void tabs.refetch()}>
+                Try again
+              </Button>
+            </div>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={busy || blockers.length > 0} onClick={onApprove}>
+              {approve.isPending ? 'Publishing…' : dirty ? 'Approve with changes' : 'Approve'}
+            </Button>
+            {dirty ? (
+              <>
+                <Button variant="outline" disabled={busy || check.operations === undefined} onClick={onSave}>
+                  Save changes
+                </Button>
+                <Button
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    setDrafts(initial);
+                  }}
+                >
+                  Discard changes
+                </Button>
+              </>
+            ) : null}
+            <Button
+              variant="outline"
+              className="text-destructive ml-auto"
+              disabled={busy}
+              onClick={() => {
+                setRejecting(true);
+              }}
+            >
+              Reject
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {(failed || stuck) && canWrite ? (
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={busy} onClick={onRetry}>
+            {retry.isPending ? 'Retrying…' : 'Retry'}
+          </Button>
+          {failed ? (
+            <Button
+              variant="outline"
+              className="text-destructive ml-auto"
+              disabled={busy}
+              onClick={() => {
+                setRejecting(true);
+              }}
+            >
+              Reject
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      <UnsavedChangesGuard dirty={dirty} writing={busy} allowLeaving={allowLeaving} />
+      <RejectDialog
+        open={rejecting}
+        onOpenChange={setRejecting}
+        onConfirm={onReject}
+        busy={busy}
+        written={failed ? writtenRows(s) : []}
+        maybeWritten={failed ? maybeWrittenRows(s) : []}
+      />
+    </div>
+  );
+}

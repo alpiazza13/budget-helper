@@ -7,7 +7,6 @@ import { dirname, resolve } from 'node:path';
 import { parseArgs, parseEnv } from 'node:util';
 import { serve } from '@hono/node-server';
 import { ConfigError, loadApiConfig } from '@budget-helper/adapters';
-import { PAGE_CSP, page } from './pages.js';
 import { wireApp } from './wiring.js';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..', '..');
@@ -34,24 +33,7 @@ try {
 // Relative paths in the env file (service-account key, blob dir) resolve against its directory, as for the CLIs.
 const { app, close } = wireApp(config, { baseDir: dirname(envPath) });
 
-// Until the web app exists (Stage 7a), the sign-in callback redirects to this placeholder. Local server only.
-if (config.NODE_ENV === 'development') {
-  app.get('/', (c) => {
-    c.header('Content-Security-Policy', PAGE_CSP);
-    return c.html(
-      page(
-        'Budget Helper API',
-        `<p>The web app isn't built yet (Stage 7a).</p>
-<ul>
-<li><a href="/api/auth/google/start">Sign in</a></li>
-<li><a href="/api/me">/api/me</a>: who you're signed in as</li>
-<li><a href="/api/docs">/api/docs</a>: Swagger UI</li>
-</ul>`,
-      ),
-    );
-  });
-}
-
+// The web app serves `/` (Vite on APP_BASE_URL, http://localhost:5173, which passes `/api` through to this server).
 const port = config.API_PORT;
 const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' }, (info) => {
   console.log(
