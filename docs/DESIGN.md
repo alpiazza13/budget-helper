@@ -217,8 +217,7 @@ pending ──approve──▶ publishing ──ok──▶ published
 
 - Trash **one message** (`users.messages.trash`) at a time, never the whole thread. Alerts with the same subject share a thread.
 - `suggested` emails: trash when every linked suggestion is `published` or `rejected`.
-- `ignored` emails (Venmo requests, statements): trash immediately if `AUTO_TRASH_IGNORED=true` (default `false` in v1, so behavior can be observed first).
-- `unparsed` emails with no suggestion (and `ignored` ones): trash when the user clicks "Dismiss" (`POST /emails/{id}/dismiss`, which records `dismissedAt` and `dismissedBy`).
+- **Every email is seen by the owner before it is trashed** (owner rule, Stage 7b): the app never decides by itself that an email is done. `unparsed` emails and `ignored` ones (Venmo requests, statements) are listed under "Needs attention" and trashed only when the user clicks "Dismiss" (`POST /emails/{id}/dismiss`, which records `dismissedAt` and `dismissedBy`). The former `AUTO_TRASH_IGNORED` option was removed for this reason; a leftover line in `.env` is reported as an unknown key and ignored.
 - Trashing after a publish or reject is best effort: a failure is logged, and the email is tried again when a sibling suggestion is resolved. A suggestion whose source email was never stored (sync gave up on it) is skipped.
 - Never permanently delete. The OAuth scope is `gmail.modify`, which can't permanently delete anyway.
 - `GMAIL_TRASH_ENABLED=false` in dev. The Gmail adapter then makes no request and reports `disabled`; the caller logs what it *would* have trashed (`would trash <messageId>`).
@@ -278,7 +277,7 @@ pending ──approve──▶ publishing ──ok──▶ published
 | Q3 | For the partner's reimbursement row, is Method `Venmo` and date = original row's date right? | Yes |
 | Q4 | Zelle notifications (forwarded): same as Venmo reimbursements? | v1: `unparsed` → manual |
 | Q5 | Card refunds/credits: negative row, or adjust the original? | v1: `needs_review` with a negative amount |
-| Q6 | Should rule-ignored emails be auto-trashed? | Off in v1; revisit after a week |
+| Q6 | Should rule-ignored emails be auto-trashed? | **No** (owner decision, Stage 7b): every email is seen in the app and dismissed by hand; `AUTO_TRASH_IGNORED` was removed |
 | Q7 | Period column rules (e.g. groceries → store name; subway → weekly range) | Written into the parsing rules text; learned from examples |
 
 ## 16. Decisions

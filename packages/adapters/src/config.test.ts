@@ -34,7 +34,6 @@ const validEnv = (): Record<string, string> => ({
   GMAIL_OAUTH_CLIENT_SECRET: 'gmail-secret-sentinel',
   GMAIL_REFRESH_TOKEN: 'refresh-token-sentinel',
   GMAIL_TRASH_ENABLED: 'false',
-  AUTO_TRASH_IGNORED: 'false',
   INGEST_SENDERS: 'alerts@example.com,venmo@example.com',
   CALCIO_SUBJECT_REGEX: '^\\s*calcio update\\s*$',
   GOOGLE_SERVICE_ACCOUNT_KEY_FILE: './secrets/sa.json',

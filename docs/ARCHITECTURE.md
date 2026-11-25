@@ -289,7 +289,7 @@ sequenceDiagram
     S->>AI: enrich / extract, or for unparsed mail (not account-security) the fallback on redacted text (validated with zod)
     S->>P: build draft; possible_duplicate vs pending appends + the tab's last 200 sheet rows
     S->>D: put blobs, Suggestion(pending) / link, then SourceEmail (last)
-    S->>G: trash if due (AUTO_TRASH_IGNORED, or linked only to resolved suggestions); disabled → log "would trash"
+    S->>G: trash a copy linked only to resolved suggestions (never ignored/unparsed mail); disabled → log "would trash"
   end
   S->>M: save new historyId, lastSuccessAt (only if every message was stored); release lock
 ```
