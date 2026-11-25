@@ -300,6 +300,77 @@ describe('edit then approve', () => {
   });
 });
 
+describe('unsaved changes', () => {
+  async function editPrice(user: ReturnType<typeof renderApp>['user']) {
+    const price = await screen.findByLabelText('Price');
+    await user.clear(price);
+    await user.type(price, '50');
+  }
+
+  it('asks before another card throws away unsaved edits: Keep editing stays, Discard changes goes', async () => {
+    serve([suggestion(), suggestion({ id: ID2 })]);
+    const { user, router } = renderApp(`/suggestions/${ID1}`);
+    await editPrice(user);
+    const list = screen.getByRole('region', { name: 'Pending suggestions' });
+    const other = within(list).getAllByRole('link')[1]!;
+
+    await user.click(other);
+    const dialog = await screen.findByRole('dialog', { name: 'Discard your changes?' });
+    expect(router.state.location.pathname).toBe(`/suggestions/${ID1}`);
+    await user.click(within(dialog).getByRole('button', { name: 'Keep editing' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Price')).toHaveValue('50');
+
+    await user.click(other);
+    await user.click(
+      within(await screen.findByRole('dialog', { name: 'Discard your changes?' })).getByRole('button', {
+        name: 'Discard changes',
+      }),
+    );
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/suggestions/${ID2}`);
+    });
+  });
+
+  it('doesn’t ask when nothing was edited', async () => {
+    serve([suggestion(), suggestion({ id: ID2 })]);
+    const { user, router } = renderApp(`/suggestions/${ID1}`);
+    await screen.findByLabelText('Price');
+    const list = screen.getByRole('region', { name: 'Pending suggestions' });
+    await user.click(within(list).getAllByRole('link')[1]!);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/suggestions/${ID2}`);
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('doesn’t ask when Approve with changes moves on (the edits went with it)', async () => {
+    serve([suggestion(), suggestion({ id: ID2 })]);
+    server.use(http.post('*/api/suggestions/:id/approve', () => HttpResponse.json(published(suggestion()))));
+    const { user, router } = renderApp(`/suggestions/${ID1}`);
+    await editPrice(user);
+    await user.click(screen.getByRole('button', { name: 'Approve with changes' }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/suggestions/${ID2}`);
+    });
+    expect(screen.queryByRole('dialog', { name: 'Discard your changes?' })).not.toBeInTheDocument();
+  });
+
+  it('has the browser ask before a reload or close, only while there are unsaved edits', async () => {
+    serve([suggestion()]);
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    await screen.findByLabelText('Price');
+    const clean = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(clean);
+    expect(clean.defaultPrevented).toBe(false);
+
+    await editPrice(user);
+    const dirty = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
+  });
+});
+
 describe('reject', () => {
   it('rejects with the note and moves on', async () => {
     const { bodies, record } = serve([suggestion(), suggestion({ id: ID2 })]);

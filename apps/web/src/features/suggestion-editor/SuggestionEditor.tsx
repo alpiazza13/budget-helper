@@ -8,7 +8,7 @@
  * Remounted (by `key`) whenever the stored version changes, so the form always starts from what the server has.
  */
 import type { Suggestion } from '@budget-helper/contracts';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { describeError } from '../../api/messages';
 import { useApprove, useEdit, useReject, useRetry, useTabsMeta, useWriting } from '../../api/queries';
 import { Button } from '../../components/ui/button';
@@ -19,6 +19,7 @@ import { checkForm, fromOperation, isDirty, newAppendDraft, type OpDraft } from 
 import { OperationFields } from './OperationFields';
 import { isStuckPublishing, maybeWrittenRows, writtenRows } from '../../lib/publish-result';
 import { RejectDialog } from './RejectDialog';
+import { UnsavedChangesGuard } from './UnsavedChangesGuard';
 
 interface Props {
   suggestion: Suggestion;
@@ -63,13 +64,20 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
     return undefined;
   };
 
+  // Moving on after a write that carried (or discarded) the edits isn't "leaving with unsaved changes".
+  const allowLeaving = useRef(false);
+  const leave = () => {
+    allowLeaving.current = true;
+    onResolved();
+  };
+
   // Toasts come from the mutation hooks (they survive a remount); here only what this screen does next.
   const onApprove = () => {
     approve.mutate(
       { version: s.version, ...(dirty && check.operations ? { operations: check.operations } : {}) },
       {
         onSuccess: (out) => {
-          if (out.status === 'published') onResolved();
+          if (out.status === 'published') leave();
         },
       },
     );
@@ -83,7 +91,7 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
       { version: s.version },
       {
         onSuccess: (out) => {
-          if (out.status === 'published') onResolved();
+          if (out.status === 'published') leave();
         },
       },
     );
@@ -94,7 +102,7 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
       {
         onSuccess: () => {
           setRejecting(false);
-          onResolved();
+          leave();
         },
         onError: () => {
           setRejecting(false);
@@ -217,6 +225,7 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
         </div>
       ) : null}
 
+      <UnsavedChangesGuard dirty={dirty} allowLeaving={allowLeaving} />
       <RejectDialog
         open={rejecting}
         onOpenChange={setRejecting}
