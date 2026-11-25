@@ -22,3 +22,6 @@ Budget data and raw emails are sensitive even read-only. Only the owner and expl
 
 ## Consequences
 Easy to add a person (`pnpm users:add`). Session secret rotation logs everyone out (acceptable).
+
+## Notes
+- 2026-11-24 (Stage 6a): "the attempt is logged" means the email address from the verified ID token is logged, on successful sign-ins (`auth.login.allowed`) as well as allowlist denials (`auth.login.denied`; an email Google hasn't verified is refused without logging it), as a deliberate exception to the no-addresses-in-logs rule (owner decision; CLAUDE.md rule 8, DESIGN §13). Also added: an OIDC `nonce`, and refusing accounts whose email Google hasn't verified. The session is stateless, so signing out clears the cookie but a copied token stays valid until it expires (12 h); removing the user (`pnpm users:remove`) cuts it off at once.

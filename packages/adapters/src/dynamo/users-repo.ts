@@ -1,8 +1,8 @@
-import { User, UserEmail } from '@budget-helper/contracts';
+import { IsoDateTime, User, UserEmail } from '@budget-helper/contracts';
 import type { UsersRepo } from '@budget-helper/app-services';
-import { DeleteCommand, GetCommand, PutCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
+import { DeleteCommand, GetCommand, PutCommand, ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoContext } from './context.js';
-import { fromItem, toItem, type Item } from './item.js';
+import { fromItem, isConditionFailure, toItem, type Item } from './item.js';
 
 export const USERS_SCHEMA_VERSION = 1;
 
@@ -25,6 +25,26 @@ export class DynamoUsersRepo implements UsersRepo {
   async put(user: User): Promise<void> {
     const item = toItem('Users', User, USERS_SCHEMA_VERSION, user);
     await this.ctx.doc.send(new PutCommand({ TableName: this.table, Item: item }));
+  }
+
+  async recordLogin(email: string, at: string): Promise<boolean> {
+    const key = UserEmail.parse(email);
+    try {
+      // Conditional, unlike `put`: a user removed since the allowlist check must not be re-created by signing in.
+      await this.ctx.doc.send(
+        new UpdateCommand({
+          TableName: this.table,
+          Key: { email: key },
+          UpdateExpression: 'SET lastLoginAt = :at',
+          ConditionExpression: 'attribute_exists(email) AND schemaVersion = :v',
+          ExpressionAttributeValues: { ':at': IsoDateTime.parse(at), ':v': USERS_SCHEMA_VERSION },
+        }),
+      );
+      return true;
+    } catch (e) {
+      if (isConditionFailure(e)) return false;
+      throw e;
+    }
   }
 
   async remove(email: string): Promise<boolean> {

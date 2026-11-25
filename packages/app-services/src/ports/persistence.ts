@@ -61,6 +61,11 @@ export interface UsersRepo {
   get(email: string): Promise<User | undefined>;
   /** Insert or replace. */
   put(user: User): Promise<void>;
+  /**
+   * Set `lastLoginAt` on an existing user. Returns false (and creates nothing) if the user no longer exists, or is
+   * stored at another schema version (`get` would already have refused that one: run `pnpm migrate`).
+   */
+  recordLogin(email: string, at: string): Promise<boolean>;
   /** Returns whether a user was removed. */
   remove(email: string): Promise<boolean>;
   list(): Promise<User[]>;

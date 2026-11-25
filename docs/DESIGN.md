@@ -6,7 +6,7 @@
 | Last updated | 2026-11-23 |
 | Related | [ARCHITECTURE.md](ARCHITECTURE.md) · [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) · [ADRs](adr/) |
 
-> **Privacy rule for this repo:** the owner's partner is only ever called "partner" in code, docs, tests, commit messages and logs. Her name, the real partner tab title, card digits, email addresses and the spreadsheet ID live only in `.env` (locally) and SSM Parameter Store (in AWS). See [ADR-0009](adr/0009-private-values-outside-git.md).
+> **Privacy rule for this repo:** the owner's partner is only ever called "partner" in code, docs, tests, commit messages and logs (the one exception: sign-in events log the signed-in email, §13). Her name, the real partner tab title, card digits, email addresses and the spreadsheet ID live only in `.env` (locally) and SSM Parameter Store (in AWS). See [ADR-0009](adr/0009-private-values-outside-git.md).
 
 ---
 
@@ -236,8 +236,9 @@ pending ──approve──▶ publishing ──ok──▶ published
 
 ## 13. Security and privacy
 
-- **Auth**: Google OIDC sign-in (scopes `openid email profile` only) → allowlist check in the `Users` table → app-issued session JWT in a `__Host-session` cookie (HttpOnly, Secure, SameSite=Lax, 12 h). Users who aren't allowlisted get a 403 page and no record is created; the attempt is logged.
-- **Authorization**: each user has a permission set (`read`, `write`, `admin`), checked per endpoint. The user record is loaded on every request, so revoking access takes effect immediately.
+- **Auth**: Google OIDC sign-in (scopes `openid email profile` only; authorization code with PKCE, plus `state` and `nonce`) → ID token verified (issuer, audience, signature, expiry, nonce) and the email must be verified by Google → allowlist check in the `Users` table → app-issued session JWT in a `__Host-session` cookie (HttpOnly, Secure, SameSite=Lax, 12 h; ARCHITECTURE §6.1). Users who aren't allowlisted get a 403 page and no record is created; the attempt is logged.
+- **Who signs in is logged** (owner decision, Stage 6a): `auth.login.allowed` and `auth.login.denied` (reason `not_allowlisted`) carry the email address from the verified ID token, so the owner can see who uses the app and who was turned away, e.g. the partner before she is added. This is the one place logs contain an address; it may be the partner's (CLAUDE.md rule 8). An account whose email Google hasn't verified is refused (`auth.login.denied`, reason `email_unverified`) without logging the address, since it may belong to someone else. Failed sign-ins (`auth.login.failed`: cancelled, expired or tampered state, a Google error) log only a reason code. Logs stay out of git: the terminal locally, CloudWatch (30-day retention) on AWS.
+- **Authorization**: each user has a permission set (`read`, `write`, `admin`), checked per endpoint. Permissions don't imply each other (`write` alone doesn't grant `read`; everyone gets `read,write` today). The user record is loaded on every request, so revoking access takes effect immediately.
 - **CSRF**: SameSite=Lax plus a required `X-Requested-With: budget-helper` header on every non-GET request.
 - **Viewing raw email**: HTML is rendered in an `<iframe sandbox>` (no scripts, no same-origin) via `srcdoc`, with a CSP that blocks remote images (tracking pixels) and forms. A plain-text tab is also available.
 - **Service credentials**:
@@ -245,7 +246,7 @@ pending ──approve──▶ publishing ──ok──▶ published
   - Sheets: a service account with Editor access on **only** the budget spreadsheet (and a separate dev copy).
   - Both are stored in SSM SecureString (AWS-managed key) or a gitignored `secrets/` dir locally.
 - **Data at rest**: DynamoDB and S3 server-side encryption (default). The S3 bucket blocks all public access.
-- **Logging**: pino with redaction. Email bodies, prompts, row descriptions and partner identifiers are never logged; IDs and amounts are OK.
+- **Logging**: structured JSON lines (pino with redaction from Stage 9). Email bodies, prompts, row descriptions and partner identifiers are never logged; IDs and amounts are OK. The one exception is the signed-in email on sign-in events (above). The API logs each request's method, path (never the query string, which holds the sign-in code), status and duration; tokens, cookies and the code are never logged.
 - **Repo hygiene**: `.env`, `secrets/` and `.gitleaks.private.toml` are gitignored. A generated private gitleaks config blocks the partner name, the partner tab title, configured card digits and account emails (pre-commit + CI).
 - **Test fixtures** are synthetic or scrubbed with `pnpm fixtures:scrub` (replaces private values from `.env` with placeholders).
 

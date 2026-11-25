@@ -21,6 +21,8 @@ overrides:
   # Transitive deps of the Anthropic SDK, same rule (Stage 5b).
   standardwebhooks: 1.1.1
   '@babel/runtime': 7.29.13
+  # Transitive dep of openapi-typescript (via @redocly/openapi-core), same rule (Stage 6a).
+  uri-js-replace: 1.0.2
 
 # Install scripts are opt-in. esbuild (used by tsx/vitest) needs its binary; lefthook's postinstall
 # would install git hooks implicitly, so that stays an explicit `pnpm hooks:install`.

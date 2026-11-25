@@ -10,7 +10,7 @@ Read [docs/DESIGN.md](docs/DESIGN.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTU
 5. **Money is integer cents** internally. Dates are local `YYYY-MM-DD` in `America/New_York`.
 6. **Sheet writes touch columns A–F only**, with a header check first. Never use `values.append`. The one structural change allowed: adding blank rows at the bottom of a full tab so the next row exists ([ADR-0017](docs/adr/0017-grow-full-tabs.md)).
 7. Respect the dependency rule: `domain` has no I/O and imports only `contracts`.
-8. Don't log email bodies, prompts, completions, descriptions or partner identifiers.
+8. Don't log email bodies, prompts, completions, descriptions or partner identifiers. One exception (owner decision, Stage 6a): the API's sign-in events (`auth.login.allowed`, `auth.login.denied` with reason `not_allowlisted`) log the email address from the verified Google ID token, but only when Google has verified the email (an `email_unverified` denial logs no address), so the owner can see who signs in or is turned away (DESIGN §13). Nothing else logs addresses.
 9. You may read `.env` when debugging, but run `pnpm config:check` first. Never copy real `.env` values into tracked files or commit messages, and never print secrets (tokens, client secrets, the JWT secret, keys) in output. Don't open `secrets/`.
 
 ## Every change

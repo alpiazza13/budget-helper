@@ -17,6 +17,8 @@
     "test:watch": "vitest",
     "test:live": "vitest run --config vitest.live.config.ts",
     "config:check": "tsx scripts/config-check.ts",
+    "dev:api": "tsx watch apps/api/src/server.ts",
+    "gen:openapi": "tsx apps/api/src/gen-openapi.ts",
     "secrets:gitleaks": "tsx scripts/gen-private-gitleaks.ts",
     "hooks:install": "lefthook install",
     "gmail:authorize": "tsx scripts/gmail-authorize.ts",

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  API_CONFIG_KEYS,
   CONFIG_KEYS,
   ConfigError,
   DATA_CONFIG_KEYS,
@@ -9,6 +10,7 @@ import {
   checkConfig,
   formatStatus,
   isConfigOk,
+  loadApiConfig,
   loadConfig,
   loadDataConfig,
   loadGmailConfig,
@@ -234,4 +236,37 @@ describe('loadGmailConfig / loadSheetsConfig', () => {
     expect(loadSyncConfig({ ...fake, SUGGESTER: 'off' }).SUGGESTER).toBe('off');
     expect(() => loadSyncConfig({ ...only(SYNC_CONFIG_KEYS), BEDROCK_MODEL_ID: '' })).toThrow(/BEDROCK_MODEL_ID/);
   });
+
+  it('loadApiConfig needs only the data, runtime and login keys, and reports only those, without values', () => {
+    const api = loadApiConfig(only(API_CONFIG_KEYS));
+    expect(API_CONFIG_KEYS).not.toContain('GMAIL_ACCOUNT');
+    expect(api.API_PORT).toBe(8787);
+    expect(api.LOGIN_OAUTH_CLIENT_ID).toBe('login-client-sentinel');
+
+    let err: unknown;
+    try {
+      loadApiConfig({ ...only(API_CONFIG_KEYS), LOGIN_OAUTH_CLIENT_SECRET: '', SESSION_JWT_SECRET: 'short-sentinel' });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(ConfigError);
+    const message = (err as ConfigError).message;
+    expect(message).toContain('LOGIN_OAUTH_CLIENT_SECRET');
+    expect(message).toContain('SESSION_JWT_SECRET');
+    expect(message).not.toContain('GMAIL_ACCOUNT');
+    expect(message).not.toContain('sentinel');
+  });
+});
+
+describe('APP_BASE_URL', () => {
+  it.each(['http://localhost:8787', 'https://budget.example.com'])('accepts the origin %s', (url) => {
+    expect(statusOf({ ...validEnv(), APP_BASE_URL: url }, 'APP_BASE_URL')?.status).toBe('set');
+  });
+
+  it.each(['http://localhost:8787/', 'https://budget.example.com/app', 'ftp://example.com', 'localhost:8787'])(
+    'rejects %s (the sign-in redirect URI is built from it)',
+    (url) => {
+      expect(statusOf({ ...validEnv(), APP_BASE_URL: url }, 'APP_BASE_URL')?.status).toBe('invalid');
+    },
+  );
 });

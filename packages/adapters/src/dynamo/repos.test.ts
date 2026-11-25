@@ -39,6 +39,23 @@ describe.skipIf(!available)('DynamoDB repositories (DynamoDB Local)', () => {
       expect(await repos.users.remove('a@example.com')).toBe(false);
       expect(await repos.users.get('a@example.com')).toBeUndefined();
     });
+
+    it('records a login only for an existing user, never re-creating a removed one', async () => {
+      const createdAt = '2026-11-22T10:00:00.000Z';
+      await repos.users.put({ email: 'login@example.com', permissions: ['read'], createdAt, addedBy: 'cli' });
+      expect(await repos.users.recordLogin('Login@Example.com', '2026-11-23T09:00:00.000Z')).toBe(true);
+      expect(await repos.users.get('login@example.com')).toEqual({
+        email: 'login@example.com',
+        permissions: ['read'],
+        createdAt,
+        addedBy: 'cli',
+        lastLoginAt: '2026-11-23T09:00:00.000Z',
+      });
+
+      await repos.users.remove('login@example.com');
+      expect(await repos.users.recordLogin('login@example.com', '2026-11-23T09:05:00.000Z')).toBe(false);
+      expect(await repos.users.get('login@example.com')).toBeUndefined();
+    });
   });
 
   describe('SourceEmails', () => {
