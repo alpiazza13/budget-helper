@@ -1,8 +1,25 @@
-/** Builds the real app from validated config: DynamoDB Users, Google sign-in, the JSON logger. */
-import { createPersistence, loadApiConfig, systemClock, type ApiConfig, type RawEnv } from '@budget-helper/adapters';
-import type { Logger } from '@budget-helper/app-services';
+/**
+ * Builds the real app from validated config: DynamoDB repositories, Google sign-in, Gmail (trash), a fresh Sheets
+ * adapter per request, the blob store, "Sync now" and the JSON logger.
+ */
+import {
+  InProcessSyncTrigger,
+  createBlobStoreFor,
+  createGmailAdapter,
+  createLambdaSyncTrigger,
+  createPersistence,
+  createSheetsFor,
+  createSyncService,
+  loadApiConfig,
+  newId,
+  systemClock,
+  type ApiConfig,
+  type RawEnv,
+} from '@budget-helper/adapters';
+import { PublishService, ReviewService, type Logger, type SyncTrigger } from '@budget-helper/app-services';
 import { createApp, type App } from './app.js';
 import { GoogleLogin } from './auth/google-login.js';
+import type { Services } from './env.js';
 import { jsonLogger } from './logger.js';
 
 export interface Wired {
@@ -11,8 +28,61 @@ export interface Wired {
   close: () => void;
 }
 
-export function wireApp(config: ApiConfig, logger: Logger = jsonLogger()): Wired {
+export interface WireOptions {
+  /** Directory relative paths in config (key file, blob dir) resolve against: the env file's, or the cwd. */
+  baseDir: string;
+  logger?: Logger;
+}
+
+export function wireApp(config: ApiConfig, opts: WireOptions): Wired {
+  const logger = opts.logger ?? jsonLogger();
+  const { baseDir } = opts;
   const persistence = createPersistence(config);
+  const blobs = createBlobStoreFor(config, baseDir);
+  // One Gmail adapter per process: it checks the token's mailbox once, before its first request.
+  const mail = createGmailAdapter(config);
+  const syncTrigger: SyncTrigger =
+    config.SYNC_FUNCTION_NAME === undefined
+      ? new InProcessSyncTrigger(() => createSyncService({ config, baseDir, repos: persistence, logger }), logger)
+      : createLambdaSyncTrigger(config.AWS_REGION, config.SYNC_FUNCTION_NAME);
+
+  const services = (): Services => {
+    // A new Sheets adapter per request: its header check is cached for its lifetime (DESIGN §10).
+    const sheets = createSheetsFor(config, baseDir);
+    const common = {
+      suggestions: persistence.suggestions,
+      emails: persistence.emails,
+      interactions: persistence.interactions,
+    };
+    return {
+      publish: new PublishService({
+        ...common,
+        memory: persistence.memory,
+        sheets,
+        mail,
+        lock: persistence.lock,
+        clock: systemClock,
+        logger,
+        newId: () => newId(),
+      }),
+      review: new ReviewService(
+        {
+          ...common,
+          rules: persistence.rules,
+          meta: persistence.meta,
+          blobs,
+          sheets,
+          mail,
+          syncTrigger,
+          clock: systemClock,
+          logger,
+          newId: () => newId(),
+        },
+        { partnerNames: config.PARTNER_NAMES, cardRoutes: config.CARD_ROUTES },
+      ),
+    };
+  };
+
   const app = createApp({
     config,
     users: persistence.users,
@@ -23,6 +93,7 @@ export function wireApp(config: ApiConfig, logger: Logger = jsonLogger()): Wired
       clientSecret: config.LOGIN_OAUTH_CLIENT_SECRET,
       clock: systemClock,
     }),
+    services,
   });
   return {
     app,
@@ -35,12 +106,14 @@ export function wireApp(config: ApiConfig, logger: Logger = jsonLogger()): Wired
 
 /**
  * The Lambda runs only with `NODE_ENV=production`: `test` would enable test sign-in, and `development` would serve
- * Swagger UI and skip the https check on `APP_BASE_URL`.
+ * Swagger UI and skip the https check on `APP_BASE_URL`. It also needs `SYNC_FUNCTION_NAME`: without it "Sync now"
+ * would run a whole sync inside the API Lambda.
  */
 export function loadLambdaConfig(env: RawEnv): ApiConfig {
   const config = loadApiConfig(env);
   if (config.NODE_ENV !== 'production') {
     throw new Error(`NODE_ENV=${config.NODE_ENV} is not allowed in the Lambda (production only)`);
   }
+  if (config.SYNC_FUNCTION_NAME === undefined) throw new Error('SYNC_FUNCTION_NAME must be set in the API Lambda');
   return config;
 }

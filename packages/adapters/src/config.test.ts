@@ -237,9 +237,11 @@ describe('loadGmailConfig / loadSheetsConfig', () => {
     expect(() => loadSyncConfig({ ...only(SYNC_CONFIG_KEYS), BEDROCK_MODEL_ID: '' })).toThrow(/BEDROCK_MODEL_ID/);
   });
 
-  it('loadApiConfig needs only the data, runtime and login keys, and reports only those, without values', () => {
+  it('loadApiConfig needs the sync, runtime and login keys (not LIVE_TESTS), and reports only those, without values', () => {
     const api = loadApiConfig(only(API_CONFIG_KEYS));
-    expect(API_CONFIG_KEYS).not.toContain('GMAIL_ACCOUNT');
+    for (const key of SYNC_CONFIG_KEYS) expect(API_CONFIG_KEYS).toContain(key);
+    expect(API_CONFIG_KEYS).not.toContain('LIVE_TESTS');
+    expect(api.SYNC_FUNCTION_NAME).toBeUndefined();
     expect(api.API_PORT).toBe(8787);
     expect(api.LOGIN_OAUTH_CLIENT_ID).toBe('login-client-sentinel');
 
@@ -253,7 +255,7 @@ describe('loadGmailConfig / loadSheetsConfig', () => {
     const message = (err as ConfigError).message;
     expect(message).toContain('LOGIN_OAUTH_CLIENT_SECRET');
     expect(message).toContain('SESSION_JWT_SECRET');
-    expect(message).not.toContain('GMAIL_ACCOUNT');
+    expect(message).not.toContain('LIVE_TESTS');
     expect(message).not.toContain('sentinel');
   });
 });

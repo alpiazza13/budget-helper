@@ -39,6 +39,7 @@ function specApp() {
     clock: { now: () => new Date(0) },
     logger: { info: unused, warn: unused, error: unused },
     login: { authorizationUrl: unused, signIn: unused },
+    services: unused,
   };
   return createApp(deps);
 }
