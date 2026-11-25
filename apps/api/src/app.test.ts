@@ -1,4 +1,5 @@
 import type { Permission } from '@budget-helper/contracts';
+import { HTTPException } from 'hono/http-exception';
 import { describe, expect, it } from 'vitest';
 import { SESSION_COOKIE, Tokens } from './auth/tokens.js';
 import { makeRequirePerm } from './middleware/session.js';
@@ -189,6 +190,33 @@ describe('errors', () => {
     const res = await makeTestApp().app.request('/api/nope');
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: { code: 'not_found', message: 'No such endpoint.' } });
+  });
+
+  it.each([
+    [401, 'unauthorized'],
+    [403, 'forbidden'],
+    [404, 'not_found'],
+    [413, 'validation_failed'],
+  ] as const)("Hono's own HTTPException %i keeps the shared shape with code %s", async (status, code) => {
+    const t = makeTestApp();
+    t.app.get('/api/test/throw', () => {
+      throw new HTTPException(status, { message: 'library-sentinel' });
+    });
+    const res = await t.app.request('/api/test/throw');
+    expect(res.status).toBe(status);
+    expect(await res.json()).toEqual({ error: { code, message: 'The request was refused.' } });
+  });
+
+  it('a malformed JSON body is a 400 validation_failed', async () => {
+    const t = makeTestApp();
+    t.users.add('owner@example.com', ['read']);
+    const res = await t.app.request('/api/auth/test-login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...csrfHeaders },
+      body: '{not json',
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: { code: 'validation_failed' } });
   });
 
   it('an unexpected error is a 500 internal; only its class name is logged', async () => {

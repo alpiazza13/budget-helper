@@ -8,7 +8,7 @@ describe('jsonLogger', () => {
       jsonLogger((l) => lines.push(l)),
       { requestId: 'r1' },
     );
-    log.warn('api.example', { count: 2, event: 'spoofed', level: 'info' });
+    log.warn('api.example', { count: 2, event: 'spoofed', level: 'info', requestId: 'spoofed' });
     expect(lines).toHaveLength(1);
     const parsed = JSON.parse(lines[0] ?? '') as Record<string, unknown>;
     expect(parsed).toMatchObject({ level: 'warn', event: 'api.example', requestId: 'r1', count: 2 });

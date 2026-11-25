@@ -127,8 +127,10 @@ export function registerAuthRoutes(app: OpenAPIHono<AppEnv>, deps: AppDeps, toke
         log.warn('auth.login.denied', { email: claims.email, reason: 'not_allowlisted' });
         return c.html(notAllowedPage(claims.email), 403);
       }
-      setSessionCookie(c, await tokens.signSession(user.email));
+      const session = await tokens.signSession(user.email);
       log.info('auth.login.allowed', { email: user.email });
+      // Last: nothing after this can throw, so a failed sign-in never carries a session cookie.
+      setSessionCookie(c, session);
       return c.redirect('/', 302);
     } catch (e) {
       // A browser navigation: an HTML page rather than the JSON 500. Only the error's class name is logged.

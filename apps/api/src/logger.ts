@@ -14,17 +14,17 @@ export function jsonLogger(write: (line: string) => void = (l) => process.stdout
   return { info: at('info'), warn: at('warn'), error: at('error') };
 }
 
-/** A logger that adds `fields` (e.g. the request ID) to every line. */
+/** A logger that adds `fields` (e.g. the request ID) to every line; a call's own fields can't overwrite them. */
 export function withFields(logger: Logger, fields: LogFields): Logger {
   return {
     info: (event, f) => {
-      logger.info(event, { ...fields, ...f });
+      logger.info(event, { ...f, ...fields });
     },
     warn: (event, f) => {
-      logger.warn(event, { ...fields, ...f });
+      logger.warn(event, { ...f, ...fields });
     },
     error: (event, f) => {
-      logger.error(event, { ...fields, ...f });
+      logger.error(event, { ...f, ...fields });
     },
   };
 }

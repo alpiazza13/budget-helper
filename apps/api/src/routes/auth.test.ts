@@ -144,6 +144,19 @@ describe('GET /api/auth/google/callback', () => {
     expect(t.login.calls).toHaveLength(0);
   });
 
+  it('a failure at the very end of sign-in leaves no session cookie', async () => {
+    const t = makeTestApp();
+    t.users.add('owner@example.com', ['read']);
+    const info = t.logger.info.bind(t.logger);
+    t.logger.info = (event, fields) => {
+      if (event === 'auth.login.allowed') throw new Error('logger down');
+      info(event, fields);
+    };
+    const res = await signInAs(t, 'owner@example.com');
+    expect(res.status).toBe(500);
+    expect(cookiesOf(res).has(SESSION_COOKIE)).toBe(false);
+  });
+
   it('answers a storage failure with an HTML 500 page, logging only the error class', async () => {
     const t = makeTestApp();
     t.users.get = () => Promise.reject(new Error('dynamo-sentinel'));
