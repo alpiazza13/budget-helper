@@ -96,9 +96,10 @@ class PublishStop extends Error {
 
 type Locks = Lease[];
 
-/** The suggestion being published, as last stored. */
+/** The suggestion being published, as last stored, and the leases this publish holds. */
 interface Run {
   s: Suggestion;
+  locks: Locks;
 }
 
 export class PublishService {
@@ -114,9 +115,10 @@ export class PublishService {
     if (s.status !== 'pending') throw invalidState(s.status, 'approved');
     const operations = edited === undefined ? s.operations : edited.map((op) => Operation.parse(op));
     assertPublishable(operations);
-    await this.assertNoAdjustInFlight(s.id, operations);
     const locks = await this.takeLocks(s.id, operations);
     try {
+      // Under the tab locks, so no other publish can reach `writing` on the same row between check and write.
+      await this.assertNoAdjustInFlight(s.id, operations);
       const next: Suggestion = withoutError({
         ...s,
         status: 'publishing',
@@ -140,10 +142,10 @@ export class PublishService {
     const s = await this.load(id, version);
     if (s.status !== 'publish_failed' && s.status !== 'publishing') throw invalidState(s.status, 'retried');
     assertPublishable(s.operations);
-    await this.assertNoAdjustInFlight(s.id, s.operations);
     // For `publishing`, getting the lock is what proves the earlier publish is no longer running.
     const locks = await this.takeLocks(s.id, s.operations);
     try {
+      await this.assertNoAdjustInFlight(s.id, s.operations);
       const next: Suggestion = withoutError({
         ...s,
         status: 'publishing',
@@ -168,7 +170,7 @@ export class PublishService {
 
   private async publish(start: Suggestion, locks: Locks): Promise<Suggestion> {
     // `run.s` is always the latest stored version: every op step updates it, so a failure is recorded on top of it.
-    const run: Run = { s: start };
+    const run: Run = { s: start, locks };
     let current: number | undefined;
     try {
       await this.checkHeaders(start.operations);
@@ -381,9 +383,11 @@ export class PublishService {
     const untouched =
       fresh !== undefined &&
       fresh.status === run.s.status &&
-      JSON.stringify(fresh.opStatus) === JSON.stringify(run.s.opStatus) &&
-      JSON.stringify(fresh.operations) === JSON.stringify(run.s.operations);
+      sameJson(fresh.opStatus, run.s.opStatus) &&
+      sameJson(fresh.operations, run.s.operations);
     if (!untouched) throw versionConflict();
+    // Still ours? A retry that took over after our lease expired can leave those fields unchanged mid-run.
+    await this.keepLocks(run.locks);
     run.s = await this.update(change(fresh), fresh.version);
   }
 
@@ -406,9 +410,12 @@ export class PublishService {
    * must be retried (or rejected) first.
    */
   private async assertNoAdjustInFlight(id: string, operations: readonly Operation[]): Promise<void> {
-    const ours = new Set(
-      operations.flatMap((op) => (op.type === 'adjust' && op.rowRef ? [`${op.tabKey}#${op.rowRef.rowNumber}`] : [])),
-    );
+    // An adjust is identified by its row number and, since rows move, by its snapshot too.
+    const keysOf = (op: AdjustOperation, rowNumbers: readonly (number | undefined)[]) => [
+      ...rowNumbers.flatMap((n) => (n === undefined ? [] : [`${op.tabKey}#${n}`])),
+      ...(op.rowRef ? [`${op.tabKey}#${canonical(op.rowRef.expected)}`] : []),
+    ];
+    const ours = new Set(operations.flatMap((op) => (op.type === 'adjust' ? keysOf(op, [op.rowRef?.rowNumber]) : [])));
     if (ours.size === 0) return;
     for (const status of ['publishing', 'publish_failed'] as const) {
       let cursor: string | undefined;
@@ -419,8 +426,7 @@ export class PublishService {
           for (const st of other.opStatus) {
             const op = other.operations[st.index];
             if (st.state !== 'writing' || op?.type !== 'adjust') continue;
-            const row = st.rowNumber ?? op.rowRef?.rowNumber;
-            if (row !== undefined && ours.has(`${op.tabKey}#${row}`)) {
+            if (keysOf(op, [st.rowNumber, op.rowRef?.rowNumber]).some((k) => ours.has(k))) {
               throw new ServiceError(
                 'invalid_state',
                 'Another suggestion’s change to that row didn’t finish: retry or reject it first.',
@@ -489,6 +495,17 @@ function setState(list: readonly OpStatus[], index: number, st: Omit<OpStatus, '
   next.push({ index, ...st });
   return next.sort((a, b) => a.index - b.index);
 }
+
+/** JSON with object keys sorted, so equal values compare equal whatever order their keys were built in. */
+function canonical(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) =>
+    x !== null && typeof x === 'object' && !Array.isArray(x)
+      ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b)))
+      : x,
+  );
+}
+
+const sameJson = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 
 function withoutError(s: Suggestion): Suggestion {
   const next = { ...s };

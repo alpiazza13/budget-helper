@@ -367,6 +367,13 @@ describe('adjust: interrupted writes', () => {
     expect((await service().approve(b.id, 0, USER)).publishError).toBe('row_moved');
   });
 
+  it('the in-flight check also matches by snapshot (A followed a moved row), not only by row number', async () => {
+    await store(reimb(1, { status: 'publish_failed', opStatus: [{ index: 0, state: 'writing', rowNumber: 4 }] }));
+    const otherRow: RowRef = { ...rowRef, rowNumber: 7 };
+    const b = await store(reimb(2, { operations: [{ ...adjust, rowRef: otherRow }] }));
+    expect(await codeOf(service().approve(b.id, 0, USER))).toBe('invalid_state');
+  });
+
   it('a write that landed, then the row was moved: found at its new place by the adjusted price, not subtracted again', async () => {
     const s = await store(reimb(1));
     sheets.afterWrite = () => new Error('crash');
@@ -400,6 +407,19 @@ describe('publish keeps going or stops cleanly', () => {
     expect(out.status).toBe('published');
     expect(out.sourceMessageIds).toEqual(['m1', 'm2']);
     expect(sheets.writes).toHaveLength(1);
+  });
+
+  it('a concurrent change that only looks harmless is not re-applied once our lease is gone', async () => {
+    const s = await store(suggestion(1));
+    sheets.beforeWrite = () => {
+      const cur = suggestions.items.get(s.id);
+      if (cur) suggestions.items.set(s.id, { ...cur, version: cur.version + 1 });
+      lock.loseOnRenew = true;
+      return undefined;
+    };
+    const out = await service().approve(s.id, 0, USER);
+    expect(out.status).toBe('publishing');
+    expect(logger.lines.some((l) => l.fields?.code === 'lease_lost')).toBe(true);
   });
 
   it('another retry took over (the op state changed under it): stops without writing more', async () => {
