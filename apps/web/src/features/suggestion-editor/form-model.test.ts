@@ -1,0 +1,199 @@
+import type { Operation, TabMeta } from '@budget-helper/contracts';
+import { describe, expect, it } from 'vitest';
+import { TABS } from '../../test/server';
+import {
+  centsToInput,
+  changeTab,
+  checkForm,
+  fromOperation,
+  isDirty,
+  newAppendDraft,
+  pickOptions,
+  toOperation,
+  type OpDraft,
+} from './form-model';
+
+const tabs = TABS.tabs as TabMeta[];
+const spendingChoices = { categories: ['Groceries', 'Dining'], methods: ['Card A', 'Venmo'] };
+
+const append: Operation = {
+  type: 'append',
+  tabKey: 'spending',
+  row: { date: '2026-11-20', description: 'Corner Grocer', category: 'Groceries', method: 'Card A', priceCents: 4217 },
+};
+
+function spendingDraft(over: Partial<Extract<OpDraft, { type: 'append-spending' }>['fields']> = {}): OpDraft {
+  const d = fromOperation(append);
+  if (d.type !== 'append-spending') throw new Error('expected a spending draft');
+  return { ...d, fields: { ...d.fields, ...over } };
+}
+
+describe('amounts', () => {
+  it('shows cents as plain editable text', () => {
+    expect(centsToInput(4217)).toBe('42.17');
+    expect(centsToInput(-3000)).toBe('-30.00');
+    expect(centsToInput(123456)).toBe('1234.56');
+  });
+
+  it.each([
+    ['12.3', 1230],
+    ['$1,234.56', 123456],
+    [' 7 ', 700],
+    ['-5', -500],
+  ])('accepts %s as %i cents', (text, cents) => {
+    const r = toOperation(spendingDraft({ price: text }), spendingChoices);
+    expect(r.ok && r.op.type === 'append' && r.op.row.priceCents).toBe(cents);
+  });
+
+  it.each(['1.234', '12,34', 'abc', ''])('refuses %j', (text) => {
+    const r = toOperation(spendingDraft({ price: text }), spendingChoices);
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.errors['price']).toBeTruthy();
+  });
+});
+
+describe('spending rows', () => {
+  it('round-trips a stored append unchanged', () => {
+    const r = toOperation(fromOperation(append), spendingChoices);
+    expect(r).toEqual({ ok: true, op: append });
+  });
+
+  it('turns a blank period into no period, and keeps a typed one', () => {
+    const blank = toOperation(spendingDraft({ period: '  ' }), spendingChoices);
+    expect(blank.ok && blank.op.type === 'append' && 'period' in blank.op.row && blank.op.row.period).toBeFalsy();
+    const typed = toOperation(spendingDraft({ period: '11/17' }), spendingChoices);
+    expect(typed.ok && typed.op.type === 'append' && typed.op.row.period).toBe('11/17');
+  });
+
+  it('accepts only a category and method from the lists', () => {
+    const r = toOperation(spendingDraft({ category: 'Pet supplies', method: 'Some card' }), spendingChoices);
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.errors).toMatchObject({
+      category: 'Pick a category from the list',
+      method: 'Pick a method from the list',
+    });
+  });
+
+  it('accepts any non-blank category when the list is empty (sheet unreadable)', () => {
+    const r = toOperation(spendingDraft({ category: 'Pet supplies' }), { categories: [], methods: ['Card A'] });
+    expect(r.ok).toBe(true);
+    const blank = toOperation(spendingDraft({ category: '' }), { categories: [], methods: ['Card A'] });
+    expect(!blank.ok && blank.errors['category']).toBe('Pick a category');
+  });
+
+  it('needs a description and a real date', () => {
+    const r = toOperation(spendingDraft({ description: ' ', date: '2026-02-30' }), spendingChoices);
+    expect(!r.ok && r.errors).toMatchObject({ description: 'Required', date: 'Invalid value' });
+  });
+
+  it('needs a tab', () => {
+    const d = newAppendDraft();
+    expect(d.type === 'append-spending' && d.tabKey).toBeNull();
+    const r = toOperation(d, spendingChoices);
+    expect(!r.ok && r.errors['tab']).toBe('Pick a tab');
+  });
+});
+
+describe('calcio rows', () => {
+  const calcio: Operation = {
+    type: 'append',
+    tabKey: 'calcio',
+    row: { date: '2026-11-10', durationMinutes: 45, location: 'Field 1', priceCents: 0, notes: 'tied 1-1' },
+  };
+
+  it('round-trips', () => {
+    expect(toOperation(fromOperation(calcio), { categories: [], methods: [] })).toEqual({ ok: true, op: calcio });
+  });
+
+  it('needs whole minutes and a location', () => {
+    const d = fromOperation(calcio);
+    if (d.type !== 'append-calcio') throw new Error('expected calcio');
+    const r = toOperation(
+      { ...d, fields: { ...d.fields, duration: '45.5', location: '' } },
+      { categories: [], methods: [] },
+    );
+    expect(!r.ok && r.errors).toMatchObject({ duration: 'Whole minutes', location: 'Required' });
+  });
+});
+
+describe('changing tabs', () => {
+  it('keeps everything between the spending tabs', () => {
+    const d = changeTab(spendingDraft(), 'partner_spending');
+    expect(d).toMatchObject({ type: 'append-spending', tabKey: 'partner_spending', fields: { price: '42.17' } });
+  });
+
+  it('carries date, price and description↔notes to and from calcio', () => {
+    const c = changeTab(spendingDraft(), 'calcio');
+    expect(c).toMatchObject({
+      type: 'append-calcio',
+      fields: { date: '2026-11-20', price: '42.17', notes: 'Corner Grocer' },
+    });
+    const back = changeTab(c, 'spending');
+    expect(back).toMatchObject({ type: 'append-spending', fields: { description: 'Corner Grocer', category: '' } });
+  });
+});
+
+describe('a fallback draft', () => {
+  it('prefills what the AI found and leaves the rest blank', () => {
+    const d = newAppendDraft({ description: 'Bakery', priceCents: 1500 });
+    expect(d).toEqual({
+      type: 'append-spending',
+      tabKey: null,
+      fields: { date: '', description: 'Bakery', category: '', method: '', price: '15.00', period: '' },
+    });
+  });
+});
+
+describe('adjusts', () => {
+  const rowRef = { rowNumber: 214, expected: { date: '2026-11-14', description: 'Dinner', priceCents: 6000 } };
+
+  it('keeps the stored row and parses the change', () => {
+    const d = fromOperation({ type: 'adjust', tabKey: 'spending', deltaCents: -3000, rowRef });
+    expect(d).toEqual({ type: 'adjust', tabKey: 'spending', delta: '-30.00', rowRef });
+    const r = toOperation({ ...(d as Extract<OpDraft, { type: 'adjust' }>), delta: '-25' }, spendingChoices);
+    expect(r).toEqual({ ok: true, op: { type: 'adjust', tabKey: 'spending', deltaCents: -2500, rowRef } });
+  });
+
+  it('refuses a zero change', () => {
+    const r = toOperation({ type: 'adjust', tabKey: 'spending', delta: '0' }, spendingChoices);
+    expect(!r.ok && r.errors['delta']).toBe('Must not be zero');
+  });
+});
+
+describe('checkForm', () => {
+  it('is approvable when every row is valid', () => {
+    const check = checkForm([spendingDraft()], tabs);
+    expect(check.blockers).toEqual([]);
+    expect(check.operations).toEqual([append]);
+  });
+
+  it('says why it is not approvable', () => {
+    expect(checkForm([], tabs).blockers).toEqual(['Add a row first.']);
+    const check = checkForm(
+      [spendingDraft({ category: 'Pet supplies' }), { type: 'adjust', tabKey: 'spending', delta: '-30.00' }],
+      tabs,
+    );
+    expect(check.operations).toBeUndefined();
+    expect(check.blockers).toEqual(['Fix the highlighted fields.', 'Pick the original row for each reimbursement.']);
+    expect(check.errors[0]).toMatchObject({ category: 'Pick a category from the list' });
+  });
+
+  it('checks each row against its own tab’s lists', () => {
+    // "Card A" is a spending method, not a partner_spending one.
+    const d = changeTab(spendingDraft(), 'partner_spending');
+    expect(checkForm([d], tabs).errors[0]).toMatchObject({ method: 'Pick a method from the list' });
+  });
+});
+
+describe('helpers', () => {
+  it('pickOptions shows the list, or only the current value when the list is empty', () => {
+    expect(pickOptions(['A', 'B'], 'C')).toEqual(['A', 'B']);
+    expect(pickOptions([], 'C')).toEqual(['C']);
+    expect(pickOptions([], ' ')).toEqual([]);
+  });
+
+  it('isDirty compares drafts by content', () => {
+    expect(isDirty([spendingDraft()], [spendingDraft()])).toBe(false);
+    expect(isDirty([spendingDraft()], [spendingDraft({ price: '1' })])).toBe(true);
+  });
+});
