@@ -85,30 +85,35 @@ describe.skipIf(!available)('0001-email-resolved (DynamoDB Local)', () => {
   });
 
   it('pages through the table, renewing the lock between pages', async () => {
-    if (!t) throw new Error('tables not created');
-    const ctx = t.ctx;
-    const repos = createRepos(ctx);
-    const items = [makeEmail(), makeEmail(), makeEmail()];
-    for (const e of items) {
-      await ctx.doc.send(new PutCommand({ TableName: ctx.tables.emails, Item: { ...e, schemaVersion: 1 } }));
-    }
-    let renewals = 0;
-    const log: string[] = [];
-    await upgradeEmails(
-      {
-        ctx,
-        log: (m) => log.push(m),
-        renewLock: () => {
-          renewals++;
-          return Promise.resolve();
+    // Its own table set, so it doesn't depend on what the other tests left behind.
+    const own = await createTestTables();
+    try {
+      const ctx = own.ctx;
+      const repos = createRepos(ctx);
+      const items = [makeEmail(), makeEmail(), makeEmail()];
+      for (const e of items) {
+        await ctx.doc.send(new PutCommand({ TableName: ctx.tables.emails, Item: { ...e, schemaVersion: 1 } }));
+      }
+      let renewals = 0;
+      const log: string[] = [];
+      await upgradeEmails(
+        {
+          ctx,
+          log: (m) => log.push(m),
+          renewLock: () => {
+            renewals++;
+            return Promise.resolve();
+          },
         },
-      },
-      1,
-    );
-    expect(renewals).toBeGreaterThanOrEqual(3);
-    for (const e of items) expect(await repos.emails.get(e.messageId)).toEqual(e);
-    expect(log[0]).toMatch(/upgraded 3 /);
-  });
+        1,
+      );
+      expect(renewals).toBeGreaterThanOrEqual(3);
+      for (const e of items) expect(await repos.emails.get(e.messageId)).toEqual(e);
+      expect(log).toEqual(['SourceEmails: scanned 3, upgraded 3 (0 trashed), already v2 0']);
+    } finally {
+      await own.drop();
+    }
+  }, 60_000);
 
   it('never overwrites a version-1 email that another writer changed after the scan', async () => {
     // Its own table set, so the other tests' items don't matter.
