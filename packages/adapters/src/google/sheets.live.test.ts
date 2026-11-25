@@ -146,6 +146,13 @@ describe('Sheets adapter, live (dev spreadsheet)', () => {
     const [read] = await sheets.readRows('spending', { fromRow: 2, toRow: 2 });
     expect(read?.result.ok && read.result.row.priceCents).toBe(1050);
 
+    // Plain words are written without the apostrophe (fix-sheet-text-quote) and still stay text. The
+    // forced-text marker isn't visible through the API, so the dropdown chip is checked by eye (LOCAL_DEV).
+    await sheets.writeCell('spending', 2, 'B', 'Corner Deli');
+    await sheets.writeCell('spending', 2, 'D', 'Venmo');
+    const [[, description, , method] = []] = await getUnformatted('A2:F2');
+    expect([description, method]).toEqual(['Corner Deli', 'Venmo']);
+
     expect(await sheets.readCategoryVocab('spending')).toEqual(['3/4', 'Groceries']);
   });
 

@@ -42,19 +42,20 @@ describe('TABS registry', () => {
 
 describe('rowToSheetValues', () => {
   it('writes a spending row in tab format, with price as a real number', () => {
+    // Plain words are written as is; text with a digit keeps the apostrophe.
     expect(rowToSheetValues('spending', spending)).toEqual([
       '11/5/2026',
-      "'Dinner",
-      "'Restaurants",
-      "'Credit Card",
+      'Dinner',
+      'Restaurants',
+      'Credit Card',
       42.5,
       '',
     ]);
     expect(rowToSheetValues('partner_spending', { ...spending, period: 'Week of 11/2' })).toEqual([
       '11/5/2026',
-      "'Dinner",
-      "'Restaurants",
-      "'Credit Card",
+      'Dinner',
+      'Restaurants',
+      'Credit Card',
       42.5,
       "'Week of 11/2",
     ]);
@@ -214,9 +215,44 @@ describe('headersMatch', () => {
 });
 
 describe('textCell', () => {
-  it('prefixes an apostrophe so USER_ENTERED keeps text as text; empty stays empty', () => {
+  it('writes plain words as is, so a dropdown column takes them as a choice (no forced-text marker)', () => {
+    for (const v of ['Venmo', 'Restaurants', 'Credit Card', '$x', '%', 'Jan', 'noon', 'yes', 'Café, Brooklyn']) {
+      expect(textCell(v)).toBe(v);
+    }
+  });
+
+  it('prefixes an apostrophe where USER_ENTERED would turn the text into a formula', () => {
     expect(textCell('=1+1')).toBe("'=1+1");
+    expect(textCell('+x')).toBe("'+x");
+    expect(textCell('-x')).toBe("'-x");
+    expect(textCell('@x')).toBe("'@x");
+  });
+
+  it('keeps a leading apostrophe and error-looking text', () => {
     expect(textCell("'Tis")).toBe("''Tis");
+    expect(textCell('#N/A')).toBe("'#N/A");
+    expect(textCell('#REF!')).toBe("'#REF!");
+  });
+
+  it('prefixes anything with a number character (numbers, dates, times, percent, currency)', () => {
+    for (const v of ['1e5', '5%', '$5', '3/4', 'Mar 5', '1-1', '3pm', 'Pier 40', '１２', '٣', '½']) {
+      expect(textCell(v)).toBe(`'${v}`);
+    }
+  });
+
+  it('prefixes TRUE and FALSE in any case', () => {
+    expect(textCell('TRUE')).toBe("'TRUE");
+    expect(textCell('false')).toBe("'false");
+    expect(textCell('True ')).toBe("'True ");
+  });
+
+  it('checks the triggers after leading whitespace', () => {
+    expect(textCell(' true')).toBe("' true");
+    expect(textCell(' =1')).toBe("' =1");
+    expect(textCell('  #N/A')).toBe("'  #N/A");
+  });
+
+  it('keeps empty empty, so the cell is blank', () => {
     expect(textCell('')).toBe('');
   });
 });
