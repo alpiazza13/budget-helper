@@ -70,8 +70,16 @@ export function PickField({
   options,
   onChange,
   placeholder = 'Pick one',
+  labels,
   ...props
-}: FieldProps & { value: string; options: readonly string[]; onChange: (v: string) => void; placeholder?: string }) {
+}: FieldProps & {
+  value: string;
+  options: readonly string[];
+  onChange: (v: string) => void;
+  placeholder?: string;
+  /** Display text per option, when it differs from the value (e.g. tab keys → "Partner spending"). */
+  labels?: Partial<Record<string, string>>;
+}) {
   const id = useId();
   return (
     <FieldShell id={id} {...props}>
@@ -86,7 +94,7 @@ export function PickField({
         <SelectContent>
           {options.map((o) => (
             <SelectItem key={o} value={o}>
-              {o}
+              {labels?.[o] ?? o}
             </SelectItem>
           ))}
         </SelectContent>

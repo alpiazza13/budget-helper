@@ -69,8 +69,8 @@ describe('spending rows', () => {
     const r = toOperation(spendingDraft({ category: 'Pet supplies', method: 'Some card' }), spendingChoices);
     expect(r.ok).toBe(false);
     expect(!r.ok && r.errors).toMatchObject({
-      category: 'Pick a category from the list',
-      method: 'Pick a method from the list',
+      category: "“Pet supplies” isn't in the list: pick a category",
+      method: "“Some card” isn't in the list: pick a method",
     });
   });
 
@@ -175,13 +175,13 @@ describe('checkForm', () => {
     );
     expect(check.operations).toBeUndefined();
     expect(check.blockers).toEqual(['Fix the highlighted fields.', 'Pick the original row for each reimbursement.']);
-    expect(check.errors[0]).toMatchObject({ category: 'Pick a category from the list' });
+    expect(check.errors[0]).toMatchObject({ category: "“Pet supplies” isn't in the list: pick a category" });
   });
 
   it('checks each row against its own tab’s lists', () => {
     // "Card A" is a spending method, not a partner_spending one.
     const d = changeTab(spendingDraft(), 'partner_spending');
-    expect(checkForm([d], tabs).errors[0]).toMatchObject({ method: 'Pick a method from the list' });
+    expect(checkForm([d], tabs).errors[0]).toMatchObject({ method: "“Card A” isn't in the list: pick a method" });
   });
 });
 

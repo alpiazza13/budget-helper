@@ -164,8 +164,9 @@ function zodErrors(issues: readonly { path: readonly PropertyKey[] }[], into: Fi
 }
 
 function pick(errors: FieldErrors, field: string, value: string, list: readonly string[], noun: string): void {
-  if (list.length > 0 && !list.includes(value)) errors[field] = `Pick a ${noun} from the list`;
-  else if (value.trim() === '') errors[field] = `Pick a ${noun}`;
+  if (value.trim() === '') errors[field] = `Pick a ${noun}`;
+  // Name the proposed value (e.g. the AI's new category): the select can't show a value that isn't an option.
+  else if (list.length > 0 && !list.includes(value)) errors[field] = `“${value}” isn't in the list: pick a ${noun}`;
 }
 
 function money(errors: FieldErrors, field: string, text: string): number | undefined {

@@ -45,6 +45,7 @@ export function OperationFields({ index, draft, errors, tabs, disabled, onChange
             label="Tab"
             value={tab ?? ''}
             options={TAB_KEYS}
+            labels={TAB_LABEL}
             placeholder="Pick a tab"
             error={errors['tab']}
             disabled={disabled}

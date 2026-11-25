@@ -216,7 +216,8 @@ describe('edit then approve', () => {
     await waitFor(() => {
       expect(approve).toBeDisabled();
     });
-    expect(screen.getByText('Pick a category from the list')).toBeInTheDocument();
+    // The AI's value is named, since the select can't show a value that isn't one of its options.
+    expect(screen.getByText("“Pet supplies” isn't in the list: pick a category")).toBeInTheDocument();
 
     await user.click(screen.getByRole('combobox', { name: 'Category' }));
     await user.click(await screen.findByRole('option', { name: 'Dining' }));

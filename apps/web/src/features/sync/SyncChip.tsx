@@ -4,7 +4,7 @@
  */
 import { useQueryClient } from '@tanstack/react-query';
 import { RefreshCwIcon } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { isApiError } from '../../api/client';
 import { describeError } from '../../api/messages';
@@ -37,9 +37,15 @@ export function SyncChip() {
     };
   }, [fast]);
 
+  // Re-read the lists only when a run finishes after the page loaded, not for the first status (they just loaded).
   const lastRunAt = status.data?.lastRunAt;
+  const seenRunAt = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (lastRunAt !== undefined) void qc.invalidateQueries({ queryKey: keys.lists });
+    if (lastRunAt === undefined) return;
+    if (seenRunAt.current !== undefined && seenRunAt.current !== lastRunAt) {
+      void qc.invalidateQueries({ queryKey: keys.lists });
+    }
+    seenRunAt.current = lastRunAt;
   }, [lastRunAt, qc]);
 
   const s = status.data;
