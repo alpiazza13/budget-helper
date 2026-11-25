@@ -889,6 +889,34 @@ describe('SyncService: AI (Stage 5b)', () => {
     expect(logger.lines.some((l) => l.event === 'sync.tab_lists.unavailable')).toBe(true);
   });
 
+  it('a failed dropdown read with nothing cached falls back to the recent rows (uncached)', async () => {
+    sheets.failDropdowns = new Error('boom');
+    sheets.vocab.set('spending', ['Food']);
+    listing([wf('m1')]);
+    expect(await service().run()).toMatchObject({ suggested: 1, cursorAdvanced: true });
+    expect(suggester.contexts[0]).toMatchObject({
+      vocab: { spending: ['Food'] },
+      methods: { spending: ['Autograph Card', 'Venmo'] },
+    });
+    expect(meta.vocab.size).toBe(0);
+  });
+
+  it('a revoked token from the dropdown read still stops the run', async () => {
+    sheets.failDropdowns = new GoogleApiError('sheets', 'readDropdownLists', 400, 'invalid_grant');
+    listing([wf('m1')]);
+    await expect(service().run()).rejects.toThrow(/invalid_grant/);
+    expect(meta.cursor?.historyId).toBe('10');
+  });
+
+  it('warns, with counts only, when a routed method is missing from the Method dropdown', async () => {
+    sheets.dropdowns.set('spending', { category: ['Groceries'], method: ['Venmo', 'Cash'] });
+    listing([wf('m1')]);
+    await service().run();
+    expect(logger.lines.filter((l) => l.event === 'sync.tab_lists.routes_missing')).toEqual([
+      { level: 'warn', event: 'sync.tab_lists.routes_missing', fields: { tabKey: 'spending', missing: 1, of: 2 } },
+    ]);
+  });
+
   it("gives the AI's category the option's spelling when only case differs (owner decision D3)", async () => {
     sheets.dropdowns.set('spending', { category: ['Groceries'], method: ['Autograph Card', 'Venmo'] });
     suggester.category = 'groceries';

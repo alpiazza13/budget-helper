@@ -103,8 +103,10 @@ async function fromDropdownOr(
 
 /**
  * The tab's lists: the Meta cache if younger than VOCAB_TTL_MS, else read from the sheet and cached. If the sheet
- * read fails, the stale cache is used (or nothing for Category, the route methods for Method) and nothing is cached,
- * so the next call tries the sheet again.
+ * read fails, the stale cache is used; with no cache, Category falls back to the recent rows if they can be read
+ * (else nothing) and Method to the route methods. Nothing is cached then, so the next call tries the dropdowns again.
+ * A fresh Method dropdown that lacks a routed method (exact spelling) is logged as `tab_lists.routes_missing`
+ * (counts only): those suggestions would need their Method re-picked before approving.
  */
 export async function loadTabLists(deps: TabListsDeps, tab: SpendingTabKey, opts: TabListsOptions): Promise<TabLists> {
   const { meta, sheets, clock, logger } = deps;
@@ -122,7 +124,14 @@ export async function loadTabLists(deps: TabListsDeps, tab: SpendingTabKey, opts
   } catch (e) {
     if (opts.isFatal?.(e)) throw e;
     logger.warn(`${opts.logPrefix}.tab_lists.unavailable`, { tabKey: tab, error: opts.describe(e) });
-    return cached ? fromCache(cached) : { categories: undefined, methods: routeMethods(opts.cardRoutes, tab) };
+    if (cached) return fromCache(cached);
+    return { categories: await recentRowsOrNothing(deps, tab, opts), methods: routeMethods(opts.cardRoutes, tab) };
+  }
+  if (fresh.methodSource === 'dropdown') {
+    const routed = routeMethods(opts.cardRoutes, tab);
+    const missing = routed.filter((m) => !fresh.methods.includes(m)).length;
+    if (missing > 0)
+      logger.warn(`${opts.logPrefix}.tab_lists.routes_missing`, { tabKey: tab, missing, of: routed.length });
   }
   const entry: VocabCache = {
     tabKey: tab,
@@ -135,4 +144,19 @@ export async function loadTabLists(deps: TabListsDeps, tab: SpendingTabKey, opts
     logger.warn(`${opts.logPrefix}.tab_lists.cache_write_failed`, { tabKey: tab, error: opts.describe(e) });
   });
   return { categories: fresh.categories, methods: fresh.methods };
+}
+
+/** The recent rows' categories when the dropdown read failed and nothing is cached; `undefined` if that fails too. */
+async function recentRowsOrNothing(
+  { sheets, logger }: TabListsDeps,
+  tab: SpendingTabKey,
+  opts: TabListsOptions,
+): Promise<readonly string[] | undefined> {
+  try {
+    return await sheets.readCategoryVocab(tab);
+  } catch (e) {
+    if (opts.isFatal?.(e)) throw e;
+    logger.warn(`${opts.logPrefix}.tab_lists.unavailable`, { tabKey: tab, error: opts.describe(e) });
+    return undefined;
+  }
 }

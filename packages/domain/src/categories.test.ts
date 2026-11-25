@@ -75,6 +75,11 @@ describe('snapToOptions', () => {
 });
 
 describe('newCategoryWarnings', () => {
+  it('does not flag a case-only twin of an option (known edge: the editor still asks to re-pick it)', () => {
+    // Options `Gifts` and `GIFTS`: snapToOptions won't choose between them, and new_category ignores case.
+    expect(newCategoryWarnings([append('gifts')], undefined, { spending: ['Gifts', 'GIFTS'] })).toEqual([]);
+  });
+
   it("flags a category that isn't in the tab's list, ignoring case", () => {
     const vocab = { spending: ['Groceries'] };
     expect(newCategoryWarnings([append('Travel'), append('groceries')], undefined, vocab)).toEqual([
