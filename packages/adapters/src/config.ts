@@ -66,7 +66,13 @@ const regexSource = z.string().transform((s, ctx) => {
 const fields = {
   // Runtime
   NODE_ENV: z.enum(['development', 'test', 'production']),
-  APP_BASE_URL: z.url(),
+  /** The origin the browser uses (the sign-in redirect URI is built from it): scheme, host and port, no path. */
+  APP_BASE_URL: z
+    .url()
+    .refine(
+      (u) => /^https?:\/\//.test(u) && new URL(u).origin === u,
+      'must be an http(s) origin with no path or trailing slash',
+    ),
   API_PORT: z.coerce.number().int().min(1).max(65535),
   TZ_LOCAL: z.literal('America/New_York', 'must be America/New_York'),
 
@@ -406,4 +412,25 @@ export type SyncConfig = z.infer<typeof SyncConfigSchema>;
 /** Like `loadConfig`, for `SYNC_CONFIG_KEYS` only. */
 export function loadSyncConfig(env: RawEnv): SyncConfig {
   return loadSubset(SyncConfigSchema, SYNC_CONFIG_KEYS, env);
+}
+
+/**
+ * What the API needs in Stage 6a: data (the Users table), the runtime keys and the login keys. Not Gmail, Sheets or
+ * the suggester yet, so the API starts before those are set up (Stage 6b adds what its endpoints need).
+ */
+export const API_CONFIG_KEYS = [
+  ...DATA_CONFIG_KEYS,
+  'NODE_ENV',
+  'APP_BASE_URL',
+  'API_PORT',
+  'LOGIN_OAUTH_CLIENT_ID',
+  'LOGIN_OAUTH_CLIENT_SECRET',
+  'SESSION_JWT_SECRET',
+] as const satisfies readonly ConfigKey[];
+export const ApiConfigSchema = subsetSchema(API_CONFIG_KEYS);
+export type ApiConfig = z.infer<typeof ApiConfigSchema>;
+
+/** Like `loadConfig`, for `API_CONFIG_KEYS` only. */
+export function loadApiConfig(env: RawEnv): ApiConfig {
+  return loadSubset(ApiConfigSchema, API_CONFIG_KEYS, env);
 }

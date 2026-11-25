@@ -8,10 +8,19 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@budget-helper/adapters": "workspace:*",
+    "@budget-helper/api-client": "workspace:*",
+    "@budget-helper/app-services": "workspace:*",
     "@budget-helper/contracts": "workspace:*",
     "@budget-helper/domain": "workspace:*",
-    "@budget-helper/app-services": "workspace:*",
-    "@budget-helper/adapters": "workspace:*",
-    "@budget-helper/api-client": "workspace:*"
+    "@hono/node-server": "1.19.18",
+    "@hono/swagger-ui": "0.6.2",
+    "@hono/zod-openapi": "1.6.3",
+    "hono": "4.13.17",
+    "jose": "6.2.17",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.13.0"
   }
 }

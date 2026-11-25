@@ -12,6 +12,7 @@ function memoryUsers(): UsersRepo & { map: Map<string, User> } {
       map.set(u.email, u);
       return Promise.resolve();
     },
+    recordLogin: () => Promise.reject(new Error('not used by the users CLI')),
     remove: (email) => Promise.resolve(map.delete(email.toLowerCase())),
     list: () => Promise.resolve([...map.values()].sort((a, b) => a.email.localeCompare(b.email))),
   };
