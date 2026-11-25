@@ -18,6 +18,7 @@
     "test:watch": "vitest",
     "test:live": "vitest run --config vitest.live.config.ts",
     "config:check": "tsx scripts/config-check.ts",
+    "dev": "pnpm run \"/^dev:(api|web)$/\"",
     "dev:api": "tsx watch apps/api/src/server.ts",
     "dev:web": "pnpm --filter @budget-helper/web dev",
     "gen:openapi": "tsx apps/api/src/gen-openapi.ts",
