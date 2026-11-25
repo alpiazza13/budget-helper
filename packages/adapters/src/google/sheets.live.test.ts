@@ -99,6 +99,19 @@ describe('Sheets adapter, live (dev spreadsheet)', () => {
     expect((await sheets.readCategoryVocab('spending')).length).toBeGreaterThan(0);
   });
 
+  it('reads the real spending tabs’ Category and Method dropdowns (read-only; counts only)', async () => {
+    const sheets = new SheetsAdapter({ client, spreadsheetId, titles: realTitles() });
+    for (const tabKey of ['spending', 'partner_spending'] as const) {
+      const lists = await sheets.readDropdownLists(tabKey);
+      const summary = (l: typeof lists.category) => (l.ok ? { ok: true, some: l.options.length > 0 } : l);
+      expect({ tabKey, category: summary(lists.category), method: summary(lists.method) }).toEqual({
+        tabKey,
+        category: { ok: true, some: true },
+        method: { ok: true, some: true },
+      });
+    }
+  });
+
   it('writes a row as real date + number + plain text, and reads it back exactly (ARCHITECTURE §3)', async () => {
     const sheets = scratchAdapter();
     expect(await sheets.findNextEmptyRow('spending')).toBe(2);

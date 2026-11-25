@@ -416,6 +416,112 @@ describe('SheetsAdapter', () => {
     expect(calls[1]?.url.searchParams.get('ranges')).toBe("'Spending'!A201:F700");
   });
 
+  describe('readDropdownLists', () => {
+    const list = (...options: string[]) => ({
+      columnType: 'DROPDOWN',
+      dataValidationRule: { condition: { type: 'ONE_OF_LIST', values: options.map((o) => ({ userEnteredValue: o })) } },
+    });
+    // The API omits 0-valued fields (columnIndex 0, startRowIndex 0, startColumnIndex 0).
+    const table = (over: Record<string, unknown> = {}) => ({
+      range: { endRowIndex: 900, endColumnIndex: 8 },
+      columnProperties: [
+        { columnType: 'DATE' },
+        { columnIndex: 1, columnType: 'TEXT' },
+        { columnIndex: 2, ...list('Groceries', 'Restaurants', '', 'Groceries', 'Travel') },
+        { columnIndex: 3, ...list('Card A', 'Venmo') },
+      ],
+      ...over,
+    });
+    const tablesRoute = (tables: unknown[]): FakeRoute => ({
+      path: /\/spreadsheets\/SHEET\?/,
+      body: { sheets: [{ tables }] },
+    });
+
+    it("reads C and D's options in the sheet's order, without blanks or repeats, in one request for the tab", async () => {
+      const { sheets, calls } = adapter([tablesRoute([table()])]);
+      expect(await sheets.readDropdownLists('partner_spending')).toEqual({
+        category: { ok: true, options: ['Groceries', 'Restaurants', 'Travel'] },
+        method: { ok: true, options: ['Card A', 'Venmo'] },
+      });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.url.searchParams.get('ranges')).toBe("'Partner''s Tab'!A1");
+      expect(calls[0]?.url.searchParams.get('fields')).toBe(
+        'sheets(tables(range,columnProperties(columnIndex,columnType,dataValidationRule)))',
+      );
+    });
+
+    it('finds the columns by their sheet position when the Table starts further right', async () => {
+      const shifted = table({
+        range: { startColumnIndex: 2, endColumnIndex: 4 },
+        columnProperties: [list('Groceries'), { columnIndex: 1, ...list('Cash') }],
+      });
+      const { sheets } = adapter([tablesRoute([shifted])]);
+      expect(await sheets.readDropdownLists('spending')).toEqual({
+        category: { ok: true, options: ['Groceries'] },
+        method: { ok: true, options: ['Cash'] },
+      });
+    });
+
+    it.each([
+      ['no Table', [], 'no_table'],
+      ['a Table below row 1', [table({ range: { startRowIndex: 5, endColumnIndex: 8 } })], 'no_table'],
+      ['a Table that ends before C', [table({ range: { endColumnIndex: 2 } })], 'no_table'],
+      ['two Tables over row 1', [table(), table()], 'several_tables'],
+    ])('falls back on %s (%s)', async (_label, tables, reason) => {
+      const { sheets } = adapter([tablesRoute(tables)]);
+      expect(await sheets.readDropdownLists('spending')).toEqual({
+        category: { ok: false, reason },
+        method: { ok: false, reason },
+      });
+    });
+
+    it('gives a reason per column: not a dropdown, another rule type, an empty list', async () => {
+      const odd = table({
+        columnProperties: [
+          { columnIndex: 2, columnType: 'TEXT' },
+          {
+            columnIndex: 3,
+            columnType: 'DROPDOWN',
+            dataValidationRule: { condition: { type: 'ONE_OF_RANGE', values: [{ userEnteredValue: '=Lists!A:A' }] } },
+          },
+        ],
+      });
+      const { sheets } = adapter([tablesRoute([odd])]);
+      expect(await sheets.readDropdownLists('spending')).toEqual({
+        category: { ok: false, reason: 'not_dropdown' },
+        method: { ok: false, reason: 'rule_type' },
+      });
+
+      const empty = table({
+        columnProperties: [
+          { columnIndex: 2, ...list(' ') },
+          { columnIndex: 3, ...list() },
+        ],
+      });
+      const second = adapter([tablesRoute([empty])]);
+      expect(await second.sheets.readDropdownLists('spending')).toEqual({
+        category: { ok: false, reason: 'empty_list' },
+        method: { ok: false, reason: 'empty_list' },
+      });
+    });
+
+    it('a failed request throws a value-free GoogleApiError naming the tab by key', async () => {
+      const { sheets } = adapter([
+        {
+          path: /\/spreadsheets\/SHEET\?/,
+          status: 403,
+          body: apiError(403, 'PERMISSION_DENIED', "no 'Partner''s Tab'"),
+        },
+      ]);
+      const err: unknown = await sheets.readDropdownLists('partner_spending').catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(GoogleApiError);
+      expect((err as Error).message).toBe(
+        'sheets readDropdownLists(partner_spending) failed: HTTP 403 PERMISSION_DENIED',
+      );
+      expect(JSON.stringify(err)).not.toContain('Partner');
+    });
+  });
+
   it('errors name the tab by key, never by title, and drop Google’s message', async () => {
     const { sheets } = adapter([
       {

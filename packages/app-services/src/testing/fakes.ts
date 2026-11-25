@@ -36,6 +36,8 @@ import {
   type FetchedMessage,
   type MailPort,
   type NewMessageIds,
+  type DropdownList,
+  type DropdownLists,
   type SheetColumn,
   type SheetPort,
   type SheetRowRead,
@@ -257,6 +259,18 @@ export class FakeRulesRepo implements RulesRepo {
 
 type AnyRow = SpendingRow | CalcioRow;
 
+/** A tab's dropdown options as tests set them; a column left out has no dropdown (`no_table`). */
+export interface FakeDropdowns {
+  category?: string[];
+  method?: string[];
+}
+
+function fakeDropdownLists(d: FakeDropdowns | undefined): DropdownLists {
+  const list = (options: string[] | undefined): DropdownList =>
+    options === undefined ? { ok: false, reason: 'no_table' } : { ok: true, options: [...options] };
+  return { category: list(d?.category), method: list(d?.method) };
+}
+
 /**
  * A spreadsheet in memory with the full `SheetPort`: rows start at row 2 (`undefined` = empty row), headers default to
  * the tab registry's. `writeCell` supports the price column (E) of spending tabs, the only cell publishing writes.
@@ -270,6 +284,13 @@ export class FakeSheetBook implements SheetPort {
   beforeWrite: ((tabKey: TabKey, rowNumber: number) => Error | undefined) | undefined;
   afterWrite: ((tabKey: TabKey, rowNumber: number) => Error | undefined) | undefined;
   failReads: Error | undefined;
+  /** Each spending tab's Table dropdowns; none by default (the lists then come from the rows and CARD_ROUTES). */
+  readonly dropdowns = new Map<SpendingTabKey, FakeDropdowns>();
+
+  readDropdownLists(tabKey: SpendingTabKey): Promise<DropdownLists> {
+    if (this.failReads) return Promise.reject(this.failReads);
+    return Promise.resolve(fakeDropdownLists(this.dropdowns.get(tabKey)));
+  }
 
   rowsOf(tabKey: TabKey): (AnyRow | undefined)[] {
     let rows = this.tabs.get(tabKey);
@@ -464,13 +485,26 @@ export class FakeMail implements MailPort {
 }
 
 /** Sheet rows per tab, as (date, priceCents[, category]) starting at row 2, plus each tab's category vocabulary. */
-export class FakeSheets implements Pick<SheetPort, 'findNextEmptyRow' | 'readRows' | 'readCategoryVocab'> {
+export class FakeSheets implements Pick<
+  SheetPort,
+  'findNextEmptyRow' | 'readRows' | 'readCategoryVocab' | 'readDropdownLists'
+> {
   readonly rows = new Map<TabKey, { date: string; priceCents: number; category?: string }[]>();
   readonly vocab = new Map<SpendingTabKey, string[]>();
+  /** Each spending tab's Table dropdowns; none by default. */
+  readonly dropdowns = new Map<SpendingTabKey, FakeDropdowns>();
   fail: Error | undefined;
   failVocab: Error | undefined;
+  failDropdowns: Error | undefined;
   readonly reads: TabKey[] = [];
   readonly vocabReads: SpendingTabKey[] = [];
+  readonly dropdownReads: SpendingTabKey[] = [];
+
+  readDropdownLists(tabKey: SpendingTabKey): Promise<DropdownLists> {
+    this.dropdownReads.push(tabKey);
+    if (this.failDropdowns) return Promise.reject(this.failDropdowns);
+    return Promise.resolve(fakeDropdownLists(this.dropdowns.get(tabKey)));
+  }
 
   readCategoryVocab(tabKey: SpendingTabKey) {
     this.vocabReads.push(tabKey);
