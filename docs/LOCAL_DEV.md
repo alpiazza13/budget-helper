@@ -102,7 +102,7 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 | `pnpm migrate [--dry-run]`                                | run pending data migrations (`scripts/migrations/`, ADR-0015)                                                           |
 | `pnpm users:add <email> --perms read,write[,admin]`       | allowlist a user, or change an existing user's permissions                                                              |
 | `pnpm users:list` / `pnpm users:remove <email>`           | show / revoke the allowlist                                                                                             |
-| `pnpm meta:unlock <name>`                                 | force-release a stuck lease (`sync`, `migrate`, `sheet:<tab>`, `publish:<suggestion id in lowercase>`)                  |
+| `pnpm meta:unlock <name>`                                 | force-release a stuck lease (`sync`, `migrate`, `sheet:<tab>`, `publish:<suggestion id>`)                               |
 | `pnpm rules:set <file>` / `pnpm rules:show [--text]`      | store a new parsing-rules version from a file (e.g. `./my-rules.md`) / show the active one (`--text` prints it)         |
 | `pnpm sync` / `pnpm sync:watch`                           | one sync run / every 15 min (see [Sync](#sync-budget-inbox--local-suggestions))                                         |
 | `pnpm sync:init --from-now` / `--since YYYY-MM-DD`        | set where sync starts: "now" (skip existing mail) or a New York date; `--force` replaces an existing cursor             |
