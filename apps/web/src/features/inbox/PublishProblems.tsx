@@ -12,7 +12,7 @@ import { summarize, timeAgo } from '../../format';
 import { useNow } from '../../lib/use-now';
 import { cn } from '../../lib/utils';
 import { useCanWrite } from '../auth/me-context';
-import { isStuckPublishing } from '../suggestion-editor/publish-result';
+import { isStuckPublishing } from '../../lib/publish-result';
 
 export function PublishProblems({ selectedId }: { selectedId: string | undefined }) {
   const failed = useSuggestionList('publish_failed', { refetchInterval: 60_000 });

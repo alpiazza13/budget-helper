@@ -17,7 +17,7 @@ import { useCanWrite } from '../auth/me-context';
 import { CandidatePicker } from './CandidatePicker';
 import { checkForm, fromOperation, isDirty, newAppendDraft, type OpDraft } from './form-model';
 import { OperationFields } from './OperationFields';
-import { isStuckPublishing, maybeWrittenRows, writtenRows } from './publish-result';
+import { isStuckPublishing, maybeWrittenRows, writtenRows } from '../../lib/publish-result';
 import { RejectDialog } from './RejectDialog';
 
 interface Props {
@@ -117,6 +117,7 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
               size="sm"
               variant="outline"
               className="mt-3"
+              disabled={busy}
               onClick={() => {
                 setDrafts([newAppendDraft(s.draft)]);
               }}

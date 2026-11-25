@@ -1,7 +1,7 @@
 import type { Suggestion } from '@budget-helper/contracts';
 import { toast } from 'sonner';
-import { describePublishError } from '../../api/messages';
-import { TAB_LABEL } from '../../format';
+import { describePublishError } from '../api/messages';
+import { TAB_LABEL } from '../format';
 
 /** A crashed publish leaves `publishing`; retry may resume it once its 2-minute lock expired (ADR-0020). */
 export const PUBLISH_LEASE_MS = 2 * 60_000;

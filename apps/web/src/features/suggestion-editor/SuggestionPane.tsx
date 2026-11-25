@@ -6,7 +6,7 @@ import { useSuggestion } from '../../api/queries';
 import { Badge } from '../../components/ui/badge';
 import { KIND_LABEL, timeAgo, WARNING_LABEL } from '../../format';
 import { useNow } from '../../lib/use-now';
-import { isStuckPublishing, writtenRows } from './publish-result';
+import { isStuckPublishing, writtenRows } from '../../lib/publish-result';
 import { SuggestionEditor } from './SuggestionEditor';
 
 const STATUS_LABEL = {

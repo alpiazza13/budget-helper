@@ -180,7 +180,8 @@ describe('rejecting a failed publish', () => {
       ],
       opStatus: [
         { index: 0, state: 'done', rowNumber: 88 },
-        { index: 1, state: 'failed' },
+        // The adjust stopped mid-write (the server keeps `writing` on the failed op): maybe in the sheet.
+        { index: 1, state: 'writing', rowNumber: 214 },
       ],
     });
     serveOne(failed, { publish_failed: [failed] });
@@ -194,6 +195,7 @@ describe('rejecting a failed publish', () => {
     await user.click(await within(pane).findByRole('button', { name: 'Reject' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent('Already written, and staying in the sheet: Partner spending row 88.');
+    expect(dialog).toHaveTextContent('Was being written when the publish stopped (check the sheet): Spending row 214.');
     expect(dialog).not.toHaveTextContent('Nothing is written to the sheet.');
   });
 

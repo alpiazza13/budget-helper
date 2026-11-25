@@ -38,8 +38,9 @@ export function SyncChip() {
   }, [fast]);
 
   // Re-read the lists only when a run finishes after the page loaded, not for the first status (they just loaded).
-  const lastRunAt = status.data?.lastRunAt;
-  const seenRunAt = useRef<string | undefined>(undefined);
+  // `undefined`: no status yet; `null`: loaded, no run has finished yet (a fresh install).
+  const lastRunAt = status.isSuccess ? (status.data.lastRunAt ?? null) : undefined;
+  const seenRunAt = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     if (lastRunAt === undefined) return;
     if (seenRunAt.current !== undefined && seenRunAt.current !== lastRunAt) {

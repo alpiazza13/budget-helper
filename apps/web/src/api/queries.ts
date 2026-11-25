@@ -31,7 +31,7 @@ import {
 } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { z } from 'zod';
-import { announcePublishResult } from '../features/suggestion-editor/publish-result';
+import { announcePublishResult } from '../lib/publish-result';
 import { api, isApiError, unwrap } from './client';
 import { describeError } from './messages';
 import { toWire } from './wire';

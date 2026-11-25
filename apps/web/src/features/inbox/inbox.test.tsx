@@ -1,8 +1,10 @@
 // The review loop end to end in the browser simulation: sign-in gate, inbox, approve / edit / reject, rollback.
 import type { Suggestion } from '@budget-helper/contracts';
+import { focusManager } from '@tanstack/react-query';
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
+import { keys } from '../../api/queries';
 import { detail, ID1, ID2, purchaseOp, suggestion } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { server } from '../../test/server';
@@ -147,6 +149,71 @@ describe('approve', () => {
     const { user } = renderApp(`/suggestions/${ID1}`);
     await user.click(await screen.findByRole('button', { name: 'Approve' }));
     expect(await screen.findByText(/Not published\. The tab's header row/)).toBeInTheDocument();
+  });
+
+  it('a window refocus during a slow approve neither reloads the open suggestion nor loses the result', async () => {
+    serve([suggestion(), suggestion({ id: ID2 })]);
+    let detailFetches = 0;
+    server.use(
+      // Mid-approve the server already has the suggestion `publishing` at a newer version: refetching it would
+      // remount the editor (its key is id:version) and drop the move to the next suggestion.
+      http.get('*/api/suggestions/:id', ({ params }) => {
+        if (params['id'] === ID1) detailFetches += 1;
+        const s =
+          params['id'] === ID1 && detailFetches > 1
+            ? suggestion({ status: 'publishing', version: 1 })
+            : suggestion({ id: String(params['id']) });
+        return HttpResponse.json(detail(s));
+      }),
+    );
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    server.use(
+      http.post('*/api/suggestions/:id/approve', async () => {
+        await gate;
+        return HttpResponse.json(published(suggestion()));
+      }),
+    );
+    const { user, client } = renderApp(`/suggestions/${ID1}`);
+    const list = await screen.findByRole('region', { name: 'Pending suggestions' });
+    await user.click(await screen.findByRole('button', { name: 'Approve' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Publishing…' })).toBeDisabled();
+    });
+
+    // The detail goes stale, then the window regains focus (e.g. back from the sheet's tab).
+    await client.invalidateQueries({ queryKey: keys.detail(ID1), refetchType: 'none' });
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(detailFetches).toBe(1);
+
+    release();
+    expect(await screen.findByText('Published: Spending row 12.')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(list).getByRole('link', { current: true })).toHaveAttribute('href', `/suggestions/${ID2}`);
+    });
+    focusManager.setFocused(undefined);
+  });
+
+  it('disables the strip’s Retry while the editor is publishing the same suggestion', async () => {
+    const failed = suggestion({ status: 'publish_failed', version: 3, publishError: 'sheets_error' });
+    server.use(
+      http.get('*/api/suggestions', ({ request }) =>
+        HttpResponse.json({
+          items: new URL(request.url).searchParams.get('status') === 'publish_failed' ? [failed] : [],
+        }),
+      ),
+      http.get('*/api/suggestions/:id', () => HttpResponse.json(detail(failed))),
+      http.post('*/api/suggestions/:id/retry', () => new Promise<never>(() => undefined)),
+    );
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    const strip = await screen.findByRole('region', { name: 'Publish problems' });
+    const pane = await screen.findByRole('article', { name: 'Open suggestion' });
+    await user.click(await within(pane).findByRole('button', { name: 'Retry' }));
+    await waitFor(() => {
+      expect(within(strip).getByRole('button', { name: 'Retry' })).toBeDisabled();
+    });
   });
 });
 
