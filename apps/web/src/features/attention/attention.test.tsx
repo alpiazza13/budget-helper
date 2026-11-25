@@ -3,7 +3,7 @@ import type { SourceEmail } from '@budget-helper/contracts';
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
-import { sourceEmail } from '../../test/factories';
+import { sourceEmail, suggestion } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { ME, server } from '../../test/server';
 
@@ -105,6 +105,23 @@ describe('Needs attention', () => {
     renderApp(`/attention/emails/${receipt.messageId}`);
     expect(await screen.findByRole('article', { name: 'Open email' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
+  });
+
+  it('counts a publishing suggestion only once it is stuck (2 minutes)', async () => {
+    serve([]);
+    const at = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
+    let publishing = [suggestion({ status: 'publishing', updatedAt: at(10_000) })];
+    server.use(
+      http.get('*/api/suggestions', ({ request: r }) =>
+        HttpResponse.json({ items: new URL(r.url).searchParams.get('status') === 'publishing' ? publishing : [] }),
+      ),
+    );
+    const { client } = renderApp('/attention');
+    expect(await screen.findByText('No ignored emails.')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/waiting/)).not.toBeInTheDocument();
+    publishing = [suggestion({ status: 'publishing', updatedAt: at(3 * 60_000) })];
+    await client.invalidateQueries();
+    expect(await screen.findByLabelText('1 waiting')).toBeInTheDocument();
   });
 
   it('says so when nothing is waiting', async () => {

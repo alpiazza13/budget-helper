@@ -9,6 +9,8 @@ import { describeError } from '../../api/messages';
 import { useEmailList, useSuggestionList } from '../../api/queries';
 import { SplitView } from '../../components/SplitView';
 import { Button } from '../../components/ui/button';
+import { isStuckPublishing } from '../../lib/publish-result';
+import { useNow } from '../../lib/use-now';
 import { PublishProblems } from '../inbox/PublishProblems';
 import { EmailPane, EmailRow } from './emails';
 
@@ -87,13 +89,15 @@ function EmailSection({
       <h2 className="mb-2 flex items-baseline gap-2 text-sm font-semibold">
         {title}{' '}
         <span className="text-muted-foreground font-normal">
-          {query.isSuccess ? `${items.length}${query.hasNextPage ? '+' : ''}` : ''}
+          {query.isSuccess && items.length > 0 ? `${items.length}${query.hasNextPage ? '+' : ''}` : ''}
         </span>
       </h2>
       {query.isPending ? <p className="text-muted-foreground text-sm">Loading…</p> : null}
       {query.isError ? <p className="text-destructive text-sm">{describeError(query.error)}</p> : null}
-      {query.isSuccess && items.length === 0 && !query.hasNextPage ? (
-        <p className="text-muted-foreground text-sm">{empty}</p>
+      {query.isSuccess && items.length === 0 ? (
+        <p className="text-muted-foreground text-sm">
+          {query.hasNextPage ? 'None in the latest emails. Load more to look further back.' : empty}
+        </p>
       ) : null}
       <ul className="flex flex-col gap-2">
         {items.map((e) => (
@@ -117,14 +121,24 @@ function EmailSection({
   );
 }
 
-/** For the nav: how many things are waiting here ("50+" style when a list has more pages). */
+/**
+ * For the nav: how many things are waiting here, `undefined` while loading or when nothing is ("50+" style when a
+ * list has more pages). A `publishing` suggestion counts only once it is stuck (2 minutes, like the retry strip),
+ * so an Approve in progress doesn't bump it.
+ */
 export function useAttentionCount(): string | undefined {
+  const now = useNow();
   const unparsed = useEmailList('unparsed', false, { refetchInterval: REFRESH_MS });
   const ignored = useEmailList('ignored', false, { refetchInterval: REFRESH_MS });
   const failed = useSuggestionList('publish_failed', { refetchInterval: REFRESH_MS });
   const publishing = useSuggestionList('publishing', { refetchInterval: 30_000 });
   const lists = [unparsed, ignored, failed, publishing];
-  if (!lists.every((q) => q.isSuccess)) return undefined;
-  const n = lists.reduce((sum, q) => sum + q.data.pages.reduce((s, p) => s + p.items.length, 0), 0);
-  return `${n}${lists.some((q) => q.hasNextPage) ? '+' : ''}`;
+  if (!unparsed.isSuccess || !ignored.isSuccess || !failed.isSuccess || !publishing.isSuccess) return undefined;
+  const items = (q: { data: { pages: { items: unknown[] }[] } }) =>
+    q.data.pages.reduce((s, p) => s + p.items.length, 0);
+  const stuck = publishing.data.pages.flatMap((p) => p.items).filter((s) => isStuckPublishing(s, now)).length;
+  const n = items(unparsed) + items(ignored) + items(failed) + stuck;
+  const more = lists.some((q) => q.hasNextPage);
+  if (n === 0) return undefined; // "0+" (only dismissed emails on the first pages) would say nothing useful
+  return `${n}${more ? '+' : ''}`;
 }

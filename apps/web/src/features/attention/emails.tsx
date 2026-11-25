@@ -43,7 +43,8 @@ export function whyNoSuggestion(e: SourceEmail): string {
   }
   if (e.disposition === 'unparsed') {
     return parser === undefined
-      ? 'Not recognized, and the AI found nothing to add to the budget (or wasn’t asked).'
+      ? 'Not recognized. The AI found nothing for the budget, or wasn’t asked (account-security mail, the daily ' +
+          'AI limit, or the AI unavailable).'
       : `From a known sender (${parser}), but its format wasn’t recognized.`;
   }
   return 'Has suggestions: approve or reject them in the inbox.';

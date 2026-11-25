@@ -48,8 +48,11 @@ function RulesEditor({ active }: { active: ParsingRules | null }) {
 
   const activeText = active?.text ?? '';
   const text = draft?.text ?? activeText;
+  // Back to the active text means not editing any more, so a version saved elsewhere later shows up.
   const edit = (next: string) => {
-    setDraft((d) => ({ text: next, baseVersion: d?.baseVersion ?? active?.version ?? 0 }));
+    setDraft((d) =>
+      next === activeText ? undefined : { text: next, baseVersion: d?.baseVersion ?? active?.version ?? 0 },
+    );
   };
   const dirty = draft !== undefined && draft.text !== activeText;
   const bytes = utf8Length(text);

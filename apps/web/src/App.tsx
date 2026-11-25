@@ -84,7 +84,7 @@ function Nav() {
           )}
         >
           {n.label}
-          {n.to === '/attention' && attention !== undefined && attention !== '0' ? (
+          {n.to === '/attention' && attention !== undefined ? (
             <Badge variant="warning" className="ml-1" aria-label={`${attention} waiting`}>
               {attention}
             </Badge>
