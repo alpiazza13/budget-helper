@@ -62,16 +62,18 @@ describe('Gmail adapter, live (budget inbox, read-only)', () => {
 
   it('the listing search leaves out only `processed` mail (and lists everything while that label is missing)', async () => {
     // Owner decision D3: `-label:processed` is in the search in every mode, so it must not hide mail when the label
-    // doesn't exist. Read-only; compares IDs and counts only.
+    // doesn't exist, and must hide exactly the labeled mail when it does. Read-only; compares IDs only. Mail that
+    // arrives during the test is handled by the listing order; mail you trash (or a local `pnpm dev` labels) during
+    // the few seconds it runs can make it fail: just re-run it.
     const since = new Date(Date.now() - 14 * DAY_MS);
-    const plain = async (): Promise<string[]> => {
+    const search = async (extra: string): Promise<string[]> => {
       const ids: string[] = [];
       let pageToken: string | undefined;
       do {
         const res = await callGoogle('gmail', 'live.list', () =>
           client.users.messages.list({
             userId: 'me',
-            q: `-in:drafts after:${Math.floor(since.getTime() / 1000)}`,
+            q: `-in:drafts ${extra}after:${Math.floor(since.getTime() / 1000)}`,
             maxResults: 500,
             ...(pageToken ? { pageToken } : {}),
           }),
@@ -85,14 +87,22 @@ describe('Gmail adapter, live (budget inbox, read-only)', () => {
     const exists = (labels.data.labels ?? []).some((l) => l.name?.toLowerCase() === 'processed');
     if (!exists) {
       // Listed second, so mail arriving in between can only add to it.
-      const all = await plain();
+      const all = await search('');
       const listed = new Set((await gmail.listMessageIdsSince(since)).ids);
       expect(all.every((id) => listed.has(id))).toBe(true);
     } else {
       // Listed first, so mail arriving in between is only in the plain listing.
       const listed = (await gmail.listMessageIdsSince(since)).ids;
-      const all = new Set(await plain());
-      expect(listed.every((id) => all.has(id))).toBe(true);
+      const labeled = new Set(await search('label:processed '));
+      const all = await search('');
+      const allSet = new Set(all);
+      // Nothing labeled is listed, everything listed exists, and nothing unlabeled is missing.
+      expect(listed.some((id) => labeled.has(id))).toBe(false);
+      expect(listed.every((id) => allSet.has(id))).toBe(true);
+      const listedSet = new Set(listed);
+      const missing = all.filter((id) => !labeled.has(id) && !listedSet.has(id));
+      // Only mail that arrived after the first listing may be missing from it (a handful at most).
+      expect(missing.length).toBeLessThanOrEqual(5);
     }
   }, 60_000);
 

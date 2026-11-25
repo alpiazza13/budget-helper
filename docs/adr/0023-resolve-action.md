@@ -4,7 +4,7 @@
 - Date: 2026-11-25
 
 ## Context
-Until now the only choice for a finished email was `GMAIL_TRASH_ENABLED=true|false`: trash it, or do nothing in Gmail (local dev). Before cutting over to the real inbox (Stage 8), the owner wants a reversible step: dogfood against real mail with each finished email labeled `processed` and marked read, then switch to trash once confident. The switch must not change *which* emails are acted on: **an email is trashed if and only if it would have been labeled**. Four places act on a finished email today:
+Until now the only choice for a finished email was `GMAIL_TRASH_ENABLED=true|false`: trash it, or do nothing in Gmail (local dev). Before cutting over to the real inbox (Stage 8), the owner wants a reversible step: dogfood against real mail with each finished email labeled `processed` and marked read, then switch to trash once confident. The switch must not change *which* emails are acted on: **an email is trashed if and only if it would have been labeled**. Three places act on a finished email today:
 - sync's rule for a second Venmo copy linked to an already resolved suggestion;
 - `trashResolvedEmails` after publish or reject;
 - Dismiss.

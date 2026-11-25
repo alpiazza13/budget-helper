@@ -286,6 +286,23 @@ describe('SyncService.run', () => {
     },
   );
 
+  it('a linked copy gone from Gmail by the time it is resolved: logged, nothing stored, the run carries on', async () => {
+    mail.resolveAction = 'label';
+    listing([venmoFwd('fwd', 'Partner Name paid you $40.00', 'Thu, Nov 20, 2026 at 8:00 PM')]);
+    await service().run();
+    const [first] = all();
+    suggestions.setStatus(first?.id ?? '', 'published');
+    listing([venmoDirect('dir', 'You paid First Last $40.00', NOON_NY + hours(5))], '30');
+    mail.gone.add('dir');
+    expect(await service().run()).toMatchObject({ linked: 1, resolved: 0, wouldResolve: 0, cursorAdvanced: true });
+    expect(logger.lines).toContainEqual({
+      level: 'warn',
+      event: 'sync.resolve_skipped',
+      fields: { messageId: 'dir', reason: 'gone_from_gmail' },
+    });
+    expect(emails.items.get('dir')?.resolved).toBeUndefined();
+  });
+
   it('prefers the exact-date transfer over one a day away', async () => {
     // Two $20 partner→owner transfers on Nov 19 and Nov 20 (owner's copies first); the partner's Nov 20 copy must
     // link to the Nov 20 suggestion, not the older Nov 19 one.

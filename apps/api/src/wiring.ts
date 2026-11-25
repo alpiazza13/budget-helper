@@ -1,5 +1,5 @@
 /**
- * Builds the real app from validated config: DynamoDB repositories, Google sign-in, Gmail (trash), a fresh Sheets
+ * Builds the real app from validated config: DynamoDB repositories, Google sign-in, Gmail (resolving), a fresh Sheets
  * adapter per request, the blob store, "Sync now" and the JSON logger.
  */
 import {

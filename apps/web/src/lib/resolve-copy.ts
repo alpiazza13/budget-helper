@@ -14,7 +14,7 @@ export function resolveEffect(action: ResolveAction | undefined): string {
     case 'none':
       return 'nothing happens to it in Gmail (resolving is off here: only logged)';
     case undefined:
-      return 'it is resolved in Gmail as configured';
+      return 'Gmail handles the email as the server is configured to';
   }
 }
 
