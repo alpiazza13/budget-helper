@@ -33,7 +33,7 @@ const validEnv = (): Record<string, string> => ({
   GMAIL_OAUTH_CLIENT_ID: 'gmail-client-sentinel',
   GMAIL_OAUTH_CLIENT_SECRET: 'gmail-secret-sentinel',
   GMAIL_REFRESH_TOKEN: 'refresh-token-sentinel',
-  GMAIL_TRASH_ENABLED: 'false',
+  GMAIL_RESOLVE_ACTION: 'none',
   INGEST_SENDERS: 'alerts@example.com,venmo@example.com',
   CALCIO_SUBJECT_REGEX: '^\\s*calcio update\\s*$',
   GOOGLE_SERVICE_ACCOUNT_KEY_FILE: './secrets/sa.json',
@@ -67,7 +67,7 @@ describe('config', () => {
   it('accepts a complete synthetic env and parses typed values', () => {
     const config = loadConfig(validEnv());
     expect(config.API_PORT).toBe(8787);
-    expect(config.GMAIL_TRASH_ENABLED).toBe(false);
+    expect(config.GMAIL_RESOLVE_ACTION).toBe('none');
     expect(config.LIVE_TESTS).toBe(false);
     expect(config.INGEST_SENDERS).toEqual(['alerts@example.com', 'venmo@example.com']);
     expect(config.CARD_ROUTES['bofa:*']?.tab).toBe('partner_spending');
@@ -120,7 +120,8 @@ describe('config', () => {
     ['API_PORT', 'not-a-port'],
     ['VENMO_DIRECT_OWNER', 'somebody'],
     ['SELF_EMAILS', 'not-an-email'],
-    ['GMAIL_TRASH_ENABLED', 'yes'],
+    ['GMAIL_RESOLVE_ACTION', 'true'],
+    ['GMAIL_RESOLVE_ACTION', 'delete'],
     ['TZ_LOCAL', 'Europe/Rome'],
     ['CARD_ROUTES', '{not json'],
     ['CARD_ROUTES', JSON.stringify({ 'wellsfargo:12': { tab: 'spending', method: 'X' } })],
@@ -140,6 +141,37 @@ describe('config', () => {
   it('lists unknown keys only from the provided key set', () => {
     const statuses = checkConfig({ ...validEnv(), TYPO_KEY: 'x' }, ['TYPO_KEY', 'NODE_ENV']);
     expect(statuses.filter((s) => s.status === 'unknown').map((s) => s.key)).toEqual(['TYPO_KEY']);
+  });
+
+  it.each(['none', 'label', 'trash'])('accepts GMAIL_RESOLVE_ACTION=%s', (action) => {
+    expect(loadConfig({ ...validEnv(), GMAIL_RESOLVE_ACTION: action }).GMAIL_RESOLVE_ACTION).toBe(action);
+  });
+
+  it('requires GMAIL_RESOLVE_ACTION (no default)', () => {
+    const env: Record<string, string> = { ...validEnv() };
+    delete env.GMAIL_RESOLVE_ACTION;
+    expect(statusOf(env, 'GMAIL_RESOLVE_ACTION')?.status).toBe('missing');
+    expect(() => loadConfig(env)).toThrow(ConfigError);
+    expect(() => loadSyncConfig(env)).toThrow(ConfigError);
+  });
+
+  it('refuses a leftover GMAIL_TRASH_ENABLED, naming its replacement, even next to the new key', () => {
+    const env = { ...validEnv(), GMAIL_TRASH_ENABLED: 'false' };
+    const status = checkConfig(env, ['GMAIL_TRASH_ENABLED']).filter((s) => s.key === 'GMAIL_TRASH_ENABLED');
+    expect(status).toEqual([
+      {
+        key: 'GMAIL_TRASH_ENABLED',
+        status: 'invalid',
+        reason: 'replaced by GMAIL_RESOLVE_ACTION: remove this line and set GMAIL_RESOLVE_ACTION=none|label|trash',
+      },
+    ]);
+    expect(isConfigOk(checkConfig(env))).toBe(false);
+    for (const load of [loadConfig, loadSyncConfig, loadApiConfig, loadGmailConfig]) {
+      expect(() => load(env)).toThrow(/GMAIL_TRASH_ENABLED: invalid \(replaced by GMAIL_RESOLVE_ACTION/);
+    }
+    // Loaders that don't touch Gmail (db:*, migrate) still work, so the owner can migrate before fixing .env.
+    expect(loadDataConfig(env).TABLE_PREFIX).toBeDefined();
+    expect(loadSheetsConfig(env).TAB_CALCIO_TITLE).toBe('calcio');
   });
 
   it('accepts a leftover removed key (AUTO_TRASH_IGNORED, Stage 7b) in every loader and drops it', () => {
@@ -169,7 +201,8 @@ describe('config', () => {
     }
     const output = [...reports, error].join('\n');
     for (const value of [...Object.values(env), ...Object.values(bad)]) {
-      if (value.length < 4 || ['test', 'false', 'fs', 'bedrock', 'partner', 'America/New_York'].includes(value))
+      // Enum values the report names as allowed options (e.g. `none` in "none|label|trash") aren't leaked input.
+      if (value.length < 4 || ['test', 'false', 'fs', 'bedrock', 'partner', 'none', 'America/New_York'].includes(value))
         continue;
       expect(output).not.toContain(value);
     }
@@ -212,7 +245,7 @@ describe('loadGmailConfig / loadSheetsConfig', () => {
 
   it('need only their own keys', () => {
     const gmail = loadGmailConfig(only(GMAIL_CONFIG_KEYS));
-    expect(gmail.GMAIL_TRASH_ENABLED).toBe(false);
+    expect(gmail.GMAIL_RESOLVE_ACTION).toBe('none');
     const sheets = loadSheetsConfig(only(SHEETS_CONFIG_KEYS));
     expect(sheets.TAB_CALCIO_TITLE).toBe('calcio');
   });

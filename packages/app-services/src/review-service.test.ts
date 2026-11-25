@@ -134,7 +134,7 @@ describe('edit', () => {
 
 describe('reject', () => {
   it('rejects with a note and trashes the email once everything is resolved', async () => {
-    mail.trashEnabled = true;
+    mail.resolveAction = 'trash';
     await suggestions.create(suggestion(1));
     await emails.create(email('m1', { suggestionIds: [sid(1)] }));
     const out = await service().reject(sid(1), 0, USER, 'did it by hand');
@@ -293,16 +293,53 @@ describe('emails', () => {
     expect(await codeOf(service().rawEmail('m1', 'text'))).toBe('not_found');
   });
 
-  it('dismiss: trash disabled → logged as would-trash, marked dismissed by the user', async () => {
+  it('dismiss: none → logged as would-resolve, marked dismissed by the user', async () => {
     await emails.create(email('m1', { disposition: 'unparsed' }));
     const out = await service().dismiss('m1', 0, USER);
     expect(out).toMatchObject({ dismissedAt: T0, dismissedBy: USER.email, version: 1 });
     expect(out.resolved).toBeUndefined();
-    expect(logger.lines.some((l) => l.event === 'email.would_trash')).toBe(true);
+    expect(logger.lines.some((l) => l.event === 'email.would_resolve')).toBe(true);
   });
 
-  it('dismiss: trash enabled → trashed; suggested emails, a second dismiss and stale versions are refused', async () => {
-    mail.trashEnabled = true;
+  it.each(['none', 'label', 'trash'] as const)(
+    'dismiss (%s): the same email reaches resolve, and what ran is stored',
+    async (mode) => {
+      mail.resolveAction = mode;
+      await emails.create(email('m1', { disposition: 'unparsed' }));
+      const out = await service().dismiss('m1', 0, USER);
+      expect(mail.resolveCalls).toEqual(['m1']);
+      expect(out.resolved).toEqual(mode === 'none' ? undefined : { at: T0, action: mode });
+      expect(out).toMatchObject({ dismissedAt: T0, dismissedBy: USER.email });
+      expect(logger.lines).toContainEqual({
+        level: 'info',
+        event: 'email.dismissed',
+        fields: { messageId: 'm1', resolved: mode },
+      });
+    },
+  );
+
+  it('dismiss: an email already labeled (e.g. a retry after version_conflict) is not trashed after a switch', async () => {
+    mail.resolveAction = 'trash';
+    const labeled = { at: '2026-11-19T10:00:00.000Z', action: 'label' as const };
+    await emails.create(email('m1', { disposition: 'ignored', resolved: labeled }));
+    const out = await service().dismiss('m1', 0, USER);
+    expect(mail.resolveCalls).toEqual([]);
+    expect(out.resolved).toEqual(labeled);
+    expect(out.dismissedAt).toBe(T0);
+  });
+
+  it('dismiss: a message gone from Gmail is still dismissed, with nothing stored', async () => {
+    mail.resolveAction = 'label';
+    await emails.create(email('m1', { disposition: 'unparsed' }));
+    mail.gone.add('m1');
+    const out = await service().dismiss('m1', 0, USER);
+    expect(out.resolved).toBeUndefined();
+    expect(out.dismissedAt).toBe(T0);
+    expect(logger.lines.some((l) => l.event === 'email.resolve_skipped')).toBe(true);
+  });
+
+  it('dismiss: trash → trashed; suggested emails, a second dismiss and stale versions are refused', async () => {
+    mail.resolveAction = 'trash';
     await emails.create(email('m1', { disposition: 'ignored' }));
     expect((await service().dismiss('m1', 0, USER)).resolved).toEqual({ at: T0, action: 'trash' });
     expect(mail.trashed).toEqual(['m1']);

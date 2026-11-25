@@ -241,17 +241,50 @@ describe('SyncService.run', () => {
     expect(suggester.purchaseCalls).toHaveLength(1);
   });
 
-  it('links a copy arriving in a later run, even to a published suggestion, and trashes it (here: would trash)', async () => {
-    listing([venmoFwd('fwd', 'Partner Name paid you $40.00', 'Thu, Nov 20, 2026 at 8:00 PM')]);
-    await service().run();
-    const [first] = all();
-    suggestions.setStatus(first?.id ?? '', 'published');
+  it.each(['none', 'label', 'trash'] as const)(
+    'links a copy arriving in a later run, even to a published suggestion, and resolves it (%s)',
+    async (mode) => {
+      mail.resolveAction = mode;
+      listing([venmoFwd('fwd', 'Partner Name paid you $40.00', 'Thu, Nov 20, 2026 at 8:00 PM')]);
+      await service().run();
+      const [first] = all();
+      suggestions.setStatus(first?.id ?? '', 'published');
 
-    listing([venmoDirect('dir', 'You paid First Last $40.00', NOON_NY + hours(5))], '30');
-    const summary = await service().run();
-    expect(summary).toMatchObject({ linked: 1, suggestionsCreated: 0, wouldTrash: 1, trashed: 0 });
-    expect(logger.lines).toContainEqual({ level: 'info', event: 'sync.would_trash', fields: { messageId: 'dir' } });
-  });
+      listing([venmoDirect('dir', 'You paid First Last $40.00', NOON_NY + hours(5))], '30');
+      const summary = await service().run();
+      // The same message reaches `resolve` in every mode; only what happens to it differs.
+      expect(mail.resolveCalls).toEqual(['dir']);
+      expect(summary).toMatchObject({
+        linked: 1,
+        suggestionsCreated: 0,
+        wouldResolve: mode === 'none' ? 1 : 0,
+        resolved: mode === 'none' ? 0 : 1,
+      });
+      if (mode === 'none') {
+        expect(logger.lines).toContainEqual({
+          level: 'info',
+          event: 'sync.would_resolve',
+          fields: { messageId: 'dir' },
+        });
+        expect(emails.items.get('dir')?.resolved).toBeUndefined();
+      } else {
+        expect(mail.resolved).toEqual([{ id: 'dir', action: mode }]);
+        expect(emails.items.get('dir')?.resolved).toMatchObject({ action: mode });
+      }
+    },
+  );
+
+  it.each(['none', 'label', 'trash'] as const)(
+    'never resolves a copy linked to a suggestion still pending (%s)',
+    async (mode) => {
+      mail.resolveAction = mode;
+      listing([venmoFwd('fwd', 'Partner Name paid you $40.00', 'Thu, Nov 20, 2026 at 8:00 PM')]);
+      await service().run();
+      listing([venmoDirect('dir', 'You paid First Last $40.00', NOON_NY + hours(5))], '30');
+      expect(await service().run()).toMatchObject({ linked: 1, resolved: 0, wouldResolve: 0 });
+      expect(mail.resolveCalls).toEqual([]);
+    },
+  );
 
   it('prefers the exact-date transfer over one a day away', async () => {
     // Two $20 partner→owner transfers on Nov 19 and Nov 20 (owner's copies first); the partner's Nov 20 copy must
@@ -527,13 +560,13 @@ describe('SyncService.run', () => {
   });
 
   it('never trashes an ignored or unparsed email: the owner dismisses it (Stage 7b)', async () => {
-    mail.trashEnabled = true;
+    mail.resolveAction = 'trash';
     listing([
       venmoDirect('r', 'Pal Person requests $5.00', NOON_NY),
       { id: 'u', internalDate: NOON_NY, from: 'someone@shop.example', subject: 'Your receipt', text: 'thanks' },
     ]);
     const summary = await service().run();
-    expect(summary).toMatchObject({ ignored: 1, unparsed: 1, trashed: 0, wouldTrash: 0 });
+    expect(summary).toMatchObject({ ignored: 1, unparsed: 1, resolved: 0, wouldResolve: 0 });
     expect(mail.trashed).toEqual([]);
     expect(emails.items.get('r')).toMatchObject({ disposition: 'ignored' });
     expect(emails.items.get('r')?.resolved).toBeUndefined();

@@ -317,7 +317,7 @@ export interface paths {
         put?: never;
         /**
          * Dismiss an unparsed or ignored email
-         * @description Trashes it (with `GMAIL_TRASH_ENABLED=false` only logs it) and marks it dismissed.
+         * @description Resolves it in Gmail per `GMAIL_RESOLVE_ACTION` (`label`: labels it `processed` and marks it read; `trash`: moves it to Trash; `none`: only logs it) and marks it dismissed.
          */
         post: {
             parameters: {

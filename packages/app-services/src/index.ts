@@ -8,7 +8,7 @@ export * from './blob-keys.js';
 export * from './sync-service.js';
 export * from './tab-lists.js';
 export * from './service-error.js';
-export * from './email-trash.js';
+export * from './email-resolve.js';
 export * from './publish-service.js';
 export * from './review-service.js';
 /**

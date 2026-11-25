@@ -38,7 +38,7 @@ const port = config.API_PORT;
 const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' }, (info) => {
   console.log(
     `API on http://localhost:${info.port} (NODE_ENV=${config.NODE_ENV}, tables ${config.TABLE_PREFIX}*, ` +
-      `trash ${config.GMAIL_TRASH_ENABLED ? 'ENABLED' : 'disabled'}, suggester ${config.SUGGESTER})`,
+      `resolve emails: ${config.GMAIL_RESOLVE_ACTION}, suggester ${config.SUGGESTER})`,
   );
 });
 server.on('error', (e: NodeJS.ErrnoException) => {

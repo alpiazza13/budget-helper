@@ -5,7 +5,13 @@
  * Errors thrown through these ports never contain email content, cell values, tab titles or URLs (CLAUDE.md rule 8):
  * Google's own error messages often quote the range, which includes the (private) partner tab title.
  */
-import type { DecodedMessage, SpendingTabKey, TabKey } from '@budget-helper/contracts';
+import type {
+  AppliedResolveAction,
+  DecodedMessage,
+  ResolveAction,
+  SpendingTabKey,
+  TabKey,
+} from '@budget-helper/contracts';
 import type { RowFor, SheetRowResult } from '@budget-helper/domain';
 
 /** What a `GoogleApiError` may say beyond status and reason: never free text. */
@@ -73,7 +79,12 @@ export interface NewMessageIds {
   usedFallback: boolean;
 }
 
-export type TrashResult = 'trashed' | 'disabled' | 'not_found';
+/**
+ * What `resolve` did: `resolved` with the action that ran (store it: the email is then never acted on again),
+ * `disabled` under `none` (no request; the caller logs "would resolve"), or `not_found` (the message is gone).
+ */
+export type ResolveResult =
+  { status: 'resolved'; action: AppliedResolveAction } | { status: 'disabled' } | { status: 'not_found' };
 
 export interface MailPort {
   /** The mailbox's current history ID ("now"), e.g. for `pnpm sync:init --from-now`. */
@@ -92,11 +103,14 @@ export interface MailPort {
   listMessageIdsSince(since: Date): Promise<Omit<NewMessageIds, 'usedFallback'>>;
   /** The message, decoded from its raw MIME; `undefined` if it no longer exists. */
   getMessage(id: string): Promise<FetchedMessage | undefined>;
+  /** `GMAIL_RESOLVE_ACTION`: what `resolve` does. Callers read it only to describe the action, never to decide. */
+  readonly resolveAction: ResolveAction;
   /**
-   * Move ONE message to Trash (never a thread, never a permanent delete: DESIGN §11). Returns `'disabled'` without
-   * calling Gmail when `GMAIL_TRASH_ENABLED=false`; the caller logs `would trash <id>`.
+   * Resolve ONE message (never a thread, never a permanent delete: DESIGN §11), the one place the setting is applied:
+   * `label` adds the `processed` label and marks it read in one request, `trash` moves it to Trash, `none` makes no
+   * request and returns `disabled`. Whether an email is done is decided by the callers, identically in every mode.
    */
-  trash(id: string): Promise<TrashResult>;
+  resolve(id: string): Promise<ResolveResult>;
 }
 
 // ---------- Sheets ----------

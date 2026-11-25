@@ -86,7 +86,7 @@ describe('approve', () => {
     expect(interactions.items[0]?.userEmail).toBe(USER.email);
     expect(memory.entries.get('merchant#corner deli')?.[0]?.row).toEqual(spendingRow());
     // Trash is disabled in the fake mailbox: logged, not trashed.
-    expect(logger.lines.some((l) => l.event === 'email.would_trash' && l.fields?.messageId === 'm1')).toBe(true);
+    expect(logger.lines.some((l) => l.event === 'email.would_resolve' && l.fields?.messageId === 'm1')).toBe(true);
     expect((await emails.get('m1'))?.resolved).toBeUndefined();
     // Locks released.
     expect(lock.held.size).toBe(0);
@@ -470,7 +470,7 @@ describe('retry', () => {
 
 describe('trash after publish', () => {
   beforeEach(() => {
-    mail.trashEnabled = true;
+    mail.resolveAction = 'trash';
   });
 
   it('trashes the source email once every linked suggestion is resolved', async () => {
@@ -509,9 +509,9 @@ describe('trash after publish', () => {
 
   it('a Gmail failure is logged and does not fail the publish', async () => {
     const s = await store(suggestion(1));
-    mail.fail.trash = () => new GoogleApiError('gmail', 'trash', 500, 'INTERNAL');
+    mail.fail.resolve = () => new GoogleApiError('gmail', 'trash', 500, 'INTERNAL');
     expect((await service().approve(s.id, 0, USER)).status).toBe('published');
-    expect(logger.lines.some((l) => l.event === 'email.trash_failed')).toBe(true);
+    expect(logger.lines.some((l) => l.event === 'email.resolve_failed')).toBe(true);
   });
 });
 

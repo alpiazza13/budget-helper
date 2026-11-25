@@ -16,6 +16,7 @@ import {
   type FallbackExtraction,
   type ParsingRules,
   type PurchaseEnrichment,
+  type ResolveAction,
   type SpendingTabKey,
   type SuggestionStatus,
   type TabKey,
@@ -41,7 +42,7 @@ import {
   type SheetColumn,
   type SheetPort,
   type SheetRowRead,
-  type TrashResult,
+  type ResolveResult,
 } from '../ports/google.js';
 import type { SyncTrigger } from '../ports/sync-trigger.js';
 import type { LogFields, Logger } from '../ports/logger.js';
@@ -444,10 +445,16 @@ export class FakeMail implements MailPort {
   listing: { ids: string[]; nextHistoryId: string } = { ids: [], nextHistoryId: '1' };
   historyExpired = false;
   readonly calls: { method: string; arg?: unknown }[] = [];
-  readonly trashed: string[] = [];
-  trashEnabled = false;
+  /** Every message `resolve` was called for, in every mode (`none` included): what the callers decided is done. */
+  readonly resolveCalls: string[] = [];
+  /** Messages actually acted on (`label` or `trash`), in order. */
+  readonly resolved: { id: string; action: 'label' | 'trash' }[] = [];
+  /** `GMAIL_RESOLVE_ACTION`; `none` by default, like local dev. */
+  resolveAction: ResolveAction = 'none';
+  /** Messages deleted from Gmail meanwhile: `resolve` answers `not_found` (outside `none`). */
+  readonly gone = new Set<string>();
   /** Throw from a method to simulate a Gmail failure. */
-  fail: Partial<Record<'list' | 'get' | 'trash', ((id?: string) => Error | undefined) | undefined>> = {};
+  fail: Partial<Record<'list' | 'get' | 'resolve', ((id?: string) => Error | undefined) | undefined>> = {};
 
   add(message: DecodedMessage, labelIds: string[] = ['INBOX']): void {
     this.messages.set(message.id, { message, threadId: `t-${message.id}`, historyId: '5', labelIds });
@@ -475,12 +482,19 @@ export class FakeMail implements MailPort {
     if (err) return Promise.reject(err);
     return Promise.resolve(copy(this.messages.get(id)));
   }
-  trash(id: string): Promise<TrashResult> {
-    const err = this.fail.trash?.(id);
+  /** IDs that `trash` moved to Trash (a view of `resolved`). */
+  get trashed(): string[] {
+    return this.resolved.filter((r) => r.action === 'trash').map((r) => r.id);
+  }
+  resolve(id: string): Promise<ResolveResult> {
+    this.resolveCalls.push(id);
+    const err = this.fail.resolve?.(id);
     if (err) return Promise.reject(err);
-    if (!this.trashEnabled) return Promise.resolve('disabled');
-    this.trashed.push(id);
-    return Promise.resolve('trashed');
+    const action = this.resolveAction;
+    if (action === 'none') return Promise.resolve({ status: 'disabled' });
+    if (this.gone.has(id)) return Promise.resolve({ status: 'not_found' });
+    this.resolved.push({ id, action });
+    return Promise.resolve({ status: 'resolved', action });
   }
 }
 

@@ -306,7 +306,9 @@ export function registerReviewRoutes(app: OpenAPIHono<AppEnv>, deps: AppDeps, pe
       path: '/api/emails/{messageId}/dismiss',
       tags: ['emails'],
       summary: 'Dismiss an unparsed or ignored email',
-      description: 'Trashes it (with `GMAIL_TRASH_ENABLED=false` only logs it) and marks it dismissed.',
+      description:
+        'Resolves it in Gmail per `GMAIL_RESOLVE_ACTION` (`label`: labels it `processed` and marks it read; `trash`: ' +
+        'moves it to Trash; `none`: only logs it) and marks it dismissed.',
       ...write(perm),
       request: { params: MessageIdParam, ...body(DismissEmailBody) },
       responses: { 200: json('The dismissed email', SourceEmailSchema), ...writeErrors },

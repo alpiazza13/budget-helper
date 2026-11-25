@@ -5,7 +5,7 @@
  * has an entry in `CONFIG_KEYS`. Reports produced here contain key names and generic reasons
  * only, NEVER values: several keys are private (ADR-0009) or secret.
  */
-import { SpendingTabKey } from '@budget-helper/contracts';
+import { ResolveAction, SpendingTabKey } from '@budget-helper/contracts';
 import { z } from 'zod';
 
 /** Raw env input: empty strings are treated as "not set". */
@@ -23,8 +23,6 @@ const csv = <T extends z.ZodType<string, string>>(item: T) =>
         .filter((t) => t.length > 0),
     )
     .pipe(z.array(item).min(1));
-
-const bool = z.enum(['true', 'false']).transform((v) => v === 'true');
 
 const email = z.email();
 
@@ -87,7 +85,8 @@ const fields = {
   GMAIL_OAUTH_CLIENT_ID: nonEmpty,
   GMAIL_OAUTH_CLIENT_SECRET: nonEmpty,
   GMAIL_REFRESH_TOKEN: nonEmpty,
-  GMAIL_TRASH_ENABLED: bool,
+  /** What resolving an email does (DESIGN §11, ADR-0023). Required everywhere: `none` locally, never `trash` in dev. */
+  GMAIL_RESOLVE_ACTION: ResolveAction,
   INGEST_SENDERS: csv(email),
   CALCIO_SUBJECT_REGEX: regexSource,
 
@@ -158,6 +157,25 @@ export const SECRET_KEYS = [
   'LOGIN_OAUTH_CLIENT_SECRET',
   'SESSION_JWT_SECRET',
 ] as const satisfies readonly ConfigKey[];
+
+/**
+ * Keys that were replaced by another key. A leftover one must never silently mean something (or nothing), so it is
+ * refused with a message naming its replacement: by `config:check`, by `loadConfig`, and by every subset loader that
+ * includes the replacement. (Removed keys with no replacement, like `AUTO_TRASH_IGNORED`, are just "unknown".)
+ */
+export const REPLACED_KEYS: Readonly<Record<string, ConfigKey>> = {
+  GMAIL_TRASH_ENABLED: 'GMAIL_RESOLVE_ACTION',
+};
+
+function replacedKeyStatuses(input: Record<string, string>, only?: ReadonlySet<string>): KeyStatus[] {
+  return Object.entries(REPLACED_KEYS)
+    .filter(([old, replacement]) => old in input && (only === undefined || only.has(replacement)))
+    .map(([old, replacement]) => ({
+      key: old,
+      status: 'invalid',
+      reason: `replaced by ${replacement}: remove this line and set ${replacement}=none|label|trash`,
+    }));
+}
 
 /** Env var names, for telling real keys apart from malformed `.env` lines (which can contain values). */
 export const ENV_KEY_PATTERN = /^[A-Z][A-Z0-9_]*$/;
@@ -263,7 +281,8 @@ export function checkConfig(env: RawEnv, unknownKeysFrom: readonly string[] = []
     return { key, status: 'unset', note: 'optional' };
   });
 
-  const known = new Set<string>(CONFIG_KEYS);
+  statuses.push(...replacedKeyStatuses(input));
+  const known = new Set<string>([...CONFIG_KEYS, ...Object.keys(REPLACED_KEYS)]);
   for (const key of unknownKeysFrom) {
     // A "key" that isn't an env-var name came from a malformed line and may contain a value: never echo it.
     if (!known.has(key) && ENV_KEY_PATTERN.test(key)) statuses.push({ key, status: 'unknown' });
@@ -303,8 +322,9 @@ export class ConfigError extends Error {
 
 /** Parse and validate config, failing fast with a value-free error. */
 export function loadConfig(env: RawEnv): Config {
-  const result = ConfigSchema.safeParse(normalize(env));
-  if (!result.success) throw new ConfigError(checkConfig(env));
+  const input = normalize(env);
+  const result = ConfigSchema.safeParse(input);
+  if (!result.success || replacedKeyStatuses(input).length > 0) throw new ConfigError(checkConfig(env));
   return result.data;
 }
 
@@ -327,10 +347,13 @@ function subsetSchema<const K extends ConfigKey>(keys: readonly K[]) {
 
 /** Parse `env` with a subset schema. The error lists only the subset's keys, never values. */
 function loadSubset<T>(schema: z.ZodType<T>, keys: readonly ConfigKey[], env: RawEnv): T {
-  const result = schema.safeParse(normalize(env));
-  if (!result.success) {
-    const keySet = new Set<string>(keys);
-    throw new ConfigError(checkConfig(env).filter((s) => keySet.has(s.key)));
+  const input = normalize(env);
+  const result = schema.safeParse(input);
+  const keySet = new Set<string>(keys);
+  const replaced = replacedKeyStatuses(input, keySet);
+  if (!result.success || replaced.length > 0) {
+    const leftovers = new Set(replaced.map((s) => s.key));
+    throw new ConfigError(checkConfig(env).filter((s) => keySet.has(s.key) || leftovers.has(s.key)));
   }
   return result.data;
 }
@@ -356,13 +379,13 @@ export function loadDataConfig(env: RawEnv): DataConfig {
   return loadSubset(DataConfigSchema, DATA_CONFIG_KEYS, env);
 }
 
-/** What the Gmail adapter needs: the inbox credentials and the trash switch. */
+/** What the Gmail adapter needs: the inbox credentials and what resolving an email does. */
 export const GMAIL_CONFIG_KEYS = [
   'GMAIL_ACCOUNT',
   'GMAIL_OAUTH_CLIENT_ID',
   'GMAIL_OAUTH_CLIENT_SECRET',
   'GMAIL_REFRESH_TOKEN',
-  'GMAIL_TRASH_ENABLED',
+  'GMAIL_RESOLVE_ACTION',
 ] as const satisfies readonly ConfigKey[];
 export const GmailConfigSchema = subsetSchema(GMAIL_CONFIG_KEYS);
 export type GmailConfig = z.infer<typeof GmailConfigSchema>;

@@ -40,7 +40,7 @@ import {
   withStoredRowRefs,
   type AdjustCheck,
 } from '@budget-helper/domain';
-import { trashResolvedEmails } from './email-trash.js';
+import { resolveSourceEmails } from './email-resolve.js';
 import {
   GoogleApiError,
   RowNotEmptyError,
@@ -81,7 +81,7 @@ export interface PublishDeps {
   memory: Pick<MemoryRepo, 'put'>;
   /** One adapter per request: its header check is cached for its lifetime (DESIGN §10). */
   sheets: SheetPort;
-  mail: Pick<MailPort, 'trash'>;
+  mail: Pick<MailPort, 'resolve'>;
   lock: LockPort;
   clock: Clock;
   logger: Logger;
@@ -201,7 +201,7 @@ export class PublishService {
       return this.recordFailure(run.s, current, toStop(e));
     }
     await this.remember(run.s);
-    await trashResolvedEmails(this.deps, run.s);
+    await resolveSourceEmails(this.deps, run.s);
     return run.s;
   }
 

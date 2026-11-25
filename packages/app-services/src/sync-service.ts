@@ -3,7 +3,7 @@
  *
  * One run: take `lock#sync`; list message IDs since the cursor (history, or every message since `startFrom` / after an
  * expired history); for each new message: fetch → skip Spam/Trash/drafts and mail the inbox sent → parse → Venmo
- * dedupe/link → suggester → draft → duplicate check → store (blobs, suggestions, then the email last) → trash if due;
+ * dedupe/link → suggester → draft → duplicate check → store (blobs, suggestions, then the email last) → resolve if due;
  * then advance the cursor.
  *
  * Every other message is stored (ADR-0018): one no parser handles becomes `unparsed`, shown under "Needs attention"
@@ -198,9 +198,10 @@ export interface SyncSummary {
   suggestionsCreated: number;
   /** Venmo copies linked to an existing suggestion. */
   linked: number;
-  trashed: number;
-  /** Trash was due but `GMAIL_TRASH_ENABLED=false`. */
-  wouldTrash: number;
+  /** Linked copies labeled or trashed in Gmail (per `GMAIL_RESOLVE_ACTION`). */
+  resolved: number;
+  /** Resolving was due but `GMAIL_RESOLVE_ACTION=none`. */
+  wouldResolve: number;
   /** Stored as `unparsed` because processing failed after the fetch. */
   processingErrors: number;
   /** Couldn't be fetched or stored; retried next run (the cursor didn't advance) unless given up on. */
@@ -334,8 +335,8 @@ class RunState {
       unparsed: 0,
       suggestionsCreated: 0,
       linked: 0,
-      trashed: 0,
-      wouldTrash: 0,
+      resolved: 0,
+      wouldResolve: 0,
       processingErrors: 0,
       notStored: 0,
       gaveUp: [],
@@ -590,7 +591,7 @@ export class SyncService {
       suggestions: processed.created.length,
       linked: processed.newLinks,
     });
-    await this.trashIfDue(email, processed, run);
+    await this.resolveIfDue(email, processed, run);
   }
 
   /** Parse and turn the events into new suggestions or links. Nothing is written here. */
@@ -1089,28 +1090,35 @@ export class SyncService {
   }
 
   /**
-   * Only a copy linked to suggestions the owner already published or rejected (DESIGN §11). Sync never trashes an
+   * Only a copy linked to suggestions the owner already published or rejected (DESIGN §11). Sync never resolves an
    * email nobody reviewed: `ignored` and `unparsed` ones wait in Needs attention for Dismiss (owner rule, Stage 7b).
+   * `email` is the record this run just created, so it can't be resolved yet; the check is kept so every caller uses
+   * the same "already resolved" rule (`resolved` set, by any action).
    */
-  private async trashIfDue(email: SourceEmail, processed: Processed, run: RunState): Promise<void> {
+  private async resolveIfDue(email: SourceEmail, processed: Processed, run: RunState): Promise<void> {
     const due =
+      email.resolved === undefined &&
       processed.disposition === 'suggested' &&
       processed.created.length === 0 &&
       allSuggestionsResolved(processed.linkTo.map((s) => s.status));
     if (!due) return;
     const { mail, emails, logger, clock } = this.deps;
     try {
-      const result = await mail.trash(email.messageId);
-      if (result === 'disabled') {
-        run.summary.wouldTrash++;
-        logger.info('sync.would_trash', { messageId: email.messageId });
-      } else if (result === 'trashed') {
-        run.summary.trashed++;
-        await emails.update({ ...email, resolved: { at: clock.now().toISOString(), action: 'trash' } }, email.version);
+      const result = await mail.resolve(email.messageId);
+      if (result.status === 'disabled') {
+        run.summary.wouldResolve++;
+        logger.info('sync.would_resolve', { messageId: email.messageId });
+      } else if (result.status === 'resolved') {
+        run.summary.resolved++;
+        logger.info('sync.resolved', { messageId: email.messageId, action: result.action });
+        await emails.update(
+          { ...email, resolved: { at: clock.now().toISOString(), action: result.action } },
+          email.version,
+        );
       }
     } catch (e) {
       if (isFatal(e)) throw e;
-      logger.warn('sync.trash_failed', { messageId: email.messageId, error: describeError(e) });
+      logger.warn('sync.resolve_failed', { messageId: email.messageId, error: describeError(e) });
     }
   }
 }

@@ -1,6 +1,7 @@
 /**
  * Live Gmail tests (`pnpm test:live`, LIVE_TESTS=1) against the budget inbox. READ-ONLY: the adapter is built with
- * trashing forced off, and `trash` is never called (CLAUDE.md rule 3). Messages are decoded and validated, never
+ * `resolveAction: 'none'` whatever `.env` says, so `resolve` makes no request (CLAUDE.md rule 3: live tests always
+ * `none`). Messages are decoded and validated, never
  * printed: assertions only compare booleans, counts and ID shapes.
  */
 import { WrongMailboxError } from '@budget-helper/app-services';
@@ -23,7 +24,7 @@ beforeAll(() => {
   gmail = new GmailAdapter({
     client,
     account: config.GMAIL_ACCOUNT,
-    trashEnabled: false,
+    resolveAction: 'none',
   });
 });
 
@@ -41,7 +42,7 @@ function alertsQuery(): string {
 describe('Gmail adapter, live (budget inbox, read-only)', () => {
   it('the token is for GMAIL_ACCOUNT, and another expected account is refused', async () => {
     await expect(gmail.currentHistoryId()).resolves.toMatch(/^\d+$/);
-    const wrong = new GmailAdapter({ client, account: 'someone@example.com', trashEnabled: false });
+    const wrong = new GmailAdapter({ client, account: 'someone@example.com', resolveAction: 'none' });
     await expect(wrong.currentHistoryId()).rejects.toBeInstanceOf(WrongMailboxError);
   });
 
@@ -79,7 +80,7 @@ describe('Gmail adapter, live (budget inbox, read-only)', () => {
     expect(await gmail.getMessage('1000000000000001')).toBeUndefined();
   });
 
-  it('never trashes in live tests', async () => {
-    expect(await gmail.trash('1000000000000001')).toBe('disabled');
+  it('never resolves (labels or trashes) in live tests', async () => {
+    expect(await gmail.resolve('1000000000000001')).toEqual({ status: 'disabled' });
   });
 });

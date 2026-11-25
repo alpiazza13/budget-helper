@@ -7,7 +7,7 @@
  *
  * Needs a starting cursor first: `pnpm sync:init --from-now` or `--since YYYY-MM-DD`. `SUGGESTER=fake` works offline;
  * `SUGGESTER=bedrock` calls Claude on Bedrock with `AWS_PROFILE` (`--verbose` also prints token counts per call).
- * Nothing is trashed while `GMAIL_TRASH_ENABLED=false` (it prints `sync.would_trash messageId=…`).
+ * Nothing is done in Gmail while `GMAIL_RESOLVE_ACTION=none` (it prints `sync.would_resolve messageId=…`).
  */
 import { parseArgs } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -35,7 +35,7 @@ const env = loadSyncEnvOrExit(values.env);
 const p = syncPersistence(env);
 const logger = consoleLogger(values.verbose === true);
 console.log(
-  `(${describeTarget(env.config)}; trash ${env.config.GMAIL_TRASH_ENABLED ? 'ENABLED' : 'disabled'}; ` +
+  `(${describeTarget(env.config)}; resolve emails: ${env.config.GMAIL_RESOLVE_ACTION}; ` +
     `suggester ${env.config.SUGGESTER})`,
 );
 

@@ -78,7 +78,9 @@ const fmt = (fields: LogFields | undefined) =>
 export function consoleLogger(verbose: boolean): Logger {
   return {
     info: (event, fields) => {
-      if (verbose || event === 'sync.would_trash') console.log(`${event} ${fmt(fields)}`.trim());
+      if (verbose || event === 'sync.would_resolve' || event === 'sync.resolved') {
+        console.log(`${event} ${fmt(fields)}`.trim());
+      }
     },
     warn: (event, fields) => {
       console.warn(`warn ${event} ${fmt(fields)}`.trim());
