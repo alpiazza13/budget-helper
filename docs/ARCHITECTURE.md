@@ -56,13 +56,14 @@ budget-helper/
 │  │  ├─ src/auth/         # Google sign-in client, session/state tokens, PKCE
 │  │  ├─ src/routes/       # auth, system (health, me), review (suggestions, emails, sync, meta, rules)
 │  │  ├─ src/middleware/   # request ID + access log, session/permissions, csrf, error mapping
-│  │  └─ src/openapi-files.ts # generates the api-client contract (pnpm gen:openapi)
+│  │  ├─ src/openapi-files.ts # generates the api-client contract (pnpm gen:openapi)
+│  │  └─ src/e2e/          # the e2e API: createApp over in-memory fakes + synthetic seed (ADR-0022; never in prod)
 │  └─ web/                 # Vite + React + TS SPA (pnpm dev:web on 5173; build → dist/site)
 │     ├─ src/api/          # openapi-fetch client (generated types), zod-checked responses, TanStack Query hooks
 │     ├─ src/components/ui/# shadcn/ui components, copied in (ADR-0021)
 │     ├─ src/features/     # auth, inbox, suggestion-editor, sync (7a); email-viewer, attention, history, rules (7b)
 │     ├─ src/test/         # MSW fake API, synthetic factories, render helper
-│     └─ e2e/              # Playwright (7b)
+│     └─ e2e/              # Playwright specs (*.e2e.ts) + config (7b; pnpm e2e, ADR-0022)
 ├─ packages/
 │  ├─ contracts/           # zod schemas shared by api, web, domain (DTOs, enums, Operation)
 │  ├─ domain/              # PURE logic, no I/O: parsers/ (forward unwrap, registry, one file per parser),
@@ -367,7 +368,7 @@ All config is read once by `packages/adapters/src/config.ts`, validated with zod
 | Adapters | Vitest + DynamoDB Local; Gmail/Sheets through the real client libraries over a fake `fetch` with synthetic responses in Google's shapes (`google/fake-google.ts`); live tests (`*.live.test.ts`, `pnpm test:live`, `LIVE_TESTS=1`) | repo behavior; history paging and fallback, MIME decoding, trash guard; sheet header/next-row/write/read, no values in errors; publish resume after a simulated crash on a throwaway dev-sheet tab (`publish.live.test.ts`) |
 | API | Vitest calling `app.request()` (Hono), with app-services' in-memory fakes (`testing`) behind the routes | authz matrix, CSRF, validation, error codes, approve → one row, Retry-After |
 | Web | Vitest (jsdom) + React Testing Library + MSW, synthetic data only; an unhandled request fails the test | the form model (amounts, strict picks, tabs, drafts), the client (CSRF header, error codes, contract checks), sign-in gate and 401, inbox, approve/edit/reject request bodies, optimistic removal and rollback on `version_conflict`, `sheet_busy`, `publish_failed`, candidate picking, retry of stuck publishes, Sync now and `Retry-After` |
-| E2E | Playwright against the local stack with fake Gmail/Sheets/Suggester | sign-in (test-mode auth bypass, only allowed when `NODE_ENV=test`), approve, edit, reject, reimbursement |
+| E2E | Playwright (Chromium, `pnpm e2e`, its own CI job) against the e2e API: the real `createApp` over app-services' in-memory fakes with a synthetic seed, `NODE_ENV=test` ([ADR-0022](adr/0022-e2e-against-in-memory-api.md); LOCAL_DEV "End-to-end tests") | sign-in (`POST /api/auth/test-login`), approve, edit then approve, reject with a note, reimbursement (pick row → the row's price goes down), the email viewer in a real browser (sandbox, every remote load blocked by the CSP, inert links), Needs attention → Dismiss → History, rules save (admin) and read-only (reader); rows checked in the fake sheet |
 | AI eval | `pnpm eval` (`scripts/eval.ts`) | runs the Bedrock suggester, with the real rules and dev-sheet context, over: the parser fixtures with an owner-written `enrichment.expected.json`, the published suggestions in the local DB, and the synthetic unparsed emails in `scripts/eval/fallback-cases.json` (scored on the final draft). Reports agreement per field. `--fake` runs offline. At most the 50 most recently published suggestions are used, so a run is bounded (about 24 + 50 calls; not counted in the daily AI limit). Not part of CI (costs Bedrock tokens, under about $1 per run at Haiku 4.5's Bedrock price; DESIGN §12). |
 
 **Live Google tests** run only via `pnpm test:live`, never in `pnpm test` or CI, and refuse to start unless `LIVE_TESTS=1`. They read the repo's `.env` only, never `--env` or `.env.prod-local`; only `LIVE_TESTS` itself may come from the shell. The Sheets tests abort unless the spreadsheet's title contains `(dev)`, write only to a throwaway `bh-live-<ulid>` tab that they delete afterwards, and only read the real tabs (header check). The Gmail tests are read-only, with trashing forced off. Assertions compare booleans, counts and synthetic values, so no email or sheet content is printed.

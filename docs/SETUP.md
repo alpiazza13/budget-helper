@@ -27,6 +27,8 @@ pnpm gmail:authorize
 ```
 Needs `GMAIL_OAUTH_CLIENT_ID`, `GMAIL_OAUTH_CLIENT_SECRET` and `GMAIL_ACCOUNT` in `.env`. A browser opens. Sign in **as the budget inbox account** (not your personal one); Google warns "Google hasn't verified this app" → **Continue**, then approve `gmail.modify`. The script writes the refresh token straight into `.env` as `GMAIL_REFRESH_TOKEN` (it is never printed) and refuses, and revokes, a token for any account other than `GMAIL_ACCOUNT`. Then run `pnpm config:check` and `pnpm secrets:gitleaks`. While the app is in *Testing* the token expires after about 7 days: fine for capturing fixtures, not for sync. Redo this if you see `invalid_grant` (see RUNBOOK).
 
+**Optional: keep budget mail out of Spam.** Sync never reads the Spam folder, so an alert Gmail misfiles there would never reach the app (owner decision Q-C, Stage 7b: no code change). The inbox exists only for budget mail, so in Gmail (signed in as the budget inbox) you can tell it never to use Spam: Settings → **Filters and Blocked Addresses** → **Create a new filter** → in **From** type `*` (any sender) → **Create filter** → tick **Never send it to Spam** → **Create filter**. Real spam then shows up in the app (Needs attention) and you dismiss it. (Not verified when written: if Gmail refuses `*`, use `@` instead, and check the filter is listed afterwards.)
+
 ## 4. AWS account
 1. Create an AWS account (or reuse one). Turn on MFA for root. Create an admin **IAM Identity Center** user for yourself; this isn't a classic IAM user with access keys, so no permanent secret sits on disk:
    1. IAM Identity Center → choose the region you use for `AWS_REGION` → **Enable** (organization instance).
