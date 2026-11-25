@@ -1115,6 +1115,8 @@ export class SyncService {
           { ...email, resolved: { at: clock.now().toISOString(), action: result.action } },
           email.version,
         );
+      } else {
+        logger.warn('sync.resolve_skipped', { messageId: email.messageId, reason: 'gone_from_gmail' });
       }
     } catch (e) {
       if (isFatal(e)) throw e;

@@ -488,10 +488,11 @@ export class FakeMail implements MailPort {
   }
   resolve(id: string): Promise<ResolveResult> {
     this.resolveCalls.push(id);
+    const action = this.resolveAction;
+    // Like the adapter: `none` makes no request, so it can't fail.
+    if (action === 'none') return Promise.resolve({ status: 'disabled' });
     const err = this.fail.resolve?.(id);
     if (err) return Promise.reject(err);
-    const action = this.resolveAction;
-    if (action === 'none') return Promise.resolve({ status: 'disabled' });
     if (this.gone.has(id)) return Promise.resolve({ status: 'not_found' });
     this.resolved.push({ id, action });
     return Promise.resolve({ status: 'resolved', action });

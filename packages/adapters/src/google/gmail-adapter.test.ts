@@ -356,6 +356,59 @@ describe('GmailAdapter', () => {
       expect(calls.some((c) => c.url.pathname.endsWith('/modify'))).toBe(false);
     });
 
+    it('label: a cached ID that went stale (400) is looked up again and the modify retried once', async () => {
+      const { gmail, calls } = adapter(
+        [
+          profile('1'),
+          labels([{ id: 'Label_old', name: 'processed' }]),
+          modify('a1'),
+          // The owner deleted and recreated the label: the old ID is refused.
+          {
+            method: 'POST',
+            path: /\/messages\/b2\/modify$/,
+            status: 400,
+            body: apiError(400, 'INVALID_ARGUMENT', 'Invalid label'),
+          },
+          labels([{ id: 'Label_new', name: 'processed' }]),
+          modify('b2'),
+        ],
+        'label',
+      );
+      expect(await gmail.resolve('a1')).toEqual({ status: 'resolved', action: 'label' });
+      expect(await gmail.resolve('b2')).toEqual({ status: 'resolved', action: 'label' });
+      expect(calls.at(-1)?.body).toEqual({ addLabelIds: ['Label_new'], removeLabelIds: ['UNREAD'] });
+    });
+
+    it('label: a 404 with a cached ID is checked with a fresh ID before saying the message is gone', async () => {
+      const { gmail, calls } = adapter(
+        [
+          profile('1'),
+          labels([{ id: 'Label_7', name: 'processed' }]),
+          modify('a1'),
+          modify('b2', 404),
+          labels([{ id: 'Label_7', name: 'processed' }]),
+          modify('b2', 404),
+        ],
+        'label',
+      );
+      await gmail.resolve('a1');
+      expect(await gmail.resolve('b2')).toEqual({ status: 'not_found' });
+      expect(calls.filter((c) => c.url.pathname.endsWith('/labels'))).toHaveLength(2);
+    });
+
+    it('label: a 400 with a freshly looked-up ID is an error, not retried', async () => {
+      const { gmail, calls } = adapter(
+        [
+          profile('1'),
+          labels([{ id: 'Label_7', name: 'processed' }]),
+          { method: 'POST', path: /\/modify$/, status: 400, body: apiError(400, 'INVALID_ARGUMENT', 'x') },
+        ],
+        'label',
+      );
+      await expect(gmail.resolve('abc123')).rejects.toBeInstanceOf(GoogleApiError);
+      expect(calls.filter((c) => c.url.pathname.endsWith('/modify'))).toHaveLength(1);
+    });
+
     it('label: reports a message that is already gone', async () => {
       const { gmail } = adapter(
         [profile('1'), labels([{ id: 'Label_7', name: 'processed' }]), modify('abc123', 404)],

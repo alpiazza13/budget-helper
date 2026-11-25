@@ -85,7 +85,7 @@ describe('approve', () => {
     expect(interactions.items.map((i) => i.action)).toEqual(['approve']);
     expect(interactions.items[0]?.userEmail).toBe(USER.email);
     expect(memory.entries.get('merchant#corner deli')?.[0]?.row).toEqual(spendingRow());
-    // Trash is disabled in the fake mailbox: logged, not trashed.
+    // The fake mailbox resolves with `none` by default: logged, nothing done in Gmail.
     expect(logger.lines.some((l) => l.event === 'email.would_resolve' && l.fields?.messageId === 'm1')).toBe(true);
     expect((await emails.get('m1'))?.resolved).toBeUndefined();
     // Locks released.

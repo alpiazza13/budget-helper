@@ -85,7 +85,10 @@ const fields = {
   GMAIL_OAUTH_CLIENT_ID: nonEmpty,
   GMAIL_OAUTH_CLIENT_SECRET: nonEmpty,
   GMAIL_REFRESH_TOKEN: nonEmpty,
-  /** What resolving an email does (DESIGN §11, ADR-0023). Required everywhere: `none` locally, never `trash` in dev. */
+  /**
+   * What resolving an email does (DESIGN §11, ADR-0023). Required, no default. Local dev: `none` or `label`, never
+   * `trash` (CLAUDE.md rule 3); the Stage 8 cut-over's `.env.prod-local` and AWS use `trash`.
+   */
   GMAIL_RESOLVE_ACTION: ResolveAction,
   INGEST_SENDERS: csv(email),
   CALCIO_SUBJECT_REGEX: regexSource,
@@ -161,7 +164,8 @@ export const SECRET_KEYS = [
 /**
  * Keys that were replaced by another key. A leftover one must never silently mean something (or nothing), so it is
  * refused with a message naming its replacement: by `config:check`, by `loadConfig`, and by every subset loader that
- * includes the replacement. (Removed keys with no replacement, like `AUTO_TRASH_IGNORED`, are just "unknown".)
+ * includes the replacement. (Removed keys with no replacement, like `AUTO_TRASH_IGNORED`, are just "unknown".) An
+ * empty leftover (`GMAIL_TRASH_ENABLED=`) counts as unset, like every blank line, so it isn't refused: it means nothing.
  */
 export const REPLACED_KEYS: Readonly<Record<string, ConfigKey>> = {
   GMAIL_TRASH_ENABLED: 'GMAIL_RESOLVE_ACTION',

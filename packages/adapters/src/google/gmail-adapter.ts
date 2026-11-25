@@ -185,16 +185,30 @@ export class GmailAdapter implements MailPort {
       );
       return res ? { status: 'resolved', action } : { status: 'not_found' };
     }
-    const labelId = await this.processedLabel();
-    // One request: the label and "read" together, so an email is never half-done.
-    const res = await callGoogleOr404('gmail', 'messages.modify', () =>
+    const cached = this.processedLabelId !== undefined;
+    try {
+      const first = await this.modify(id, await this.processedLabel());
+      // A 404 with a cached label ID may mean the label is gone, not the message: check again with a fresh ID.
+      if (first || !cached) return first ? { status: 'resolved', action } : { status: 'not_found' };
+    } catch (e) {
+      // A 400 with a cached ID: the label was deleted or recreated since it was looked up (the API process and a warm
+      // Lambda keep one adapter). Anything else, or a fresh ID, is a real failure.
+      if (!cached || !(e instanceof GoogleApiError) || e.status !== 400) throw e;
+    }
+    this.processedLabelId = undefined;
+    const retried = await this.modify(id, await this.processedLabel());
+    return retried ? { status: 'resolved', action } : { status: 'not_found' };
+  }
+
+  /** One request: the label and "read" together, so an email is never half-done. `undefined`: no such message. */
+  private modify(id: string, labelId: string) {
+    return callGoogleOr404('gmail', 'messages.modify', () =>
       this.users.messages.modify({
         userId: 'me',
         id,
         requestBody: { addLabelIds: [labelId], removeLabelIds: ['UNREAD'] },
       }),
     );
-    return res ? { status: 'resolved', action } : { status: 'not_found' };
   }
 
   /**
@@ -213,12 +227,14 @@ export class GmailAdapter implements MailPort {
           }),
         );
         id = res.data.id ?? undefined;
+        if (id === undefined) throw new GoogleApiError('gmail', 'labels.create', res.status, 'MISSING_LABEL_ID');
       } catch (e) {
         if (!(e instanceof GoogleApiError) || e.status !== 409) throw e;
         id = await this.findProcessedLabel();
+        // Created by someone else, yet still not listed: say so rather than "no response".
+        if (id === undefined) throw new GoogleApiError('gmail', 'labels.list', 200, 'LABEL_NOT_LISTED_AFTER_409');
       }
     }
-    if (id === undefined) throw new GoogleApiError('gmail', 'labels.create', undefined, 'LABEL_NOT_FOUND');
     this.processedLabelId = id;
     return id;
   }
