@@ -22,11 +22,14 @@ export function UnsavedChangesGuard({
   dirty,
   writing,
   allowLeaving,
+  description = 'This suggestion has edits that aren’t saved. Save changes keeps them without publishing.',
 }: {
   dirty: boolean;
   /** A write is in flight: the edits are already on their way (an Approve with changes can't be "discarded"). */
   writing: boolean;
   allowLeaving: RefObject<boolean>;
+  /** What will be lost (the Rules screen says so for its text). */
+  description?: string;
 }) {
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
@@ -58,9 +61,7 @@ export function UnsavedChangesGuard({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Discard your changes?</DialogTitle>
-          <DialogDescription>
-            This suggestion has edits that aren’t saved. Save changes keeps them without publishing.
-          </DialogDescription>
+          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button

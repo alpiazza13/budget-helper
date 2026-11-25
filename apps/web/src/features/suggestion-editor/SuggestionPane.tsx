@@ -7,6 +7,8 @@ import { Badge } from '../../components/ui/badge';
 import { KIND_LABEL, timeAgo, WARNING_LABEL } from '../../format';
 import { useNow } from '../../lib/use-now';
 import { isStuckPublishing, writtenRows } from '../../lib/publish-result';
+import { SourceEmails } from '../email-viewer/SourceEmails';
+import { InteractionLog } from '../history/InteractionLog';
 import { SuggestionEditor } from './SuggestionEditor';
 
 const STATUS_LABEL = {
@@ -69,19 +71,7 @@ export function SuggestionPane({ id, nextId }: { id: string; nextId: string | un
         </ul>
       ) : null}
 
-      <section aria-label="Source email" className="text-sm">
-        {emails.map((e) => (
-          <div key={e.messageId} className="text-muted-foreground">
-            <span className="text-foreground">{e.subject || '(no subject)'}</span> · {e.from} · received{' '}
-            {timeAgo(e.internalDate, now)}
-          </div>
-        ))}
-        {missingMessageIds.length > 0 ? (
-          <p className="text-muted-foreground">
-            {missingMessageIds.length} source email(s) weren’t stored (see RUNBOOK); the suggestion still works.
-          </p>
-        ) : null}
-      </section>
+      <SourceEmails emails={emails} missingMessageIds={missingMessageIds} />
 
       <SuggestionEditor
         key={`${s.id}:${s.version}`}
@@ -90,6 +80,8 @@ export function SuggestionPane({ id, nextId }: { id: string; nextId: string | un
           void navigate(nextId === undefined ? '/' : `/suggestions/${nextId}`);
         }}
       />
+
+      <InteractionLog interactions={detail.data.interactions} />
     </article>
   );
 }

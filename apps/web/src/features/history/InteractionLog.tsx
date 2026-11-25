@@ -1,0 +1,47 @@
+/** A suggestion's audit log (F8): who did what and when, the reject note, and what an edit changed. */
+import type { Interaction, InteractionAction } from '@budget-helper/contracts';
+import { timeAgo } from '../../format';
+import { useNow } from '../../lib/use-now';
+import { changes } from './diff';
+
+const ACTION_LABEL: Record<InteractionAction, string> = {
+  edit: 'Edited',
+  approve: 'Approved',
+  reject: 'Rejected',
+  retry: 'Retried',
+  dismiss: 'Dismissed',
+};
+
+export function InteractionLog({ interactions }: { interactions: Interaction[] }) {
+  const now = useNow();
+  if (interactions.length === 0) return null;
+  const ordered = [...interactions].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
+  return (
+    <section aria-label="History of this suggestion" className="flex flex-col gap-2 text-sm">
+      <h3 className="font-semibold">History</h3>
+      <ol className="flex flex-col gap-2">
+        {ordered.map((i) => {
+          const lines = changes(i.before, i.after);
+          return (
+            <li key={i.id} className="rounded-md border p-2">
+              <p>
+                <span className="font-medium">{ACTION_LABEL[i.action]}</span>{' '}
+                <span className="text-muted-foreground">
+                  by {i.userEmail} · <time dateTime={i.at}>{timeAgo(i.at, now)}</time>
+                </span>
+              </p>
+              {i.note === undefined ? null : <p className="mt-1">Note: {i.note}</p>}
+              {lines.length > 0 ? (
+                <ul className="text-muted-foreground mt-1 list-disc pl-5" aria-label="Changes">
+                  {lines.map((l) => (
+                    <li key={l}>{l}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}

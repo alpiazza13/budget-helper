@@ -6,7 +6,14 @@
  */
 import {
   CandidatesResponse,
+  EmailDetail,
+  EmailPage,
+  ParsingRules,
   Permission,
+  RawEmail,
+  RulesResponse,
+  RulesVersions,
+  SourceEmail,
   Suggestion,
   SuggestionDetail,
   SuggestionPage,
@@ -14,7 +21,9 @@ import {
   SyncStatus,
   TabsMeta,
   UserEmail,
+  type EmailDisposition,
   type Operation,
+  type RawFormat,
   type SuggestionStatus,
 } from '@budget-helper/contracts';
 import {
@@ -33,7 +42,7 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { announcePublishResult } from '../lib/publish-result';
 import { api, isApiError, unwrap } from './client';
-import { describeError } from './messages';
+import { describeEmailError, describeError } from './messages';
 import { toWire } from './wire';
 
 export const Me = z.strictObject({ email: UserEmail, permissions: z.array(Permission) });
@@ -47,6 +56,12 @@ export const keys = {
   candidates: (id: string) => ['candidates', id] as const,
   tabs: ['meta', 'tabs'] as const,
   syncStatus: ['sync', 'status'] as const,
+  emailLists: ['emails'] as const,
+  emailList: (disposition: EmailDisposition, dismissed: boolean) => ['emails', disposition, dismissed] as const,
+  email: (messageId: string) => ['email', messageId] as const,
+  rawEmail: (messageId: string, format: RawFormat) => ['email-raw', messageId, format] as const,
+  rules: ['rules'] as const,
+  rulesVersions: ['rules', 'versions'] as const,
 };
 
 const PAGE_SIZE = 50;
@@ -143,6 +158,85 @@ export function useSyncStatus(refetchInterval: number) {
     queryKey: keys.syncStatus,
     queryFn: async () => unwrap(await api.GET('/api/sync/status'), SyncStatus),
     refetchInterval,
+  });
+}
+
+/**
+ * Emails of one disposition, newest first: still waiting (`dismissed: false`, Needs attention) or dismissed. A
+ * filtered page can be short while more follow, so "Load more" stays while there is a cursor.
+ */
+export function useEmailList(
+  disposition: EmailDisposition,
+  dismissed: boolean,
+  opts: { refetchInterval?: number } = {},
+) {
+  return useInfiniteQuery({
+    queryKey: keys.emailList(disposition, dismissed),
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) =>
+      unwrap(
+        await api.GET('/api/emails', {
+          params: {
+            query: {
+              disposition,
+              dismissed: dismissed ? 'true' : 'false',
+              limit: PAGE_SIZE,
+              ...(pageParam === undefined ? {} : { cursor: pageParam }),
+            },
+          },
+        }),
+        EmailPage,
+      ),
+    getNextPageParam: (last) => last.cursor,
+    ...(opts.refetchInterval === undefined ? {} : { refetchInterval: opts.refetchInterval }),
+  });
+}
+
+/** One stored email (metadata, no body) with the suggestions made from it. */
+export function useEmail(messageId: string | undefined) {
+  return useQuery({
+    queryKey: keys.email(messageId ?? ''),
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/api/emails/{messageId}', { params: { path: { messageId: messageId ?? '' } } }),
+        EmailDetail,
+      ),
+    enabled: messageId !== undefined,
+  });
+}
+
+/** One stored part of an email (`html`, `text` or `headers` JSON), or `null` when the email has no such part. */
+export function useRawEmail(messageId: string, format: RawFormat, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.rawEmail(messageId, format),
+    queryFn: async (): Promise<string | null> => {
+      try {
+        return unwrap(
+          await api.GET('/api/emails/{messageId}/raw', { params: { path: { messageId }, query: { format } } }),
+          RawEmail,
+        ).content;
+      } catch (e) {
+        if (isApiError(e, 'not_found')) return null;
+        throw e;
+      }
+    },
+    enabled,
+    // A stored email never changes.
+    staleTime: Infinity,
+  });
+}
+
+export function useRules() {
+  return useQuery({
+    queryKey: keys.rules,
+    queryFn: async () => unwrap(await api.GET('/api/rules'), RulesResponse).rules,
+  });
+}
+
+export function useRulesVersions() {
+  return useQuery({
+    queryKey: keys.rulesVersions,
+    queryFn: async () => unwrap(await api.GET('/api/rules/versions'), RulesVersions).versions,
   });
 }
 
@@ -375,6 +469,80 @@ export function useSyncNow() {
     mutationFn: async () => unwrap(await api.POST('/api/sync'), SyncStarted),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: keys.syncStatus });
+    },
+  });
+}
+
+type EmailListData = InfiniteData<EmailPage, string | undefined>;
+
+/**
+ * Dismiss an unparsed or ignored email: the API trashes it (or, with trash disabled, logs "would trash") and marks
+ * it dismissed. It leaves the waiting lists at once and comes back if the API refuses; any refusal re-reads.
+ */
+export function useDismiss(messageId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: ['dismiss', messageId],
+    mutationFn: async ({ version }: { version: number }) =>
+      unwrap(
+        await api.POST('/api/emails/{messageId}/dismiss', { params: { path: { messageId } }, body: { version } }),
+        SourceEmail,
+      ),
+    onMutate: async () => {
+      await qc.cancelQueries({ queryKey: keys.emailLists });
+      const before = qc.getQueriesData<EmailListData>({ queryKey: keys.emailLists });
+      qc.setQueriesData<EmailListData>({ queryKey: keys.emailLists }, (d) =>
+        d === undefined
+          ? d
+          : { ...d, pages: d.pages.map((p) => ({ ...p, items: p.items.filter((e) => e.messageId !== messageId) })) },
+      );
+      return { before };
+    },
+    onError: (e, _v, ctx) => {
+      for (const [key, data] of ctx?.before ?? []) qc.setQueryData(key, data);
+      toast.error(describeEmailError(e));
+    },
+    onSuccess: () => {
+      toast.success('Dismissed.');
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: keys.emailLists });
+      void qc.invalidateQueries({ queryKey: keys.email(messageId) });
+    },
+  });
+}
+
+/** Someone saved a newer rules version since the editor was opened (checked just before saving). */
+export class RulesChangedError extends Error {
+  constructor(readonly active: ParsingRules) {
+    super('rules changed');
+    this.name = 'RulesChangedError';
+  }
+}
+
+/**
+ * Save a new rules version (admin). `PUT /rules` has no "based on" version, so the active version is re-read first
+ * and the save stops with `RulesChangedError` if it moved, unless `force`.
+ */
+export function useSaveRules() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ text, baseVersion, force }: { text: string; baseVersion: number; force?: boolean }) => {
+      if (force !== true) {
+        const active = unwrap(await api.GET('/api/rules'), RulesResponse).rules;
+        if (active !== null && active.version !== baseVersion) throw new RulesChangedError(active);
+      }
+      return unwrap(await api.PUT('/api/rules', { body: { text } }), ParsingRules);
+    },
+    onError: (e) => {
+      if (!(e instanceof RulesChangedError)) toast.error(describeError(e));
+    },
+    onSuccess: (r) => {
+      qc.setQueryData(keys.rules, r);
+      toast.success(`Saved as version ${r.version}.`);
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: keys.rules });
     },
   });
 }

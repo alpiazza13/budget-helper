@@ -47,6 +47,10 @@ export const defaultHandlers = [
   http.get('*/api/suggestions', () => HttpResponse.json(emptyPage)),
   http.get('*/api/meta/tabs', () => HttpResponse.json(TABS)),
   http.get('*/api/sync/status', () => HttpResponse.json(SYNC_STATUS)),
+  // Needs attention's count in the nav lists waiting emails on every screen.
+  http.get('*/api/emails', () => HttpResponse.json(emptyPage)),
+  http.get('*/api/rules', () => HttpResponse.json({ rules: null })),
+  http.get('*/api/rules/versions', () => HttpResponse.json({ versions: [] })),
 ];
 
 export const server = setupServer(...defaultHandlers);
