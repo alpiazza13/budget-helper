@@ -102,14 +102,14 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 | `pnpm migrate [--dry-run]`                                | run pending data migrations (`scripts/migrations/`, ADR-0015)                                                           |
 | `pnpm users:add <email> --perms read,write[,admin]`       | allowlist a user, or change an existing user's permissions                                                              |
 | `pnpm users:list` / `pnpm users:remove <email>`           | show / revoke the allowlist                                                                                             |
-| `pnpm meta:unlock <name>`                                 | force-release a stuck lease (`sync`, `migrate`, `sheet:<tab>`)                                                          |
+| `pnpm meta:unlock <name>`                                 | force-release a stuck lease (`sync`, `migrate`, `sheet:<tab>`, `publish:<suggestion id>`)                               |
 | `pnpm rules:set <file>` / `pnpm rules:show [--text]`      | store a new parsing-rules version from a file (e.g. `./my-rules.md`) / show the active one (`--text` prints it)         |
 | `pnpm sync` / `pnpm sync:watch`                           | one sync run / every 15 min (see [Sync](#sync-budget-inbox--local-suggestions))                                         |
 | `pnpm sync:init --from-now` / `--since YYYY-MM-DD`        | set where sync starts: "now" (skip existing mail) or a New York date; `--force` replaces an existing cursor             |
 | `pnpm gmail:authorize`                                    | loopback OAuth for the budget inbox; writes `GMAIL_REFRESH_TOKEN` into `.env` (SETUP §3)                                |
 | `pnpm fixtures:capture --into <parser-id> --query "<gmail query>" --limit 5` | pull raw samples (incl. Trash, read-only) into gitignored `fixtures-raw/<parser-id>/`; a query starting with `-` needs `--query="-…"` |
 | `pnpm fixtures:scrub`                                     | scrub `fixtures-raw/` → `packages/domain/test/fixtures/` (review every file! see PARSERS.md)                            |
-| `pnpm dev:api [--env <file>]`                             | the API alone on http://localhost:8787 (watch mode; see [Signing in locally](#signing-in-locally))                      |
+| `pnpm dev:api [--env <file>]`                             | the API alone on http://localhost:8787 (watch mode; see [Signing in locally](#signing-in-locally) and [Reviewing through the API](#reviewing-through-the-api-until-the-web-app-stage-7a)) |
 | `pnpm gen:openapi`                                        | regenerate `packages/api-client/src/generated/` (`openapi.json` + `schema.ts`); commit them. Run after any route change: `pnpm test` fails while they're stale |
 | `pnpm eval [--fake] [--show] [--only enrich\|fallback]`   | run the Bedrock suggester over the eval cases and report agreement per field (a few cents; `--fake` is free)            |
 | `pnpm secrets:gitleaks`                                   | regenerate private gitleaks rules after changing `.env`                                                                 |
@@ -119,6 +119,7 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 ## Live Google tests
 `LIVE_TESTS=1 pnpm test:live` (or `LIVE_TESTS=1` in `.env`) runs `packages/*/src/**/*.live.test.ts` against the real APIs, using the repo's `.env` only (there's no `--env`, and apart from `LIVE_TESTS` itself, variables exported in your shell are ignored). It takes about 10 s. Run it after changing a Google adapter, after Google setup (SETUP §2), or when you suspect Google changed something.
 - **Sheets**: aborts unless the spreadsheet title contains `(dev)`. It creates a throwaway tab `bh-live-<id>` in the dev copy, writes and reads test rows there, and deletes the tab at the end. The real tabs are only read (header check, category vocabulary). If a run is killed midway, delete the leftover `bh-live-…` tab by hand.
+- **Publishing** (`publish.live.test.ts`, its own `bh-live-…` tab): `PublishService` over the real Sheets adapter, with a write that lands and then "crashes"; the retry must leave exactly one row, and a reimbursement must be subtracted once. Run just it with `LIVE_TESTS=1 pnpm test:live packages/adapters/src/google/publish.live.test.ts`.
 - **Gmail**: read-only against the budget inbox (history, the fallback query, decoding the newest few messages from the known alert senders or you, Trash included). Nothing is trashed: trashing is forced off.
 - Output shows pass/fail only: no email content, sheet values or tab titles.
 - Needs `GMAIL_*`, `INGEST_SENDERS` and `SELF_EMAILS` (to find alerts to decode), `BUDGET_SPREADSHEET_ID`, `TAB_*_TITLE` and the service-account key file (`pnpm config:check`).
@@ -151,6 +152,26 @@ pnpm dev:api                 # API on http://localhost:8787 (tsx watch; --env <f
 Swagger UI is at http://localhost:8787/api/docs (`NODE_ENV=development` only; signed in, since it loads `/api/openapi.json`, which needs `read`). From Stage 7a, `APP_BASE_URL` goes back to `http://localhost:5173` and the same paths work through the web app's proxy.
 
 Signing out: `POST /api/auth/logout` with the header `X-Requested-With: budget-helper` (every non-GET request needs it: CSRF). Sessions last 12 h. With `NODE_ENV=test` only, `POST /api/auth/test-login {"email": …}` signs in an allowlisted user without Google (for e2e tests); the Lambda runs only with `NODE_ENV=production`.
+
+## Reviewing through the API (until the web app, Stage 7a)
+`pnpm dev:api` now needs what sync needs too (Gmail, Sheets, identity, `SUGGESTER`; `pnpm config:check`), because the API trashes mail, writes the **dev sheet** and runs "Sync now" in its own process. Its startup line says whether trash is enabled. Sign in as above, then copy the `__Host-session` cookie's value from the browser (devtools → Application/Storage → Cookies → `http://localhost:8787`; it's a credential for 12 h: don't paste it anywhere else) and use curl. Every non-GET request needs the CSRF header.
+```bash
+S='__Host-session=<paste the value>'
+H=(-b "$S" -H 'X-Requested-With: budget-helper' -H 'content-type: application/json')
+curl -s -b "$S" localhost:8787/api/suggestions | jq '.items[] | {id, version, kind, operations}'   # pending, newest first
+curl -s -b "$S" localhost:8787/api/suggestions/<id> | jq                                             # + source emails, history
+curl -s "${H[@]}" -d '{"version":0}' localhost:8787/api/suggestions/<id>/approve | jq '{status, opStatus, publishError}'
+curl -s "${H[@]}" -d '{"version":0,"note":"did it by hand"}' localhost:8787/api/suggestions/<id>/reject | jq .status
+curl -s -b "$S" localhost:8787/api/suggestions/<id>/candidates | jq        # reimbursements: ranked rows per adjust
+curl -s "${H[@]}" -d '{"version":0,"opIndex":0,"rowNumber":123}' localhost:8787/api/suggestions/<id>/pick-row | jq .operations
+curl -s -b "$S" 'localhost:8787/api/emails?disposition=unparsed' | jq '.items[] | {messageId, subject, version}'
+curl -s "${H[@]}" -d '{"version":0}' localhost:8787/api/emails/<messageId>/dismiss | jq '{dismissedAt, trashedAt}'
+curl -s "${H[@]}" -X POST localhost:8787/api/sync; curl -s -b "$S" localhost:8787/api/sync/status | jq
+```
+- `version` is the suggestion's (or email's) current `version`; a stale one gets `409 version_conflict`.
+- Approve answers with the suggestion `published` (look at the dev sheet) or `publish_failed` with `publishError` (RUNBOOK). With `GMAIL_TRASH_ENABLED=false` the log shows `email.would_trash` instead of trashing.
+- "Sync now" runs in the API process (one JSON line `sync.run.finished` when done) and is refused within 5 minutes of the last run or request (`429`, `Retry-After`).
+- Swagger UI (`/api/docs`) documents every route, but its "Try it out" can't send the CSRF header, so only GETs work there.
 
 ## Running against the real sheet (after cut-over)
 Only after Stage 8 sign-off: set `BUDGET_SPREADSHEET_ID` to the real ID and `GMAIL_TRASH_ENABLED=true` in a separate `.env.prod-local`, and run with `pnpm dev --env .env.prod-local`. Don't make this your default `.env`.

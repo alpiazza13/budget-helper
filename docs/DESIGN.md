@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Draft v1 — approved for implementation |
-| Last updated | 2026-11-23 |
+| Last updated | 2026-11-24 |
 | Related | [ARCHITECTURE.md](ARCHITECTURE.md) · [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) · [ADRs](adr/) |
 
 > **Privacy rule for this repo:** the owner's partner is only ever called "partner" in code, docs, tests, commit messages and logs (the one exception: sign-in events log the signed-in email, §13). Her name, the real partner tab title, card digits, email addresses and the spreadsheet ID live only in `.env` (locally) and SSM Parameter Store (in AWS). See [ADR-0009](adr/0009-private-values-outside-git.md).
@@ -166,17 +166,17 @@ Rows are **net of reimbursement**: if someone pays the owner back for part of a 
 | Owner pays partner $N | mirror image: `adjust` partner's original row by −N **and** `append` to `spending` (assumption; see Q2) |
 | Friend pays partner | `adjust` partner's original row by −N (assumption; see Q2) |
 
-One rule produces the whole table (`planVenmo`, `packages/domain/src/suggestion-builder.ts`): if the **payee** is the owner or partner, their original row is adjusted by −N; if the **payer** is the owner or partner, they get a new row of N with Method `Venmo`. An adjust is created **without a row** (`rowRef` absent): the row is picked when the suggestion is viewed (below), and publishing refuses an adjust without one. The payer's row in a self↔partner transfer is provisional when created (payment date, description from the note): picking the original row copies its date, description, category and period into it (Stage 6b/7a). A payment whose account is unclear (forwarded by an unknown address) or whose counterparty is the account owner gets no operations and `needs_review`.
+One rule produces the whole table (`planVenmo`, `packages/domain/src/suggestion-builder.ts`): if the **payee** is the owner or partner, their original row is adjusted by −N; if the **payer** is the owner or partner, they get a new row of N with Method `Venmo`. An adjust is created **without a row** (`rowRef` absent): the row is picked when the suggestion is viewed (below), and publishing refuses an adjust without one. The payer's row in a self↔partner transfer is provisional when created (payment date, description from the note): picking the original row (`POST /suggestions/{id}/pick-row`, where the server reads the row from the sheet; edits can't set a row) copies its date, description, category and period into it, keeping its own category if the original's is blank. A payment whose account is unclear (forwarded by an unknown address) or whose counterparty is the account owner gets no operations and `needs_review`.
 
 **Dedupe**: a self↔partner transfer usually arrives twice (once from each Venmo account). Key: `venmo:{payer}:{payee}:{amountCents}:{localDate}`. The second email is linked to the existing suggestion instead of creating a new one, even if that suggestion is already published. The two copies' dates come from different places (the forward header vs. the direct copy's receive time), so near midnight, or with a delivery delay, they can differ by a day: the lookup also tries the key with the date ±1 day. Linking only proposes; the user still reviews it, and same-amount transfers between the two on adjacent days are rare. A copy is linked only to a suggestion that has exactly one copy so far, from the **other** person's account; otherwise (a second copy from the same account, or a third copy) it is a separate transfer and gets its own suggestion, flagged `possible_duplicate`.
 
 **Finding the original row** happens when the suggestion is viewed, not frozen when it's created, because the original may be approved later:
 - Candidates are **published rows** in the target tab: the last ~200 rows from the sheet, filtered to dates from (payment date − 21 days) to the payment date, with price ≥ N.
 - Ranking: token overlap between the Venmo note and the description, mention of the partner/"with", recency, and price closeness (exact half or exact amount scores higher).
-- The UI shows the top 5 in a dropdown. If the original is probably still pending in the app, the UI says to approve it first and then refresh the candidates.
+- The UI shows the top 5 in a dropdown. If the original is probably still pending in the app, the UI says to approve it first and then refresh the candidates. Ranking is `rankCandidates` (`packages/domain/src/candidates.ts`, built in Stage 6b ahead of the rest of 5c; owner decision D1).
 - No candidate → `no_candidate_row`. The user can type a row number, or reject and do it manually. Imperfect handling is acceptable in v1.
 
-**Safe adjust**: before writing, re-read the referenced row. If date, description and price all equal `expected`, write the new price. If not, search the tab for exactly one row matching `expected` (rows may have moved). If there is exactly one, use it; otherwise fail with `row_moved` and let the user re-pick.
+**Safe adjust**: before writing, re-read the referenced row. If date, description and price all equal `expected`, write the new price. If not, search the tab for exactly one row matching `expected` (rows may have moved). If there is exactly one, use it; otherwise fail with `row_moved` and let the user re-pick (allowed on the `publish_failed` suggestion for an adjust not yet written), then retry. A row already showing the adjusted price counts as done only after this publish's own write attempt, so a reimbursement is never subtracted twice ([ADR-0020](adr/0020-publish-in-request-resume-by-retry.md)). Two reimbursements of one row (two friends each paying $20 of a $60 dinner) each snapshot the price they see; while one stopped mid-write, the other is refused until it is retried or rejected.
 
 ## 9. Calcio
 
@@ -204,10 +204,11 @@ pending ──approve──▶ publishing ──ok──▶ published
    └──reject──▶ rejected                    └──reject──▶ rejected
 ```
 - Edits and approvals carry the suggestion's `version` (optimistic concurrency), so two users can't overwrite each other.
-- `approve` may include edited operations in the same call.
+- `approve` may include edited operations in the same call (e.g. a fallback draft completed into an `append`). Publishing refuses empty operations and an adjust without a picked row.
+- Publishing runs **inside the approve request** and answers with the result (owner decision D3, [ADR-0020](adr/0020-publish-in-request-resume-by-retry.md)). A crash leaves `publishing`; `retry` resumes it once its 2-minute lock has expired (`publishing ──retry──▶ publishing` is not drawn above).
 - Publishing runs operations **in order** and records per-operation status (`todo`, `writing`, `done`, `failed`), so a retry resumes where it stopped.
-- **No double appends**: an append marks itself `writing` with its intended row before calling Sheets. On retry, an op in `writing` first checks the last rows of the tab for that exact content. If it's found, the op is marked `done` without writing again.
-- **Per-tab lock** (a DynamoDB lease item) serializes appends so two approvals can't claim the same "next row".
+- **No double appends**: an append marks itself `writing` with its intended row before calling Sheets. On retry, an op in `writing` first checks **that row** for its exact content. If it's there, the op is marked `done` without writing again; otherwise it is written again. An identical row elsewhere is never taken as its own (it is usually another purchase: two subway rides on one day).
+- **Per-suggestion and per-tab locks** (DynamoDB lease items) serialize publishes, so two approvals can't claim the same "next row" and a crashed publish isn't resumed while it might still be running.
 - **Header check** before every write: row 1, columns A–F must exactly equal the tab registry's headers, or the publish fails with `schema_mismatch`. A match is cached for one invocation (one Sheets adapter instance); a mismatch is never cached.
 - Values are written with `valueInputOption=USER_ENTERED` as real numbers and dates. A text price would be skipped by the sheet's `SUM` total. Text cells (description, category, method, location, notes, period) are written with a leading apostrophe so Sheets keeps them as plain text: a merchant name from an email can never become a formula, and values like `3/4` aren't turned into dates.
 - The "next row" is found from the last non-empty cell in column A, never with `values.append`, because summary formulas sit to the right of the data. If the tab has no blank rows left, the app first adds the missing blank row at the bottom, as you would by hand ([ADR-0017](adr/0017-grow-full-tabs.md)).
@@ -217,7 +218,8 @@ pending ──approve──▶ publishing ──ok──▶ published
 - Trash **one message** (`users.messages.trash`) at a time, never the whole thread. Alerts with the same subject share a thread.
 - `suggested` emails: trash when every linked suggestion is `published` or `rejected`.
 - `ignored` emails (Venmo requests, statements): trash immediately if `AUTO_TRASH_IGNORED=true` (default `false` in v1, so behavior can be observed first).
-- `unparsed` emails with no suggestion: trash when the user clicks "Dismiss".
+- `unparsed` emails with no suggestion (and `ignored` ones): trash when the user clicks "Dismiss" (`POST /emails/{id}/dismiss`, which records `dismissedAt` and `dismissedBy`).
+- Trashing after a publish or reject is best effort: a failure is logged, and the email is tried again when a sibling suggestion is resolved. A suggestion whose source email was never stored (sync gave up on it) is skipped.
 - Never permanently delete. The OAuth scope is `gmail.modify`, which can't permanently delete anyway.
 - `GMAIL_TRASH_ENABLED=false` in dev. The Gmail adapter then makes no request and reports `disabled`; the caller logs what it *would* have trashed (`would trash <messageId>`).
 
@@ -282,4 +284,4 @@ pending ──approve──▶ publishing ──ok──▶ published
 ## 16. Decisions
 
 See [docs/adr](adr/). Summary:
-0002 serverless (no containers in prod) · 0003 DynamoDB · 0004 Zod + OpenAPI with Hono · 0005 poll Gmail history · 0006 deterministic parsers, then the AI · 0007 tab schemas in code · 0008 Google OIDC + allowlist + session cookie · 0009 private values outside git · 0010 message is the unit of processing · 0011 Vite SPA, not Next.js · 0012 Docker only for local dependencies · 0013 toolchain (Node 24, pnpm 12, TypeScript 6, lefthook, pinned gitleaks) · 0014 decoded, scrubbed parser fixtures · 0015 strict schema versions, upgraded by migrations · 0016 official Google clients behind a value-free error wrapper, raw Gmail messages decoded like the fixtures · 0017 appending to a full tab adds blank rows at the bottom first · 0018 store every budget-inbox email, not only allowlisted senders · 0019 Claude on Bedrock through Anthropic's Bedrock SDK, with structured outputs.
+0002 serverless (no containers in prod) · 0003 DynamoDB · 0004 Zod + OpenAPI with Hono · 0005 poll Gmail history · 0006 deterministic parsers, then the AI · 0007 tab schemas in code · 0008 Google OIDC + allowlist + session cookie · 0009 private values outside git · 0010 message is the unit of processing · 0011 Vite SPA, not Next.js · 0012 Docker only for local dependencies · 0013 toolchain (Node 24, pnpm 12, TypeScript 6, lefthook, pinned gitleaks) · 0014 decoded, scrubbed parser fixtures · 0015 strict schema versions, upgraded by migrations · 0016 official Google clients behind a value-free error wrapper, raw Gmail messages decoded like the fixtures · 0017 appending to a full tab adds blank rows at the bottom first · 0018 store every budget-inbox email, not only allowlisted senders · 0019 Claude on Bedrock through Anthropic's Bedrock SDK, with structured outputs · 0020 publish inside the approve request; a crash is resumed by retry.

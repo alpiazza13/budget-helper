@@ -52,9 +52,9 @@ budget-helper/
 │  │  ├─ src/wiring.ts     # real deps from config (DynamoDB Users, Google sign-in, JSON logger)
 │  │  ├─ src/server.ts     # local Node server entry (pnpm dev:api)
 │  │  ├─ src/lambda/api.ts # API Gateway handler (thin wrapper)
-│  │  ├─ src/lambda/sync.ts# sync worker handler (thin wrapper; Stage 6b)
+│  │  ├─ src/lambda/sync.ts# sync worker handler (scheduler, or "Sync now" `{runId}`)
 │  │  ├─ src/auth/         # Google sign-in client, session/state tokens, PKCE
-│  │  ├─ src/routes/       # auth, system (health, me); 6b: suggestions, emails, sync, meta, rules
+│  │  ├─ src/routes/       # auth, system (health, me), review (suggestions, emails, sync, meta, rules)
 │  │  ├─ src/middleware/   # request ID + access log, session/permissions, csrf, error mapping
 │  │  └─ src/openapi-files.ts # generates the api-client contract (pnpm gen:openapi)
 │  └─ web/                 # Vite + React + TS SPA
@@ -67,8 +67,10 @@ budget-helper/
 │  │                       #   routing, dedupe, tab registry, suggestion builder, candidate ranking, money/date utils
 │  │  └─ test/fixtures/    #   scrubbed email fixtures per parser (ADR-0014)
 │  ├─ app-services/        # orchestration with ports: SyncService, PublishService, ReviewService
+│  │                       #   (+ `testing`: in-memory fakes of every port, used by app-services and api tests)
 │  ├─ adapters/            # implementations of ports: gmail, sheets, dynamo repos,
-│  │                       #   blob (fs/s3), bedrock suggester, fake suggester, clock, config
+│  │                       #   blob (fs/s3), bedrock suggester, fake suggester, clock, config,
+│  │                       #   wiring/ (SyncService from config, Sync-now triggers; shared by scripts and api)
 │  └─ api-client/          # generated OpenAPI spec + types (src/generated/, committed; pnpm gen:openapi)
 ├─ infra/                  # AWS CDK (TypeScript)
 ├─ scripts/                # gmail-authorize, users, create-local-tables, migrations,
@@ -106,8 +108,10 @@ interface BlobPort      { put(key, body: Uint8Array | string): Promise<void>; ge
 interface LockPort      { acquire(name, ttlMs): Promise<Lease | undefined>; renew(lease, ttlMs): Promise<Lease | undefined>;
                           release(lease): Promise<boolean>; forceRelease(name): Promise<boolean> }
 interface Clock         { now(): Date }
+interface SyncTrigger   { start(runId): Promise<void> }   // "Sync now": hand a run off without waiting (Stage 6b)
 // + repositories: UsersRepo, EmailsRepo, SuggestionsRepo, InteractionsRepo, MemoryRepo, RulesRepo, MetaRepo
 ```
+`SyncTrigger` (`ports/sync-trigger.ts`) has two adapters (`packages/adapters/src/wiring/sync-trigger.ts`): `InProcessSyncTrigger` (local API: runs `SyncService.run()` in the background in the API process and logs its summary) and `LambdaSyncTrigger` (AWS, used when `SYNC_FUNCTION_NAME` is set, which the API Lambda requires: an `InvocationType: Event` invoke with `{ runId }`; the sync Lambda must have `MaximumRetryAttempts: 0`, Stage 9a). The SyncService wiring itself (`createSyncService`, `createSuggester`, `createSheetsFor`, `createBlobStoreFor`) lives in `packages/adapters/src/wiring/sync.ts`, shared by the CLIs (`scripts/lib/sync-wiring.ts` is a thin wrapper), the local API and `lambda/sync.ts`.
 The suggester port (`ports/suggester.ts`) takes the requests built by the domain (`enrichmentRequest`: tab, amount, date, merchant text or Venmo note and counterparty *class*, never the counterparty's name; `fallbackRequest`: the redacted subject and text of an unparsed email, the sender as a class, the New York send date, and `mode: judgment_only` for a known sender) plus a `SuggestionContext` (rules text, per tab the category vocabulary, recent rows and methods, merchant memory; DESIGN §12), and returns the contracts' `PurchaseEnrichment` / `CalcioExtraction` / `FallbackExtraction` (zod-validated). A method that still fails after its retry throws; `SyncService` then uses `placeholderEnrichment` + `needs_review`, or leaves an unparsed email without a suggestion.
 - `FakeSuggester` (`packages/adapters/src/suggester/`, `SUGGESTER=off` for AI-off production, `SUGGESTER=fake` for dev/tests; it records `off` or `fake` as the suggestion's `modelId`) is deterministic and offline: the merchant text or Venmo note as the description, category `Uncategorized`, and every fallback "not budget-related".
 - `BedrockSuggester` (`packages/adapters/src/bedrock/`, `SUGGESTER=bedrock`, [ADR-0019](adr/0019-anthropic-bedrock-sdk-structured-outputs.md)) calls Claude through Anthropic's Bedrock SDK, signed with `AWS_PROFILE`. It uses structured outputs with JSON schemas from versioned prompt templates (`prompts/enrich-purchase.v1.ts`, `prompts/fallback-extract.v1.ts`), effort `low`, a 30 s timeout and one retry for throttling, 5xx, timeouts or an invalid answer; then it throws a value-free `BedrockSuggesterError` (`code` such as `http_429`, `invalid_output`, `refusal`). It logs token counts and codes only. Calcio uses the fake extraction until Stage 5c.
@@ -167,12 +171,12 @@ Table names are `TABLE_PREFIX` + the name below (`bh-dev-Users` locally; prod ge
 | Table | Keys | Main attributes | GSIs |
 |---|---|---|---|
 | `Users` | PK `email` (lowercased) | `permissions: ('read'\|'write'\|'admin')[]`, `createdAt`, `addedBy`, `lastLoginAt` | — |
-| `SourceEmails` | PK `messageId` | `threadId`, `from`, `to`, `subject`, `internalDate`, `historyId`, `blobKeyHtml`, `blobKeyText`, `blobKeyHeaders`, `parserId`, `disposition` (`suggested`\|`ignored`\|`unparsed`), `suggestionIds[]`, `version`, `trashedAt?`, `dismissedAt?`, `ingestedAt` | `byDisposition` (PK `disposition`, SK `internalDate`) |
+| `SourceEmails` | PK `messageId` | `threadId`, `from`, `to`, `subject`, `internalDate`, `historyId`, `blobKeyHtml`, `blobKeyText`, `blobKeyHeaders`, `parserId`, `disposition` (`suggested`\|`ignored`\|`unparsed`), `suggestionIds[]`, `version`, `trashedAt?`, `dismissedAt?`, `dismissedBy?` (the audit record of a dismissal: such an email has no suggestion to hang an Interaction on), `ingestedAt` | `byDisposition` (PK `disposition`, SK `internalDate`) |
 | `Suggestions` | PK `id` (ULID) | `kind` (`purchase`\|`venmo_payment`\|`reimbursement`\|`calcio`\|`fallback`), `status`, `version`, `sourceMessageIds[]`, `dedupeKey?`, `aiOperations`, `operations`, `draft?` (fallback only: a partial row to complete by hand, with no operations), `opStatus[]`, `warnings[]`, `confidence`, `rulesVersion`, `modelId`, `parsedEvent`, `createdAt`, `updatedAt`, `publishedAt?`, `publishError?` | `byStatus` (PK `status`, SK `createdAt`), `byDedupeKey` (PK `dedupeKey`, sparse) |
 | `Interactions` | PK `suggestionId`, SK `sk` = `<at>#<id>` | `id` (ULID), `at`, `action` (`edit`\|`approve`\|`reject`\|`retry`\|`dismiss`), `userEmail`, `before`, `after`, `note?` | — |
 | `Memory` | PK `key` (`merchant#<normalized>` or `calcio-team#<team>`), SK `sk` = `<at>#<suggestionId>` | `at`, `tabKey`, `row` (final approved values), `suggestionId` | — |
 | `ParsingRules` | PK `ruleset` (`default`), SK `sk` = version zero-padded to 6 digits | `version`, `text`, `createdBy`, `createdAt`, `active` | — |
-| `Meta` | PK `pk` | sync cursor (`pk=sync#gmail`: `historyId`, `startFrom` (set by `sync:init`), `lastRunAt`, `lastSuccessAt`, `lastError`, `failing`, `floodAllowed`), locks (`pk=lock#<name>`: `owner`, `expiresAt`), applied migrations (`pk=migration#<id>`: `appliedAt`), category vocab cache (`pk=vocab#<tab>`: `categories`, `fetchedAt`), daily AI usage (`pk=ai-usage#<YYYY-MM-DD>`: `date`, `calls`; incremented with one conditional update per AI call, so the daily limit holds across concurrent runs; one small item per day) | — |
+| `Meta` | PK `pk` | sync cursor (`pk=sync#gmail`: `historyId`, `startFrom` (set by `sync:init`), `lastRunAt`, `lastSuccessAt`, `lastError`, `failing`, `floodAllowed`), locks (`pk=lock#<name>`: `owner`, `expiresAt`), applied migrations (`pk=migration#<id>`: `appliedAt`), category vocab cache (`pk=vocab#<tab>`: `categories`, `fetchedAt`), daily AI usage (`pk=ai-usage#<YYYY-MM-DD>`: `date`, `calls`; incremented with one conditional update per AI call, so the daily limit holds across concurrent runs; one small item per day), last "Sync now" (`pk=sync-request`: `requestedAt`, `runId`; a conditional put that only succeeds outside the 5-minute cooldown) | — |
 
 Repository behavior worth knowing:
 - **Suggestions**: `create` fails if the id exists. `update(next, expectedVersion)` is a conditional put (`version = expectedVersion`). It stores `expectedVersion + 1`, and throws `VersionConflictError` if the item changed or `NotFoundError` if it was never stored, so of two concurrent edits only one wins. `listByStatus` and `SourceEmails.listByDisposition` page newest first with an opaque cursor.
@@ -207,32 +211,35 @@ Base path `/api`. Every endpoint except `auth/*` and `health` requires a session
 | `GET /auth/google/callback` | — | exchange code, verify ID token, allowlist check, set session cookie |
 | `POST /auth/logout` | — | clear cookie |
 | `GET /me` | read | current user + permissions |
-| `GET /suggestions?status=&cursor=` | read | list (default `pending`), newest first |
-| `GET /suggestions/{id}` | read | suggestion + source email summaries + interactions |
-| `GET /suggestions/{id}/candidates` | read | reimbursement candidate rows (computed live) |
-| `PATCH /suggestions/{id}` | write | edit `operations` (body includes `version`) |
-| `POST /suggestions/{id}/approve` | write | optional edited `operations` + `version` → publish |
-| `POST /suggestions/{id}/reject` | write | optional `note` |
-| `POST /suggestions/{id}/retry` | write | retry `publish_failed` |
-| `GET /emails?disposition=` | read | e.g. unparsed emails needing attention |
+| `GET /suggestions?status=&cursor=&limit=` | read | list (default `pending`), newest `createdAt` first (`byStatus` index) |
+| `GET /suggestions/{id}` | read | suggestion + source email summaries (no body) + `missingMessageIds` + interactions |
+| `GET /suggestions/{id}/candidates` | read | per adjust: the top 5 reimbursement candidate rows (computed live, DESIGN §8) |
+| `PATCH /suggestions/{id}` | write | edit `operations` of a pending suggestion (body includes `version`); an adjust keeps its picked row |
+| `POST /suggestions/{id}/pick-row` | write | `{version, opIndex, rowNumber}`: the server reads that row and sets the adjust's snapshot (owner decision D2); pending, or `publish_failed` for an adjust not yet written |
+| `POST /suggestions/{id}/approve` | write | optional edited `operations` + `version` → publish inside the request → the suggestion `published` or `publish_failed` (ADR-0020) |
+| `POST /suggestions/{id}/reject` | write | optional `note`; pending or `publish_failed` |
+| `POST /suggestions/{id}/retry` | write | retry `publish_failed`, or a `publishing` left by a crash once its lock expired |
+| `GET /emails?disposition=&cursor=&limit=` | read | default `unparsed` (needing attention), newest first |
 | `GET /emails/{messageId}` | read | metadata + linked suggestions |
-| `GET /emails/{messageId}/raw?format=html\|text\|headers` | read | raw content (HTML served for iframe `srcdoc` use) |
-| `POST /emails/{messageId}/dismiss` | write | resolve an unparsed/ignored email (may trash) |
-| `POST /sync` | write | start sync asynchronously → `202 {runId}` |
-| `GET /sync/status` | read | last run, last success, last error, pending count |
+| `GET /emails/{messageId}/raw?format=html\|text\|headers` | read | `{format, content}`: raw content as a JSON string (never `text/html`; the web app uses `srcdoc`) |
+| `POST /emails/{messageId}/dismiss` | write | `{version}`: resolve an unparsed/ignored email (trashes it; sets `dismissedAt`, `dismissedBy`) |
+| `POST /sync` | write | start sync asynchronously → `202 {runId}`; `429 rate_limited` within 5 minutes of the last run or request |
+| `GET /sync/status` | read | initialized, last run, last success, last error, last request, pending count (up to 1000) |
 | `GET /meta/tabs` | read | tab schemas + category & method vocab for form building |
 | `GET /rules` | read | active parsing rules |
 | `PUT /rules` | admin | new rules version |
 | `GET /openapi.json` | read | the spec (Swagger UI at `/api/docs` in dev only) |
 | `POST /auth/test-login` | — | **test mode only** (`NODE_ENV=test`): `{email}` of an allowlisted user → the real session cookie, for e2e tests. Not in the spec; the Lambda refuses to start with any `NODE_ENV` but `production` |
 
-Built in Stage 6a: `health`, `auth/*`, `me`, `openapi.json`, `docs`; the rest in 6b.
+Built in Stage 6a: `health`, `auth/*`, `me`, `openapi.json`, `docs`; the rest in 6b (`apps/api/src/routes/review.ts`, over `PublishService` and `ReviewService`, built per request by `deps.services()` so each request gets a fresh Sheets adapter and header check).
 
-Errors use one shape: `{ error: { code, message, details? } }`, with codes like `version_conflict`, `schema_mismatch`, `row_moved`, `forbidden`, `validation_failed`. Messages are fixed text, never input; `validation_failed` details list the failing paths and zod issue codes, not values. No session (missing, invalid, expired, or the user was removed) → 401 `unauthorized`, and the cookie is cleared; a missing permission or CSRF header → 403 `forbidden`; an unknown route → 404 `not_found`; anything unexpected → 500 `internal` (only the error's class name is logged). The sign-in callback is a browser navigation, so its failures are small HTML pages (strict CSP, no scripts) instead of JSON.
+Errors use one shape: `{ error: { code, message, details? } }`, with codes like `version_conflict`, `invalid_state`, `sheet_busy`, `rate_limited`, `forbidden`, `validation_failed`. Messages are fixed text, never input; `validation_failed` details list the failing paths and zod issue codes (or the service's problem codes, e.g. `adjust_without_row`), not values. The services' refusals (`ServiceError`) map to `not_found` 404, `version_conflict` / `invalid_state` / `sheet_busy` 409, `validation_failed` 400, `rate_limited` 429 with `Retry-After` and `details.retryAfterSeconds`. A publish that fails is not an HTTP error: approve and retry answer 200 with the suggestion `publish_failed` and its `publishError` code (`schema_mismatch`, `row_moved`, `row_not_empty`, `row_out_of_range`, `sheets_error`, `lease_lost`, `internal`). No session (missing, invalid, expired, or the user was removed) → 401 `unauthorized`, and the cookie is cleared; a missing permission or CSRF header → 403 `forbidden`; an unknown route → 404 `not_found`; anything unexpected → 500 `internal` (only the error's class name is logged). The sign-in callback is a browser navigation, so its failures are small HTML pages (strict CSP, no scripts) instead of JSON.
 
 **Request handling** (`apps/api/src/app.ts`, in order): request ID (`X-Request-Id`, on every log line) and one `api.request` log line (method, path without the query string, status, ms); `Cache-Control: no-store` and Hono's secure headers on every response; CSRF on `/api/*` (every method except GET/HEAD/OPTIONS needs `X-Requested-With: budget-helper`); then per route `requirePerm(perm)`, which verifies the session cookie, re-reads the user (consistent read) and checks the permission. Permissions don't imply each other. Routes without a permission (health, auth) never touch the session or the database. The local server binds to 127.0.0.1.
 
-**Config**: the API validates only `API_CONFIG_KEYS` (`loadApiConfig`: the data keys, `NODE_ENV`, `APP_BASE_URL`, `API_PORT` and the login keys), so it runs before Gmail, Sheets or Bedrock are configured; 6b adds what its endpoints need. `APP_BASE_URL` is the origin the browser uses (no path); it must be https in production.
+**Config**: the API validates `API_CONFIG_KEYS` (`loadApiConfig`: everything sync needs, because it trashes mail, writes the sheet and runs "Sync now" in-process locally, plus `NODE_ENV`, `APP_BASE_URL`, `API_PORT`, the login keys and the optional `SYNC_FUNCTION_NAME`). The API Lambda refuses to start without `SYNC_FUNCTION_NAME` (it would otherwise run a whole sync inside itself). Relative paths in config resolve against the env file's directory locally and the working directory in Lambda. `APP_BASE_URL` is the origin the browser uses (no path); it must be https in production.
+
+**Sync now** (`ReviewService.requestSync`): refused with `invalid_state` before `pnpm sync:init`, and with `rate_limited` if the last finished run started (`SyncCursor.lastRunAt`) or the last request was made less than 5 minutes ago (owner decision, Stage 5b: protects Gmail/Sheets quotas; AI is capped per day anyway). The request is recorded with a conditional put (Meta `sync-request`), so two clicks can't both pass, then handed to the `SyncTrigger`. A run already in progress isn't visible to the cooldown (`lastRunAt` is written when a run ends): the triggered run finds `lock#sync` held and returns `locked`, so nothing stacks.
 
 **Contract pipeline**: routes are defined with `@hono/zod-openapi` (component names via zod's `.meta({ id })`, since contracts' schemas predate the OpenAPI extension) → `pnpm gen:openapi` writes `packages/api-client/src/generated/openapi.json` → `openapi-typescript` generates `schema.ts` next to it (both committed) → the web app uses `openapi-fetch` with `paths` from `@budget-helper/api-client`. Stale files fail `pnpm test` (`openapi-files.test.ts`) and a CI step that regenerates and diffs them.
 
@@ -305,15 +312,20 @@ On the 404 fallback, `messages.list` excludes Trash: processed mail is in Trash,
 **Starting point.** Without a cursor, sync does nothing and says to run `pnpm sync:init`: `--from-now` stores the current history ID (existing mail is never suggested; cut-over, Stage 8); `--since YYYY-MM-DD` stores only `startFrom` (midnight in New York), so the first run lists mail received since then, Trash excluded, and stores a history cursor afterwards.
 
 ### 6.3 Approve / publish
-1. Conditional update: `status=pending AND version=:v` → `status=publishing`, `version+1`, operations replaced by the edited ones (validated against the tab schemas). Write an `approve` Interaction with before/after.
-2. Acquire `lock#sheet:<tab>` for each tab touched.
-3. For each op whose state isn't `done`:
-   - Header check (cached per invocation).
-   - `append`: if state is `writing`, look for the row in the last 20 rows → if found, mark `done`. Otherwise set state `writing` (persist), find the next empty row from column A, write A:F, mark `done` with `rowNumber`.
-   - `adjust`: read the row and compare to `expected`; if it differs, scan for a unique match; else fail `row_moved`. Write the new price to column E (Spending-style tabs) and mark `done`.
-4. All done → `published`. Any failure → `publish_failed` with the error.
-5. Update memory (merchant/team → final row).
-6. For each source message: if all linked suggestions are terminal and `GMAIL_TRASH_ENABLED` → `messages.trash`, set `trashedAt`.
+`PublishService` (`packages/app-services/src/publish-service.ts`), inside the approve/retry request ([ADR-0020](adr/0020-publish-in-request-resume-by-retry.md)):
+1. Check: the suggestion's `version` matches (else `version_conflict`), it is `pending` (approve) or `publish_failed` / `publishing` (retry), and its operations can be published (`publishProblems`: not empty, every adjust has a `rowRef`, no adjust below zero; else `validation_failed`). Edited operations are validated against the strict tab schemas, and each adjust keeps its stored `rowRef` (only pick-row sets one).
+2. Acquire `lock#publish:<id>` and `lock#sheet:<tab>` for each tab touched, in tab order (2-minute leases, renewed before each operation). One held → `409 sheet_busy`, nothing changed. For `publishing`, getting the lock is what proves the earlier publish is no longer running.
+3. Under the locks: refuse (`invalid_state`) if another suggestion's adjust of the same row (row number or snapshot) stopped in `writing`.
+4. Versioned update → `status=publishing` (approve: the edited operations, every op `todo`; retry: `failed` ops back to `todo`, `writing` kept). Write an `approve` / `retry` Interaction with before/after.
+5. Header check per tab (row 1 A–F vs the registry), then each op whose state isn't `done`, in order:
+   - `append`: if `writing` and its intended row holds exactly its content → `done`. Otherwise persist `writing` with the next empty row (column A), write A:F, persist `done`. A matching row anywhere else is never taken as its own.
+   - `adjust`: read the row (`writing` → the row it was writing to) and compare with `expected`: as snapshotted → persist `writing`, write the new price to column E, persist `done`; already the adjusted price and the op was `writing` → `done`; otherwise scan the tab for exactly one row matching the snapshot (after a `writing` attempt, an adjusted match counts) or fail `row_moved`.
+   - Every state change is a versioned update. A concurrent change that doesn't touch the publish (sync linking a Venmo copy) is re-applied after renewing the leases; anything else is `lease_lost` and nothing more is written.
+6. All done → `published` + `publishedAt`. Any failure → `publish_failed` with a value-free `publishError`; the failing op keeps `writing` if it had reached it, else `failed`.
+7. Card purchases: memory `merchant#<normalized>` → final row (best effort).
+8. For each source message (`trashResolvedEmails`, also after reject): if it is a stored `suggested` email and every linked suggestion is published or rejected → `messages.trash` (or log `email.would_trash` while `GMAIL_TRASH_ENABLED=false`), set `trashedAt`. A missing email or suggestion is skipped; a failure is logged and doesn't fail the publish.
+
+`ReviewService` (`review-service.ts`) does the rest: edit, pick-row (reads the row; for a self↔partner reimbursement copies its date, description, category and period into the payer's append unless that op has started writing), reject, candidates (the tab's last 200 rows through `rankCandidates`), dismiss, raw email (only from the email's own blob keys), tab metadata (vocabulary from the 6 h Meta cache), rules, Sync now and its status.
 
 ## 7. Frontend
 
@@ -345,8 +357,8 @@ All config is read once by `packages/adapters/src/config.ts`, validated with zod
 |---|---|---|
 | Domain | Vitest, run twice with host `TZ=Pacific/Kiritimati` (UTC+14) and `TZ=Australia/Lord_Howe` (half-hour DST), so any use of host-local time fails | parsers (golden tests on scrubbed fixtures, loaded with `import.meta.glob` since the domain does no file I/O; edge cases on synthetic messages), routing, dedupe keys, candidate ranking, money/date utils, tab row formatting |
 | App services | Vitest + in-memory fakes of all ports | sync idempotency, cursor fallback, publish resume, trash rules, version conflicts |
-| Adapters | Vitest + DynamoDB Local; Gmail/Sheets through the real client libraries over a fake `fetch` with synthetic responses in Google's shapes (`google/fake-google.ts`); live tests (`*.live.test.ts`, `pnpm test:live`, `LIVE_TESTS=1`) | repo behavior; history paging and fallback, MIME decoding, trash guard; sheet header/next-row/write/read, no values in errors |
-| API | Vitest calling `app.request()` (Hono) | authz matrix, CSRF, validation, error codes |
+| Adapters | Vitest + DynamoDB Local; Gmail/Sheets through the real client libraries over a fake `fetch` with synthetic responses in Google's shapes (`google/fake-google.ts`); live tests (`*.live.test.ts`, `pnpm test:live`, `LIVE_TESTS=1`) | repo behavior; history paging and fallback, MIME decoding, trash guard; sheet header/next-row/write/read, no values in errors; publish resume after a simulated crash on a throwaway dev-sheet tab (`publish.live.test.ts`) |
+| API | Vitest calling `app.request()` (Hono), with app-services' in-memory fakes (`testing`) behind the routes | authz matrix, CSRF, validation, error codes, approve → one row, Retry-After |
 | Web | Vitest + React Testing Library + MSW | components, forms, optimistic updates |
 | E2E | Playwright against the local stack with fake Gmail/Sheets/Suggester | sign-in (test-mode auth bypass, only allowed when `NODE_ENV=test`), approve, edit, reject, reimbursement |
 | AI eval | `pnpm eval` (`scripts/eval.ts`) | runs the Bedrock suggester, with the real rules and dev-sheet context, over: the parser fixtures with an owner-written `enrichment.expected.json`, the published suggestions in the local DB, and the synthetic unparsed emails in `scripts/eval/fallback-cases.json` (scored on the final draft). Reports agreement per field. `--fake` runs offline. At most the 50 most recently published suggestions are used, so a run is bounded (about 24 + 50 calls; not counted in the daily AI limit). Not part of CI (costs Bedrock tokens, under about $1 per run at Haiku 4.5's Bedrock price; DESIGN §12). |
