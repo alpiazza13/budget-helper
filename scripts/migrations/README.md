@@ -20,6 +20,6 @@ Rules:
 
 - **Idempotent**: a crash after `up()` but before the record is written re-runs it.
 - Bump the repository's `*_SCHEMA_VERSION` in the same change that adds the migration; repos refuse items with any other version. Never change `APPLIED_MIGRATION_SCHEMA_VERSION`: the runner must always be able to read its own records.
-  - The one exception is a pure cache whose every reader treats an unreadable item as a miss and overwrites it: `VOCAB_SCHEMA_VERSION` (Meta `vocab#<tab>`) went from 1 to 2 with no migration (item 2 before Stage 8, `packages/app-services/src/tab-lists.ts`). Anything else gets a migration.
+  - The one exception is a pure cache whose every reader treats an unreadable item as a miss and overwrites it: `VOCAB_SCHEMA_VERSION` (Meta `vocab#<tab>`) went from 1 to 2 with no migration (item 2 before Stage 8, `packages/app-services/src/tab-lists.ts`). Anything else gets a migration. While old and new code run side by side (a deploy), each rewrites the other's cache item: harmless churn.
 - Never renumber or edit a migration that has run anywhere. Fix forward with a new one.
 - Run `pnpm migrate --dry-run` first; on AWS, run it before deploying code that reads the new shape (DEPLOY).
