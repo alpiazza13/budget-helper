@@ -532,7 +532,7 @@ describe('SyncService.run', () => {
       { id: 'u', internalDate: NOON_NY, from: 'someone@shop.example', subject: 'Your receipt', text: 'thanks' },
     ]);
     const summary = await service().run();
-    expect(summary).toMatchObject({ ignored: 1, trashed: 0, wouldTrash: 0 });
+    expect(summary).toMatchObject({ ignored: 1, unparsed: 1, trashed: 0, wouldTrash: 0 });
     expect(mail.trashed).toEqual([]);
     expect(emails.items.get('r')).toMatchObject({ disposition: 'ignored' });
     expect(emails.items.get('r')?.trashedAt).toBeUndefined();

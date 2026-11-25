@@ -142,6 +142,16 @@ describe('config', () => {
     expect(statuses.filter((s) => s.status === 'unknown').map((s) => s.key)).toEqual(['TYPO_KEY']);
   });
 
+  it('accepts a leftover removed key (AUTO_TRASH_IGNORED, Stage 7b) in every loader and drops it', () => {
+    const env = { ...validEnv(), AUTO_TRASH_IGNORED: 'true' };
+    expect(checkConfig(env, ['AUTO_TRASH_IGNORED']).find((s) => s.key === 'AUTO_TRASH_IGNORED')?.status).toBe(
+      'unknown',
+    );
+    expect(loadConfig(env)).not.toHaveProperty('AUTO_TRASH_IGNORED');
+    expect(loadSyncConfig(env)).not.toHaveProperty('AUTO_TRASH_IGNORED');
+    expect(loadApiConfig(env)).not.toHaveProperty('AUTO_TRASH_IGNORED');
+  });
+
   it('never includes input values in reports or errors', () => {
     // Make every value invalid-ish with a unique sentinel, plus the valid sentinels above.
     const env: Record<string, string> = { ...validEnv() };
