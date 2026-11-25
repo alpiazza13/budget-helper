@@ -16,6 +16,7 @@ import type {
   Suggestion,
   SuggestionStatus,
   SyncCursor,
+  SyncRequest,
   TabKey,
   User,
   VocabCache,
@@ -141,6 +142,12 @@ export interface MetaRepo {
    */
   takeAiCall(date: string, max: number): Promise<boolean>;
   getAiUsage(date: string): Promise<AiUsage | undefined>;
+  /**
+   * Record a "Sync now" request, atomically, unless the last one is newer than `notAfter` (ISO instant): the
+   * cooldown. Returns whether it was recorded (two clicks inside the cooldown can't both start a run).
+   */
+  takeSyncRequest(request: SyncRequest, notAfter: string): Promise<boolean>;
+  getSyncRequest(): Promise<SyncRequest | undefined>;
   listMigrations(): Promise<AppliedMigration[]>;
   /** @throws AlreadyExistsError if this migration is already recorded. */
   recordMigration(migration: AppliedMigration): Promise<void>;

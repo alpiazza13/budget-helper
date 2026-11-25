@@ -11,9 +11,7 @@ export const ErrorCode = z.enum([
   'invalid_state',
   'schema_mismatch',
   'row_moved',
-  /** Publishing stopped; the suggestion is `publish_failed` and can be retried. */
-  'publish_failed',
-  /** Another publish holds the tab's lock; try again in a moment. */
+  /** Another publish holds the suggestion's or a tab's lock; try again in a moment. Nothing changed. */
   'sheet_busy',
   /** "Sync now" was asked for too soon after the last run (`details.retryAfterSeconds`). */
   'rate_limited',

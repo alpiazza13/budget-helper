@@ -69,6 +69,24 @@ export const Suggestion = z.strictObject({
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   publishedAt: IsoDateTime.optional(),
+  /** Why the last publish stopped (`publish_failed`): a `PublishErrorCode`, possibly followed by `: <value-free detail>`. */
   publishError: z.string().optional(),
 });
+
+/**
+ * Codes stored in `publishError` and `OpStatus.error` (DESIGN §10). `row_not_empty`: the tab's next row had content
+ * when the append went to write it (someone typed into the sheet meanwhile); `row_out_of_range`: the next row is
+ * more than 10 rows past the end of the tab; `sheets_error`: Google failed (HTTP status and reason follow);
+ * `lease_lost`: the publish took longer than its lock and stopped writing.
+ */
+export const PublishErrorCode = z.enum([
+  'schema_mismatch',
+  'row_moved',
+  'row_not_empty',
+  'row_out_of_range',
+  'sheets_error',
+  'lease_lost',
+  'internal',
+]);
+export type PublishErrorCode = z.infer<typeof PublishErrorCode>;
 export type Suggestion = z.infer<typeof Suggestion>;

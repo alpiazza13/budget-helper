@@ -1,0 +1,443 @@
+/**
+ * PublishService (ARCHITECTURE §6.3, DESIGN §10): approve or retry a suggestion and write its operations to the sheet.
+ *
+ * Runs inside the approve/retry request (owner decision D3, ADR-0020):
+ * 1. Take `lock#publish:<id>` and `lock#sheet:<tab>` for every tab touched (in tab order, so two publishes can't each
+ *    hold one the other needs). A held lock refuses with `sheet_busy` and changes nothing.
+ * 2. Versioned update to `publishing` (with the edited operations, on approve), plus an Interaction.
+ * 3. Header check per tab, then the operations in order, skipping those already `done`:
+ *    - append: persist `writing` with the intended row, then write. An append found in `writing` (a crash or a lost
+ *      response) first looks for its own content in the intended row and the tab's last 20 rows: no double append.
+ *    - adjust (safe adjust): re-read the row; as snapshotted → persist `writing`, write the new price; already showing
+ *      the adjusted price → done (no second subtraction); otherwise exactly one matching row elsewhere, or `row_moved`.
+ * 4. All done → `published`, then merchant memory and trashing (both best effort). Any failure → `publish_failed`
+ *    with a value-free code in `publishError`.
+ *
+ * A crash leaves the suggestion `publishing` with its lock held until it expires (2 minutes); `retry` then resumes it.
+ * Every per-operation state change is persisted before the Sheets call it guards.
+ */
+import {
+  Operation,
+  type AdjustOperation,
+  type AppendOperation,
+  type Interaction,
+  type OpStatus,
+  type PublishErrorCode,
+  type RowRef,
+  type SheetSpendingRow,
+  type SpendingTabKey,
+  type Suggestion,
+  type TabKey,
+  type User,
+} from '@budget-helper/contracts';
+import {
+  centsToSheetNumber,
+  checkAdjust,
+  headersMatch,
+  normalizeMerchant,
+  publishProblems,
+  rowMatchesAppend,
+} from '@budget-helper/domain';
+import { trashResolvedEmails } from './email-trash.js';
+import {
+  GoogleApiError,
+  RowNotEmptyError,
+  SchemaMismatchError,
+  type MailPort,
+  type SheetPort,
+} from './ports/google.js';
+import type { Logger } from './ports/logger.js';
+import {
+  NotFoundError,
+  VersionConflictError,
+  type Clock,
+  type EmailsRepo,
+  type InteractionsRepo,
+  type Lease,
+  type LockPort,
+  type MemoryRepo,
+  type SuggestionsRepo,
+} from './ports/persistence.js';
+import { ServiceError, notFound, versionConflict } from './service-error.js';
+import { describeError } from './sync-service.js';
+
+export const PUBLISH_LOCK_TTL_MS = 2 * 60_000;
+/** How far back an append in `writing` looks for its own row. */
+export const OWN_ROW_LOOKBACK = 20;
+/** Rows read per request when an adjust scans the whole tab for its moved row. */
+const SCAN_CHUNK = 2000;
+
+export const publishLockName = (id: string) => `publish:${id}`;
+export const sheetLockName = (tab: TabKey) => `sheet:${tab}`;
+
+export interface PublishDeps {
+  suggestions: SuggestionsRepo;
+  emails: EmailsRepo;
+  interactions: InteractionsRepo;
+  memory: Pick<MemoryRepo, 'put'>;
+  /** One adapter per request: its header check is cached for its lifetime (DESIGN §10). */
+  sheets: SheetPort;
+  mail: Pick<MailPort, 'trash'>;
+  lock: LockPort;
+  clock: Clock;
+  logger: Logger;
+  newId: () => string;
+}
+
+/** Publishing stopped: becomes `publishError` (and the failed op's `error`). */
+class PublishStop extends Error {
+  override readonly name = 'PublishStop';
+  constructor(
+    readonly code: PublishErrorCode,
+    readonly detail?: string,
+  ) {
+    super(detail === undefined ? code : `${code}: ${detail}`);
+  }
+}
+
+type Locks = Lease[];
+
+/** The suggestion being published, as last stored. */
+interface Run {
+  s: Suggestion;
+}
+
+export class PublishService {
+  constructor(private readonly deps: PublishDeps) {}
+
+  /**
+   * Approve a pending suggestion (optionally with edited operations) and publish it. Returns the suggestion as it
+   * ends: `published` or `publish_failed`.
+   * @throws ServiceError not_found, version_conflict, invalid_state, validation_failed, sheet_busy
+   */
+  async approve(id: string, version: number, user: User, edited?: readonly Operation[]): Promise<Suggestion> {
+    const s = await this.load(id, version);
+    if (s.status !== 'pending') throw invalidState(s.status, 'approved');
+    const operations = edited === undefined ? s.operations : edited.map((op) => Operation.parse(op));
+    assertPublishable(operations);
+    const locks = await this.takeLocks(s.id, operations);
+    try {
+      const next: Suggestion = withoutError({
+        ...s,
+        status: 'publishing',
+        operations,
+        opStatus: operations.map((_, index) => ({ index, state: 'todo' as const })),
+        updatedAt: this.now(),
+      });
+      const stored = await this.update(next, s.version);
+      await this.audit('approve', s, stored, user);
+      return await this.publish(stored, locks);
+    } finally {
+      await this.release(locks);
+    }
+  }
+
+  /**
+   * Resume a `publish_failed` suggestion, or a `publishing` one whose publish crashed (its lock has expired).
+   * @throws ServiceError not_found, version_conflict, invalid_state, validation_failed, sheet_busy
+   */
+  async retry(id: string, version: number, user: User): Promise<Suggestion> {
+    const s = await this.load(id, version);
+    if (s.status !== 'publish_failed' && s.status !== 'publishing') throw invalidState(s.status, 'retried');
+    assertPublishable(s.operations);
+    // For `publishing`, getting the lock is what proves the earlier publish is no longer running.
+    const locks = await this.takeLocks(s.id, s.operations);
+    try {
+      const next: Suggestion = withoutError({
+        ...s,
+        status: 'publishing',
+        opStatus: s.operations.map((_, index) => {
+          const st = s.opStatus.find((o) => o.index === index);
+          // A failed op starts over; `writing` stays, so the op first looks for what it may already have written.
+          if (st === undefined || st.state === 'failed') return { index, state: 'todo' as const };
+          return st;
+        }),
+        updatedAt: this.now(),
+      });
+      const stored = await this.update(next, s.version);
+      await this.audit('retry', s, stored, user);
+      return await this.publish(stored, locks);
+    } finally {
+      await this.release(locks);
+    }
+  }
+
+  // ---------- publishing ----------
+
+  private async publish(start: Suggestion, locks: Locks): Promise<Suggestion> {
+    // `run.s` is always the latest stored version: every op step updates it, so a failure is recorded on top of it.
+    const run: Run = { s: start };
+    let current: number | undefined;
+    try {
+      await this.checkHeaders(start.operations);
+      for (const [index, op] of start.operations.entries()) {
+        if (stateOf(run.s, index).state === 'done') continue;
+        current = index;
+        await this.keepLocks(locks);
+        if (op.type === 'append') await this.append(run, index, op);
+        else await this.adjust(run, index, op);
+      }
+      current = undefined;
+      const now = this.now();
+      run.s = await this.update(
+        withoutError({ ...run.s, status: 'published', publishedAt: now, updatedAt: now }),
+        run.s.version,
+      );
+      this.deps.logger.info('publish.done', { suggestionId: run.s.id, ops: run.s.operations.length });
+    } catch (e) {
+      return this.recordFailure(run.s, current, toStop(e));
+    }
+    await this.remember(run.s);
+    await trashResolvedEmails(this.deps, run.s);
+    return run.s;
+  }
+
+  /**
+   * `publish_failed` with the code. The op that failed keeps `writing` if it had reached it (the write may have
+   * landed with its response lost), so a retry first looks for what it wrote; an op that never got that far is
+   * `failed` and starts over on retry.
+   */
+  private async recordFailure(s: Suggestion, opIndex: number | undefined, stop: PublishStop): Promise<Suggestion> {
+    const { logger, suggestions } = this.deps;
+    logger.warn('publish.failed', { suggestionId: s.id, code: stop.code, opIndex });
+    if (stop.code === 'lease_lost') return s; // another retry may own it now: write nothing more
+    let opStatus = s.opStatus;
+    if (opIndex !== undefined) {
+      const st = stateOf(s, opIndex);
+      opStatus = setState(opStatus, opIndex, {
+        ...(st.rowNumber === undefined ? {} : { rowNumber: st.rowNumber }),
+        state: st.state === 'writing' ? 'writing' : 'failed',
+        error: stop.code,
+      });
+    }
+    const next: Suggestion = {
+      ...s,
+      status: 'publish_failed',
+      publishError: stop.message.slice(0, 500),
+      opStatus,
+      updatedAt: this.now(),
+    };
+    try {
+      return await suggestions.update(next, s.version);
+    } catch (e) {
+      // Left `publishing`: `retry` resumes it once the lock expires.
+      logger.error('publish.failure_not_recorded', { suggestionId: s.id, error: describeError(e) });
+      return s;
+    }
+  }
+
+  private async checkHeaders(operations: readonly Operation[]): Promise<void> {
+    for (const tab of tabsOf(operations)) {
+      if (!headersMatch(tab, await this.deps.sheets.readHeader(tab))) throw new SchemaMismatchError(tab);
+    }
+  }
+
+  private async append(run: Run, index: number, op: AppendOperation): Promise<void> {
+    const { sheets } = this.deps;
+    const st = stateOf(run.s, index);
+    if (st.state === 'writing') {
+      const found = await this.findOwnRow(op, st.rowNumber);
+      if (found !== undefined) {
+        await this.setOp(run, index, { state: 'done', rowNumber: found });
+        return;
+      }
+    }
+    const rowNumber = await sheets.findNextEmptyRow(op.tabKey);
+    await this.setOp(run, index, { state: 'writing', rowNumber });
+    await sheets.writeRow(op.tabKey, rowNumber, op.row);
+    await this.setOp(run, index, { state: 'done', rowNumber });
+  }
+
+  /** The row holding exactly this append's content: the intended row if it matches, else the latest match. */
+  private async findOwnRow(op: AppendOperation, intended: number | undefined): Promise<number | undefined> {
+    const { sheets } = this.deps;
+    const next = await sheets.findNextEmptyRow(op.tabKey);
+    const from = Math.max(2, Math.min(intended ?? next, next - OWN_ROW_LOOKBACK));
+    if (next - 1 < from) return undefined;
+    const rows = await sheets.readRows(op.tabKey, { fromRow: from, toRow: next - 1 });
+    const matches = rows.filter((r) => r.result.ok && rowMatchesAppend(op, r.result.row)).map((r) => r.rowNumber);
+    return matches.includes(intended ?? -1) ? intended : matches.at(-1);
+  }
+
+  private async adjust(run: Run, index: number, op: AdjustOperation): Promise<void> {
+    const { sheets } = this.deps;
+    const ref = op.rowRef;
+    if (ref === undefined) throw new PublishStop('internal', 'adjust without a row'); // assertPublishable checked
+    const target = { ...op, rowRef: ref };
+    const st = stateOf(run.s, index);
+    // After a crash the op may have moved on to another row than the snapshot's (see below).
+    const first = st.state === 'writing' && st.rowNumber !== undefined ? st.rowNumber : ref.rowNumber;
+    const at = await this.readSpendingRow(op.tabKey, first);
+    let rowNumber = first;
+    let check = at === undefined ? ({ state: 'different' } as const) : checkAdjust(target, at);
+    if (check.state === 'applied' && st.state !== 'writing') {
+      // Showing the adjusted price before this publish wrote anything: someone else changed the row.
+      check = { state: 'different' };
+    }
+    if (check.state === 'different') {
+      rowNumber = await this.findMovedRow(op.tabKey, target);
+      const moved = await this.readSpendingRow(op.tabKey, rowNumber);
+      check = moved === undefined ? { state: 'different' } : checkAdjust(target, moved);
+      if (check.state !== 'expected') throw new PublishStop('row_moved');
+    }
+    if (check.state === 'expected') {
+      await this.setOp(run, index, { state: 'writing', rowNumber });
+      await sheets.writeCell(op.tabKey, rowNumber, 'E', centsToSheetNumber(check.newPriceCents));
+    }
+    await this.setOp(run, index, { state: 'done', rowNumber });
+  }
+
+  private async readSpendingRow(tab: SpendingTabKey, rowNumber: number): Promise<SheetSpendingRow | undefined> {
+    const [read] = await this.deps.sheets.readRows(tab, { fromRow: rowNumber, toRow: rowNumber });
+    return read?.rowNumber === rowNumber && read.result.ok ? read.result.row : undefined;
+  }
+
+  /** Rows may have moved (sorted, inserted above): the one row still matching the snapshot, or `row_moved`. */
+  private async findMovedRow(tab: SpendingTabKey, op: AdjustOperation & { rowRef: RowRef }): Promise<number> {
+    const { sheets } = this.deps;
+    const last = (await sheets.findNextEmptyRow(tab)) - 1;
+    const matches: number[] = [];
+    for (let from = 2; from <= last; from += SCAN_CHUNK) {
+      const rows = await sheets.readRows(tab, { fromRow: from, toRow: Math.min(last, from + SCAN_CHUNK - 1) });
+      for (const r of rows)
+        if (r.result.ok && checkAdjust(op, r.result.row).state === 'expected') matches.push(r.rowNumber);
+    }
+    const [only] = matches;
+    if (only === undefined || matches.length > 1) throw new PublishStop('row_moved');
+    return only;
+  }
+
+  /** Card purchases: final rows under `merchant#<normalized>`, which the AI context reads (DESIGN §12). */
+  private async remember(s: Suggestion): Promise<void> {
+    const event = s.parsedEvent;
+    if (s.kind !== 'purchase' || event?.type !== 'card_purchase') return;
+    const normalized = normalizeMerchant(event.merchantRaw);
+    if (normalized === '') return;
+    for (const op of s.operations) {
+      if (op.type !== 'append' || op.tabKey === 'calcio') continue;
+      try {
+        await this.deps.memory.put({
+          key: `merchant#${normalized}`,
+          at: this.now(),
+          suggestionId: s.id,
+          tabKey: op.tabKey,
+          row: op.row,
+        });
+      } catch (e) {
+        this.deps.logger.warn('publish.memory_failed', { suggestionId: s.id, error: describeError(e) });
+      }
+    }
+  }
+
+  // ---------- helpers ----------
+
+  private now(): string {
+    return this.deps.clock.now().toISOString();
+  }
+
+  private async load(id: string, version: number): Promise<Suggestion> {
+    const s = await this.deps.suggestions.get(id);
+    if (s === undefined) throw notFound('suggestion');
+    if (s.version !== version) throw versionConflict();
+    return s;
+  }
+
+  private async update(next: Suggestion, expectedVersion: number): Promise<Suggestion> {
+    try {
+      return await this.deps.suggestions.update(next, expectedVersion);
+    } catch (e) {
+      if (e instanceof VersionConflictError) throw versionConflict();
+      if (e instanceof NotFoundError) throw notFound('suggestion');
+      throw e;
+    }
+  }
+
+  /** Persist one op's state before the Sheets call it guards (or after the one it records). */
+  private async setOp(run: Run, index: number, st: Omit<OpStatus, 'index'>): Promise<void> {
+    const s = run.s;
+    run.s = await this.update({ ...s, opStatus: setState(s.opStatus, index, st), updatedAt: this.now() }, s.version);
+  }
+
+  private async audit(action: Interaction['action'], before: Suggestion, after: Suggestion, user: User): Promise<void> {
+    await this.deps.interactions.append({
+      suggestionId: before.id,
+      id: this.deps.newId(),
+      at: this.now(),
+      action,
+      userEmail: user.email,
+      before,
+      after,
+    });
+  }
+
+  private async takeLocks(id: string, operations: readonly Operation[]): Promise<Locks> {
+    const names = [publishLockName(id), ...tabsOf(operations).map(sheetLockName)];
+    const held: Locks = [];
+    for (const name of names) {
+      const lease = await this.deps.lock.acquire(name, PUBLISH_LOCK_TTL_MS);
+      if (lease === undefined) {
+        await this.release(held);
+        throw new ServiceError('sheet_busy', 'Another publish is in progress: try again in a moment.');
+      }
+      held.push(lease);
+    }
+    return held;
+  }
+
+  /** Renew every lease before an operation; a lost one stops the publish (another retry may own it now). */
+  private async keepLocks(locks: Locks): Promise<void> {
+    for (const [i, lease] of locks.entries()) {
+      const renewed = await this.deps.lock.renew(lease, PUBLISH_LOCK_TTL_MS);
+      if (renewed === undefined) throw new PublishStop('lease_lost');
+      locks[i] = renewed;
+    }
+  }
+
+  private async release(locks: Locks): Promise<void> {
+    for (const lease of locks) await this.deps.lock.release(lease).catch(() => false);
+  }
+}
+
+// ---------- pure helpers ----------
+
+function assertPublishable(operations: readonly Operation[]): void {
+  const problems = publishProblems(operations);
+  if (problems.length > 0) {
+    throw new ServiceError('validation_failed', 'These operations can’t be published yet.', { problems });
+  }
+}
+
+function invalidState(status: Suggestion['status'], verb: string): ServiceError {
+  return new ServiceError('invalid_state', `A ${status} suggestion can’t be ${verb}.`, { status });
+}
+
+/** Spending and calcio tabs touched, in a fixed order (lock order). */
+function tabsOf(operations: readonly Operation[]): TabKey[] {
+  return [...new Set(operations.map((op) => op.tabKey))].sort();
+}
+
+function stateOf(s: Suggestion, index: number): OpStatus {
+  return s.opStatus.find((o) => o.index === index) ?? { index, state: 'todo' };
+}
+
+function setState(list: readonly OpStatus[], index: number, st: Omit<OpStatus, 'index'>): OpStatus[] {
+  const next = list.filter((o) => o.index !== index);
+  next.push({ index, ...st });
+  return next.sort((a, b) => a.index - b.index);
+}
+
+function withoutError(s: Suggestion): Suggestion {
+  const next = { ...s };
+  delete next.publishError;
+  return next;
+}
+
+function toStop(e: unknown): PublishStop {
+  if (e instanceof PublishStop) return e;
+  if (e instanceof SchemaMismatchError) return new PublishStop('schema_mismatch', e.tabKey);
+  if (e instanceof RowNotEmptyError) return new PublishStop('row_not_empty', `${e.tabKey} row ${e.rowNumber}`);
+  if (e instanceof RangeError) return new PublishStop('row_out_of_range');
+  if (e instanceof GoogleApiError) return new PublishStop('sheets_error', e.message);
+  if (e instanceof ServiceError && e.code === 'version_conflict') return new PublishStop('lease_lost');
+  return new PublishStop('internal', describeError(e));
+}

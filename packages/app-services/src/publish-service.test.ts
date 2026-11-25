@@ -1,0 +1,395 @@
+import type { Operation, RowRef, Suggestion } from '@budget-helper/contracts';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { GoogleApiError } from './ports/google.js';
+import {
+  OWN_ROW_LOOKBACK,
+  PUBLISH_LOCK_TTL_MS,
+  PublishService,
+  publishLockName,
+  sheetLockName,
+} from './publish-service.js';
+import { ServiceError } from './service-error.js';
+import { USER, appendOp, email, sid, spendingRow, suggestion, T0 } from './testing/builders.js';
+import {
+  CapturingLogger,
+  FakeClock,
+  FakeEmails,
+  FakeInteractions,
+  FakeLock,
+  FakeMail,
+  FakeMemory,
+  FakeSheetBook,
+  FakeSuggestions,
+  testIds,
+} from './testing/fakes.js';
+
+let clock: FakeClock;
+let suggestions: FakeSuggestions;
+let emails: FakeEmails;
+let interactions: FakeInteractions;
+let memory: FakeMemory;
+let sheets: FakeSheetBook;
+let mail: FakeMail;
+let lock: FakeLock;
+let logger: CapturingLogger;
+
+const service = () =>
+  new PublishService({
+    suggestions,
+    emails,
+    interactions,
+    memory,
+    sheets,
+    mail,
+    lock,
+    clock,
+    logger,
+    newId: testIds('01JNTR'),
+  });
+
+beforeEach(() => {
+  clock = new FakeClock(Date.parse(T0));
+  suggestions = new FakeSuggestions();
+  emails = new FakeEmails();
+  interactions = new FakeInteractions();
+  memory = new FakeMemory();
+  sheets = new FakeSheetBook();
+  mail = new FakeMail();
+  lock = new FakeLock(clock);
+  logger = new CapturingLogger();
+  // The tab already has rows 2–4.
+  for (let r = 2; r <= 4; r++)
+    sheets.type('spending', r, spendingRow({ description: `Old ${r}`, priceCents: r * 100 }));
+});
+
+async function store(s: Suggestion, withEmail = true): Promise<Suggestion> {
+  await suggestions.create(s);
+  if (withEmail) {
+    for (const m of s.sourceMessageIds) await emails.create(email(m, { suggestionIds: [s.id] }));
+  }
+  return s;
+}
+
+const codeOf = async (p: Promise<unknown>) => {
+  try {
+    await p;
+    return 'resolved';
+  } catch (e) {
+    return e instanceof ServiceError ? e.code : String(e);
+  }
+};
+
+describe('approve', () => {
+  it('writes the append to the next empty row once, records the interaction, memory and trash', async () => {
+    const s = await store(suggestion(1));
+    const out = await service().approve(s.id, 0, USER);
+    expect(out.status).toBe('published');
+    expect(out.publishedAt).toBe(T0);
+    expect(out.opStatus).toEqual([{ index: 0, state: 'done', rowNumber: 5 }]);
+    expect(sheets.row('spending', 5)).toEqual(spendingRow());
+    expect(sheets.writes).toHaveLength(1);
+    expect(interactions.items.map((i) => i.action)).toEqual(['approve']);
+    expect(interactions.items[0]?.userEmail).toBe(USER.email);
+    expect(memory.entries.get('merchant#corner deli')?.[0]?.row).toEqual(spendingRow());
+    // Trash is disabled in the fake mailbox: logged, not trashed.
+    expect(logger.lines.some((l) => l.event === 'email.would_trash' && l.fields?.messageId === 'm1')).toBe(true);
+    expect((await emails.get('m1'))?.trashedAt).toBeUndefined();
+    // Locks released.
+    expect(lock.held.size).toBe(0);
+  });
+
+  it('publishes edited operations, validated against the strict schemas', async () => {
+    const s = await store(suggestion(1));
+    const edited = [appendOp({ description: 'Deli lunch', category: 'Lunch' })];
+    const out = await service().approve(s.id, 0, USER, edited);
+    expect(out.operations).toEqual(edited);
+    expect(sheets.row('spending', 5)).toMatchObject({ description: 'Deli lunch', category: 'Lunch' });
+    expect(out.aiOperations).toEqual(s.aiOperations);
+  });
+
+  it('refuses a stale version, a non-pending suggestion, and unpublishable operations, changing nothing', async () => {
+    const s = await store(suggestion(1));
+    expect(await codeOf(service().approve(s.id, 3, USER))).toBe('version_conflict');
+    expect(await codeOf(service().approve(sid(9), 0, USER))).toBe('not_found');
+    expect(await codeOf(service().approve(s.id, 0, USER, []))).toBe('validation_failed');
+    const adjust: Operation = { type: 'adjust', tabKey: 'spending', deltaCents: -100 };
+    expect(await codeOf(service().approve(s.id, 0, USER, [adjust]))).toBe('validation_failed');
+    await store(suggestion(2, { status: 'rejected' }));
+    expect(await codeOf(service().approve(sid(2), 0, USER))).toBe('invalid_state');
+    expect(sheets.writes).toHaveLength(0);
+    expect((await suggestions.get(s.id))?.status).toBe('pending');
+  });
+
+  it('a fallback suggestion with only a draft is refused until approved with the completed append', async () => {
+    const s = await store(
+      suggestion(1, {
+        kind: 'fallback',
+        operations: [],
+        aiOperations: [],
+        draft: { description: 'Whole Foods', category: 'Groceries' },
+      }),
+    );
+    expect(await codeOf(service().approve(s.id, 0, USER))).toBe('validation_failed');
+    const out = await service().approve(s.id, 0, USER, [appendOp({ description: 'Whole Foods', priceCents: 1500 })]);
+    expect(out.status).toBe('published');
+  });
+
+  it('refuses with sheet_busy while another publish holds the tab, changing nothing', async () => {
+    const s = await store(suggestion(1));
+    await lock.acquire(sheetLockName('spending'), PUBLISH_LOCK_TTL_MS);
+    expect(await codeOf(service().approve(s.id, 0, USER))).toBe('sheet_busy');
+    expect((await suggestions.get(s.id))?.status).toBe('pending');
+    expect(lock.held.has(publishLockName(s.id))).toBe(false);
+  });
+
+  it('a header mismatch fails with schema_mismatch and writes nothing', async () => {
+    const s = await store(suggestion(1));
+    sheets.headers.set('spending', ['Date', 'Desc', 'Category', 'Method', 'Price', 'Period']);
+    const out = await service().approve(s.id, 0, USER);
+    expect(out.status).toBe('publish_failed');
+    expect(out.publishError).toBe('schema_mismatch: spending');
+    expect(sheets.writes).toHaveLength(0);
+  });
+});
+
+describe('no double append (resume)', () => {
+  it('a write that landed but whose response was lost: retry finds the row and does not write again', async () => {
+    const s = await store(suggestion(1));
+    sheets.afterWrite = () => new GoogleApiError('sheets', 'writeRow', undefined, 'ETIMEDOUT', { tabKey: 'spending' });
+    const failed = await service().approve(s.id, 0, USER);
+    expect(failed.status).toBe('publish_failed');
+    expect(failed.opStatus).toEqual([{ index: 0, state: 'writing', rowNumber: 5, error: 'sheets_error' }]);
+    expect(sheets.count('spending')).toBe(4);
+
+    sheets.afterWrite = undefined;
+    const out = await service().retry(s.id, failed.version, USER);
+    expect(out.status).toBe('published');
+    expect(out.opStatus).toEqual([{ index: 0, state: 'done', rowNumber: 5 }]);
+    expect(sheets.writes).toHaveLength(1);
+    expect(sheets.count('spending')).toBe(4);
+    expect(interactions.items.map((i) => i.action)).toEqual(['approve', 'retry']);
+  });
+
+  it('found even after someone typed rows below it', async () => {
+    const s = await store(suggestion(1));
+    sheets.afterWrite = () => new Error('crash');
+    const failed = await service().approve(s.id, 0, USER);
+    sheets.afterWrite = undefined;
+    sheets.type('spending', 6, spendingRow({ description: 'Typed by hand' }));
+    const out = await service().retry(s.id, failed.version, USER);
+    expect(out.opStatus[0]).toEqual({ index: 0, state: 'done', rowNumber: 5 });
+    expect(sheets.count('spending')).toBe(5);
+  });
+
+  it('a write that never happened is written on retry', async () => {
+    const s = await store(suggestion(1));
+    sheets.beforeWrite = () => new GoogleApiError('sheets', 'writeRow', 503, 'UNAVAILABLE', { tabKey: 'spending' });
+    const failed = await service().approve(s.id, 0, USER);
+    expect(failed.publishError).toBe('sheets_error: sheets writeRow(spending) failed: HTTP 503 UNAVAILABLE');
+    sheets.beforeWrite = undefined;
+    const out = await service().retry(s.id, failed.version, USER);
+    expect(out.status).toBe('published');
+    expect(sheets.count('spending')).toBe(4); // rows 2–4 plus the one append
+  });
+
+  it(`looks back ${OWN_ROW_LOOKBACK} rows: a match further up is not taken for its own row`, async () => {
+    // An identical row (same purchase typed by hand long ago) far above: not ours.
+    sheets.type('spending', 3, spendingRow());
+    for (let r = 5; r <= 30; r++) sheets.type('spending', r, spendingRow({ description: `Row ${r}` }));
+    const s = await store(
+      suggestion(1, { status: 'publishing', opStatus: [{ index: 0, state: 'writing', rowNumber: 31 }] }),
+    );
+    clock.advance(PUBLISH_LOCK_TTL_MS + 1);
+    const out = await service().retry(s.id, 0, USER);
+    expect(out.opStatus[0]).toEqual({ index: 0, state: 'done', rowNumber: 31 });
+    expect(sheets.writes).toHaveLength(1);
+  });
+
+  it('a crash mid-publish leaves `publishing`; retry is refused while the lock is held, then resumes', async () => {
+    const s = await store(suggestion(1));
+    // Simulate the crash: approve's lock taken, status `publishing`, op marked `writing`, the row written, then
+    // nothing more (process died before recording `done` or releasing the lock).
+    await lock.acquire(publishLockName(s.id), PUBLISH_LOCK_TTL_MS);
+    await suggestions.update(
+      { ...s, status: 'publishing', opStatus: [{ index: 0, state: 'writing', rowNumber: 5 }] },
+      0,
+    );
+    sheets.type('spending', 5, spendingRow());
+
+    expect(await codeOf(service().retry(s.id, 1, USER))).toBe('sheet_busy');
+    clock.advance(PUBLISH_LOCK_TTL_MS + 1);
+    const out = await service().retry(s.id, 1, USER);
+    expect(out.status).toBe('published');
+    expect(sheets.writes).toHaveLength(0);
+    expect(sheets.count('spending')).toBe(4);
+  });
+
+  it('a row filled between finding and writing fails with row_not_empty; retry writes the next row', async () => {
+    const s = await store(suggestion(1));
+    sheets.beforeWrite = (tab, row) => {
+      sheets.beforeWrite = undefined;
+      sheets.type(tab, row, spendingRow({ description: 'Typed meanwhile' }));
+      return undefined;
+    };
+    const failed = await service().approve(s.id, 0, USER);
+    expect(failed.publishError).toBe('row_not_empty: spending row 5');
+    const out = await service().retry(s.id, failed.version, USER);
+    expect(out.opStatus[0]).toEqual({ index: 0, state: 'done', rowNumber: 6 });
+  });
+});
+
+describe('adjust (safe adjust)', () => {
+  const rowRef: RowRef = { rowNumber: 3, expected: { date: '2026-11-14', description: 'Dinner', priceCents: 7289 } };
+  const reimbursement = (n: number, over: Partial<Suggestion> = {}) =>
+    suggestion(n, {
+      kind: 'reimbursement',
+      operations: [{ type: 'adjust', tabKey: 'spending', rowRef, deltaCents: -3645 }],
+      parsedEvent: undefined,
+      ...over,
+    });
+
+  beforeEach(() => {
+    sheets.type('spending', 3, spendingRow({ date: '2026-11-14', description: 'Dinner', priceCents: 7289 }));
+  });
+
+  it('row unchanged → new price in column E', async () => {
+    const s = await store(reimbursement(1));
+    const out = await service().approve(s.id, 0, USER);
+    expect(out.status).toBe('published');
+    expect(sheets.row('spending', 3)).toMatchObject({ priceCents: 3644 });
+    expect(sheets.writes).toEqual([{ tabKey: 'spending', rowNumber: 3, kind: 'cell' }]);
+  });
+
+  it('row moved → the one matching row elsewhere is adjusted', async () => {
+    sheets.type('spending', 3, spendingRow({ description: 'Something else' }));
+    sheets.type('spending', 4, spendingRow({ date: '2026-11-14', description: 'Dinner', priceCents: 7289 }));
+    const s = await store(reimbursement(1));
+    const out = await service().approve(s.id, 0, USER);
+    expect(out.opStatus[0]).toEqual({ index: 0, state: 'done', rowNumber: 4 });
+    expect(sheets.row('spending', 4)).toMatchObject({ priceCents: 3644 });
+    expect(sheets.row('spending', 3)).toMatchObject({ description: 'Something else' });
+  });
+
+  it('row moved and no match, or two matches → row_moved, nothing written', async () => {
+    sheets.type('spending', 3, spendingRow({ description: 'Something else' }));
+    const s = await store(reimbursement(1));
+    const out = await service().approve(s.id, 0, USER);
+    expect(out.status).toBe('publish_failed');
+    expect(out.publishError).toBe('row_moved');
+    expect(out.opStatus).toEqual([{ index: 0, state: 'failed', error: 'row_moved' }]);
+
+    const twin = spendingRow({ date: '2026-11-14', description: 'Dinner', priceCents: 7289 });
+    sheets.type('spending', 2, twin);
+    sheets.type('spending', 4, twin);
+    const s2 = await store(reimbursement(2));
+    expect((await service().approve(s2.id, 0, USER)).publishError).toBe('row_moved');
+    expect(sheets.writes).toHaveLength(0);
+  });
+
+  it('a price written but its response lost is not subtracted twice on retry', async () => {
+    const s = await store(reimbursement(1));
+    sheets.afterWrite = () => new Error('crash');
+    const failed = await service().approve(s.id, 0, USER);
+    expect(failed.opStatus[0]?.state).toBe('writing');
+    expect(sheets.row('spending', 3)).toMatchObject({ priceCents: 3644 });
+    sheets.afterWrite = undefined;
+    const out = await service().retry(s.id, failed.version, USER);
+    expect(out.status).toBe('published');
+    expect(sheets.row('spending', 3)).toMatchObject({ priceCents: 3644 });
+    expect(sheets.writes).toHaveLength(1);
+  });
+
+  it('a row already showing the adjusted price before anything was written is a different row → row_moved', async () => {
+    sheets.type('spending', 3, spendingRow({ date: '2026-11-14', description: 'Dinner', priceCents: 3644 }));
+    const s = await store(reimbursement(1));
+    expect((await service().approve(s.id, 0, USER)).publishError).toBe('row_moved');
+  });
+
+  it('adjust + append (self↔partner): both written in order; a retry after the append failed skips the adjust', async () => {
+    const append = appendOp(
+      { date: '2026-11-14', description: 'Dinner', method: 'Venmo', priceCents: 3645 },
+      'partner_spending',
+    );
+    const s = await store(
+      reimbursement(1, { operations: [{ type: 'adjust', tabKey: 'spending', rowRef, deltaCents: -3645 }, append] }),
+    );
+    sheets.beforeWrite = (tab) => (tab === 'partner_spending' ? new Error('boom') : undefined);
+    const failed = await service().approve(s.id, 0, USER);
+    expect(failed.opStatus).toEqual([
+      { index: 0, state: 'done', rowNumber: 3 },
+      { index: 1, state: 'writing', rowNumber: 2, error: 'internal' },
+    ]);
+    sheets.beforeWrite = undefined;
+    const out = await service().retry(s.id, failed.version, USER);
+    expect(out.status).toBe('published');
+    expect(sheets.row('spending', 3)).toMatchObject({ priceCents: 3644 });
+    expect(sheets.row('partner_spending', 2)).toMatchObject({ description: 'Dinner', priceCents: 3645 });
+    expect(sheets.writes.filter((w) => w.tabKey === 'spending')).toHaveLength(1);
+    // Reimbursements don't write merchant memory.
+    expect(memory.entries.size).toBe(0);
+  });
+});
+
+describe('retry', () => {
+  it('refuses pending and published suggestions, and a stale version', async () => {
+    await store(suggestion(1));
+    expect(await codeOf(service().retry(sid(1), 0, USER))).toBe('invalid_state');
+    const s = await store(suggestion(2, { status: 'publish_failed', version: 4 }));
+    expect(await codeOf(service().retry(s.id, 3, USER))).toBe('version_conflict');
+  });
+});
+
+describe('trash after publish', () => {
+  beforeEach(() => {
+    mail.trashEnabled = true;
+  });
+
+  it('trashes the source email once every linked suggestion is resolved', async () => {
+    const s = await store(suggestion(1));
+    await service().approve(s.id, 0, USER);
+    expect(mail.trashed).toEqual(['m1']);
+    expect((await emails.get('m1'))?.trashedAt).toBe(T0);
+  });
+
+  it('keeps an email linked to a still-pending suggestion (two events from one message)', async () => {
+    const a = suggestion(1, { sourceMessageIds: ['m1'] });
+    const b = suggestion(2, { sourceMessageIds: ['m1'] });
+    await suggestions.create(a);
+    await suggestions.create(b);
+    await emails.create(email('m1', { suggestionIds: [a.id, b.id] }));
+    await service().approve(a.id, 0, USER);
+    expect(mail.trashed).toEqual([]);
+    await service().approve(b.id, 0, USER);
+    expect(mail.trashed).toEqual(['m1']);
+  });
+
+  it('a linked Venmo copy: both source emails are trashed', async () => {
+    const s = suggestion(1, { sourceMessageIds: ['m1', 'm2'] });
+    await store(s);
+    await service().approve(s.id, 0, USER);
+    expect(mail.trashed).toEqual(['m1', 'm2']);
+  });
+
+  it('a missing source email is skipped, and the publish still succeeds', async () => {
+    const s = await store(suggestion(1), false);
+    const out = await service().approve(s.id, 0, USER);
+    expect(out.status).toBe('published');
+    expect(mail.trashed).toEqual([]);
+    expect(logger.lines.some((l) => l.fields?.reason === 'email_not_stored')).toBe(true);
+  });
+
+  it('a Gmail failure is logged and does not fail the publish', async () => {
+    const s = await store(suggestion(1));
+    mail.fail.trash = () => new GoogleApiError('gmail', 'trash', 500, 'INTERNAL');
+    expect((await service().approve(s.id, 0, USER)).status).toBe('published');
+    expect(logger.lines.some((l) => l.event === 'email.trash_failed')).toBe(true);
+  });
+});
+
+describe('logs', () => {
+  it('carry IDs and codes only, never row content', async () => {
+    const s = await store(suggestion(1, { operations: [appendOp({ description: 'Secret Shop' })] }));
+    await service().approve(s.id, 0, USER);
+    expect(JSON.stringify(logger.lines)).not.toMatch(/Secret Shop|Corner Deli|you@example/);
+  });
+});
