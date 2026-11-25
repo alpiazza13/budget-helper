@@ -47,7 +47,7 @@ Browse and edit items in each table. Every item has a `schemaVersion`; Meta item
 ## Daily loop
 ```bash
 docker compose up -d        # DynamoDB Local on :8000 (see Local database)
-pnpm dev                    # api (:8787, watch) + web (:5173, HMR); web proxies /api → api (from Stage 7a; until then pnpm dev:api)
+pnpm dev                    # api (:8787, watch) + web (:5173, HMR); open http://localhost:5173 (web passes /api → api)
 pnpm sync                   # one sync run; prints a summary
 pnpm sync:watch             # sync every 15 min in the foreground
 ```
@@ -93,7 +93,7 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 | `pnpm typecheck` / `pnpm lint` / `pnpm test`              | the gate every change must pass (`lint` = ESLint incl. dependency boundaries + `prettier --check`)                      |
 | `pnpm test:watch`                                         | Vitest watch mode                                                                                                       |
 | `LIVE_TESTS=1 pnpm test:live`                             | live Google tests (see [Live Google tests](#live-google-tests)); never part of `pnpm test` or CI                        |
-| `pnpm build` / `pnpm format`                              | `tsc -b` all packages / Prettier write (Markdown is formatted by hand)                                                  |
+| `pnpm build` / `pnpm format`                              | `tsc -b` all packages, then the site (`pnpm build:web` → `apps/web/dist/site`) / Prettier write (Markdown by hand)     |
 | `pnpm config:check [--env <file>]`                        | report which config keys are set / missing / invalid, without printing values. Run this first for any config problem   |
 | `pnpm hooks:install`                                      | install the lefthook git hooks                                                                                          |
 | `pnpm e2e`                                                | Playwright against the local stack with fake Google/Bedrock adapters                                                    |
@@ -109,12 +109,14 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 | `pnpm gmail:authorize`                                    | loopback OAuth for the budget inbox; writes `GMAIL_REFRESH_TOKEN` into `.env` (SETUP §3)                                |
 | `pnpm fixtures:capture --into <parser-id> --query "<gmail query>" --limit 5` | pull raw samples (incl. Trash, read-only) into gitignored `fixtures-raw/<parser-id>/`; a query starting with `-` needs `--query="-…"` |
 | `pnpm fixtures:scrub`                                     | scrub `fixtures-raw/` → `packages/domain/test/fixtures/` (review every file! see PARSERS.md)                            |
-| `pnpm dev:api [--env <file>]`                             | the API alone on http://localhost:8787 (watch mode; see [Signing in locally](#signing-in-locally) and [Reviewing through the API](#reviewing-through-the-api-until-the-web-app-stage-7a)) |
+| `pnpm dev`                                                | `dev:api` + `dev:web` together; open http://localhost:5173 (see [Reviewing in the web app](#reviewing-in-the-web-app))  |
+| `pnpm dev:api [--env <file>]`                             | the API alone on http://localhost:8787 (watch mode; see [Signing in locally](#signing-in-locally) and [Through the API directly](#through-the-api-directly)) |
+| `pnpm dev:web`                                            | the web app alone on http://localhost:5173 (Vite, hot reload; `/api` goes to `dev:api`, which must be running)          |
 | `pnpm gen:openapi`                                        | regenerate `packages/api-client/src/generated/` (`openapi.json` + `schema.ts`); commit them. Run after any route change: `pnpm test` fails while they're stale |
 | `pnpm eval [--fake] [--show] [--only enrich\|fallback]`   | run the Bedrock suggester over the eval cases and report agreement per field (a few cents; `--fake` is free)            |
 | `pnpm secrets:gitleaks`                                   | regenerate private gitleaks rules after changing `.env`                                                                 |
 
-`rules:*` and `eval` exist since Stage 5b (see [Sync](#sync-budget-inbox--local-suggestions)); `dev:api` and `gen:openapi` since Stage 6a; `pnpm dev` (API + web) arrives with the web app (7a) and e2e with 7b. For the data commands (`db:*`, `migrate`, `users:*`, `meta:unlock`) and how tests use DynamoDB Local, see [Local database](#local-database).
+`rules:*` and `eval` exist since Stage 5b (see [Sync](#sync-budget-inbox--local-suggestions)); `dev:api` and `gen:openapi` since Stage 6a; `dev`, `dev:web` and `build:web` since 7a; `e2e` arrives with 7b. For the data commands (`db:*`, `migrate`, `users:*`, `meta:unlock`) and how tests use DynamoDB Local, see [Local database](#local-database).
 
 ## Live Google tests
 `LIVE_TESTS=1 pnpm test:live` (or `LIVE_TESTS=1` in `.env`) runs `packages/*/src/**/*.live.test.ts` against the real APIs, using the repo's `.env` only (there's no `--env`, and apart from `LIVE_TESTS` itself, variables exported in your shell are ignored). It takes about 10 s. Run it after changing a Google adapter, after Google setup (SETUP §2), or when you suspect Google changed something.
@@ -141,22 +143,31 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 ## Signing in locally
 Use the real Google login. Needs `LOGIN_OAUTH_CLIENT_ID/SECRET` and `SESSION_JWT_SECRET` in `.env` (SETUP §2.6), and your email in the Users table (`pnpm users:add you@example.com --perms read,write,admin`).
 
-**Until the web app exists (Stage 7a)** the API runs on its own: set `APP_BASE_URL=http://localhost:8787` in `.env` (the sign-in redirect URI is built from it, and `http://localhost:8787/api/auth/google/callback` must be on the web OAuth client), then:
+`APP_BASE_URL=http://localhost:5173` in `.env`: the sign-in redirect URI is built from it, and `http://localhost:5173/api/auth/google/callback` must be on the web OAuth client (SETUP §2.6). Then:
 ```bash
-pnpm dev:api                 # API on http://localhost:8787 (tsx watch; --env <file> for another env file)
+pnpm dev                     # API on :8787 + web app on :5173 (or pnpm dev:api and pnpm dev:web in two terminals)
 ```
-1. Open http://localhost:8787/api/auth/google/start in **Chrome or Firefox** (the session cookie is `Secure`, which they accept on `http://localhost`; Safari may not).
-2. Pick your Google account. You land on a placeholder page at `/`; http://localhost:8787/api/me shows `{"email": …, "permissions": […]}`.
+1. Open http://localhost:5173 in **Chrome or Firefox** (the session cookie is `Secure`, which they accept on `http://localhost`; Safari may not) and click **Sign in with Google**.
+2. Pick your Google account. You land on the inbox; your email is in the header (on wide windows).
 3. An account that isn't allowlisted gets the "No access" page (403). The terminal shows one JSON line per request, plus `auth.login.allowed` / `auth.login.denied` with the signed-in email (DESIGN §13).
 
-Swagger UI is at http://localhost:8787/api/docs (`NODE_ENV=development` only; signed in, since it loads `/api/openapi.json`, which needs `read`). From Stage 7a, `APP_BASE_URL` goes back to `http://localhost:5173` and the same paths work through the web app's proxy.
+Swagger UI is at http://localhost:5173/api/docs (`NODE_ENV=development` only; signed in, since it loads `/api/openapi.json`, which needs `read`). Signing in directly at `:8787` no longer works: Google returns to `APP_BASE_URL`, the web app.
 
-Signing out: `POST /api/auth/logout` with the header `X-Requested-With: budget-helper` (every non-GET request needs it: CSRF). Sessions last 12 h. With `NODE_ENV=test` only, `POST /api/auth/test-login {"email": …}` signs in an allowlisted user without Google (for e2e tests); the Lambda runs only with `NODE_ENV=production`.
+Signing out: the **Sign out** button (`POST /api/auth/logout`; every non-GET request carries `X-Requested-With: budget-helper`: CSRF). Sessions last 12 h; after that the app shows the sign-in page again. With `NODE_ENV=test` only, `POST /api/auth/test-login {"email": …}` signs in an allowlisted user without Google (for e2e tests); the Lambda runs only with `NODE_ENV=production`.
 
-## Reviewing through the API (until the web app, Stage 7a)
-`pnpm dev:api` now needs what sync needs too (Gmail, Sheets, identity, `SUGGESTER`; `pnpm config:check`), because the API trashes mail, writes the **dev sheet** and runs "Sync now" in its own process. Its startup line says whether trash is enabled.
+## Reviewing in the web app
+`pnpm dev:api` (and so `pnpm dev`) needs what sync needs too (Gmail, Sheets, identity, `SUGGESTER`; `pnpm config:check`), because the API trashes mail, writes the **dev sheet** and runs "Sync now" in its own process. Its startup line says whether trash is enabled.
 
-**In the browser** (simplest): sign in as above. GETs work in the address bar, e.g. http://localhost:8787/api/suggestions. For POSTs, open http://localhost:8787/api/me (not the placeholder page at `/`: its Content Security Policy blocks every request from it), open the devtools console and run:
+Sign in at http://localhost:5173 (above). The app is built for a laptop window: the pending suggestions are on the left, the open one on the right (narrower than 768 px they're separate screens).
+- **Approve** writes the row(s) to the sheet inside the request; a toast says where they went (`Spending row 214`), or why not (`publish_failed`, in plain words; RUNBOOK). The card leaves the list at once and comes back if the API refuses (`version_conflict`: someone changed it, it's reloaded; `sheet_busy`: try again in a moment).
+- **Edit then approve**: change any field and click **Approve with changes**, or **Save changes** to keep the edit without publishing. Category and Method are picked from the tab's lists only; a category the AI proposed that isn't in the list must be replaced before approving.
+- **Reject** asks for an optional note. With `GMAIL_TRASH_ENABLED=false` the API logs `email.would_trash` instead of trashing (approving logs it too, once every suggestion of the email is resolved).
+- **Reimbursements**: pick the original row from the ranked candidates (or type its row number), then approve. If the original purchase is still pending in the inbox, approve it first and click **Refresh**.
+- **Needs a retry** (above the inbox): a failed publish, or a publish that stopped (crash) more than 2 minutes ago, with **Retry**.
+- **Sync now** in the header starts a run (refused within 5 minutes of the last one; the toast says how long to wait).
+
+### Through the API directly
+For debugging, or anything the app doesn't do yet (e.g. dismissing an unparsed email until 7b). Swagger UI (`/api/docs`) documents every route, but its "Try it out" can't send the CSRF header, so only GETs work there. In the browser, GETs work in the address bar, e.g. http://localhost:5173/api/suggestions; for POSTs, open the devtools console on the web app and run:
 ```js
 const post = (path, body = {}) =>
   fetch(path, { method: 'POST', headers: { 'X-Requested-With': 'budget-helper', 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -165,7 +176,7 @@ post('/api/suggestions/<id>/approve', { version: 0 });
 ```
 The browser sends the session cookie itself.
 
-**With curl**: sign in as above, then copy the `__Host-session` cookie's value from the browser (devtools → Application/Storage → Cookies → `http://localhost:8787`; it's a credential for 12 h: don't paste it anywhere else) and use curl. Every non-GET request needs the CSRF header.
+**With curl**: sign in as above, then copy the `__Host-session` cookie's value from the browser (devtools → Application/Storage → Cookies → `http://localhost:5173`; it's a credential for 12 h: don't paste it anywhere else) and use curl against the API directly (`localhost:8787`; cookies don't depend on the port). Every non-GET request needs the CSRF header.
 ```bash
 read -rs 'V?session cookie value: '; S="__Host-session=$V"; unset V   # zsh; paste, Enter (kept out of shell history)
 H=(-b "$S" -H 'X-Requested-With: budget-helper' -H 'content-type: application/json')
@@ -182,7 +193,6 @@ curl -s "${H[@]}" -X POST localhost:8787/api/sync; curl -s -b "$S" localhost:878
 - `version` is the suggestion's (or email's) current `version`; a stale one gets `409 version_conflict`.
 - Approve answers with the suggestion `published` (look at the dev sheet) or `publish_failed` with `publishError` (RUNBOOK). With `GMAIL_TRASH_ENABLED=false` the log shows `email.would_trash` instead of trashing.
 - "Sync now" runs in the API process (one JSON line `sync.run.finished` when done) and is refused within 5 minutes of the last run or request (`429`, `Retry-After`).
-- Swagger UI (`/api/docs`) documents every route, but its "Try it out" can't send the CSRF header, so only GETs work there.
 
 ## Running against the real sheet (after cut-over)
 Only after Stage 8 sign-off: set `BUDGET_SPREADSHEET_ID` to the real ID and `GMAIL_TRASH_ENABLED=true` in a separate `.env.prod-local`, and run with `pnpm dev --env .env.prod-local`. Don't make this your default `.env`.

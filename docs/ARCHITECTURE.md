@@ -57,10 +57,12 @@ budget-helper/
 │  │  ├─ src/routes/       # auth, system (health, me), review (suggestions, emails, sync, meta, rules)
 │  │  ├─ src/middleware/   # request ID + access log, session/permissions, csrf, error mapping
 │  │  └─ src/openapi-files.ts # generates the api-client contract (pnpm gen:openapi)
-│  └─ web/                 # Vite + React + TS SPA
-│     ├─ src/api/          # openapi-fetch client (generated types)
-│     ├─ src/features/     # inbox, suggestion-editor, email-viewer, history, sync
-│     └─ e2e/              # Playwright
+│  └─ web/                 # Vite + React + TS SPA (pnpm dev:web on 5173; build → dist/site)
+│     ├─ src/api/          # openapi-fetch client (generated types), zod-checked responses, TanStack Query hooks
+│     ├─ src/components/ui/# shadcn/ui components, copied in (ADR-0021)
+│     ├─ src/features/     # auth, inbox, suggestion-editor, sync (7a); email-viewer, history, rules (7b)
+│     ├─ src/test/         # MSW fake API, synthetic factories, render helper
+│     └─ e2e/              # Playwright (7b)
 ├─ packages/
 │  ├─ contracts/           # zod schemas shared by api, web, domain (DTOs, enums, Operation)
 │  ├─ domain/              # PURE logic, no I/O: parsers/ (forward unwrap, registry, one file per parser),
@@ -263,7 +265,7 @@ sequenceDiagram
   A-->>B: Set-Cookie __Host-session=JWT(12h); 302 /
 ```
 - **Tokens** (`apps/api/src/auth/tokens.ts`): both cookies hold HS256 JWTs signed with `SESSION_JWT_SECRET`, each with its own audience so one can't stand in for the other. The session holds only the email (`sub`); permissions come from Users on every request. The sign-in state holds `state`, the PKCE verifier and the nonce. The session is stateless: signing out clears the cookie, and removing the user cuts off a copied token at once.
-- **Redirect URI**: `${APP_BASE_URL}/api/auth/google/callback`; it must be listed on the web OAuth client (SETUP §2.6). Until the web app exists (Stage 7a), `APP_BASE_URL` points at the API itself (`http://localhost:8787`) and the local server shows a placeholder page at `/` with links to `/api/me` and `/api/docs`.
+- **Redirect URI**: `${APP_BASE_URL}/api/auth/google/callback`; it must be listed on the web OAuth client (SETUP §2.6). Locally `APP_BASE_URL` is the web app's dev server (`http://localhost:5173`), which passes `/api` to the API, so the callback, the session cookie and the app share one origin; the callback's `302 /` lands on the web app. (Until Stage 7a it pointed at the API itself, which showed a placeholder page at `/`.)
 - **Google** (`apps/api/src/auth/google-login.ts`): the only code calling Google's login endpoints (10 s timeout). Its `LoginError` carries a code (`exchange_failed`, `exchange_timeout`, `id_token_invalid`) and an HTTP status, never Google's message, the code or a token.
 - `__Host-` cookies must be Secure; browsers accept Secure cookies on `http://localhost`, so the same attributes work locally.
 
@@ -329,16 +331,19 @@ On the 404 fallback, `messages.list` excludes Trash: processed mail is in Trash,
 
 ## 7. Frontend
 
-- **Stack**: Vite, React, TypeScript (strict), React Router, TanStack Query, openapi-fetch, a small component kit (shadcn/ui + Tailwind, or plain CSS modules; pick one in Stage 7a and record an ADR).
+- **Stack**: Vite, React, TypeScript (strict), React Router, TanStack Query, openapi-fetch, Tailwind CSS with shadcn/ui components on Radix ([ADR-0021](adr/0021-shadcn-ui-tailwind.md)), Sonner toasts.
+- **Layout**: laptop first (owner decision D1, Stage 7a): from 768 px wide, the inbox list and the open suggestion (`/suggestions/:id`) sit side by side; below that they are separate screens with a back link. Buttons for every action. Keyboard shortcuts are a v1.1 candidate (IMPLEMENTATION_PLAN Stage 10).
+- **API client** (`src/api/`): openapi-fetch typed by the generated `paths`; every non-GET request carries `X-Requested-With: budget-helper`; every response is parsed with the contracts' zod schemas (`unwrap`), and errors become `ApiRequestError` (status, code, `Retry-After`). A 401 anywhere shows the sign-in page, which links to `/api/auth/google/start` and never redirects by itself.
+- **Optimistic updates** (`src/api/queries.ts`): approve and reject remove the suggestion from every cached list at once and put it back if the API refuses; Save changes shows the new operations at once and rolls back the same way. After any refusal (`version_conflict`, `sheet_busy`, `invalid_state`) the suggestion is re-read and a toast says what happened. Approve and retry answer 200 either way: the toast says where the rows went, or the `publishError` in plain words.
 - **Screens**:
-  - **Inbox**: pending suggestions as cards (tab badge, date, description, amount, method, warnings, confidence). Keyboard shortcuts: `a` approve, `e` edit, `r` reject, `j/k` move.
-  - **Suggestion editor**: form generated from the tab schema (category/method as combo boxes from vocab), operations list for reimbursements with a candidate-row picker.
-  - **Email viewer** (drawer): sandboxed HTML iframe, plain-text tab, headers tab.
-  - **Needs attention**: unparsed emails, publish failures.
-  - **History**: published/rejected with their interaction log.
-  - **Sync**: status chip + "Sync now".
-  - **Rules** (admin): textarea editor with version history.
-- Mobile-friendly layout. Approving from a phone is a real use case.
+  - **Inbox** (7a): pending suggestions as cards (tab badge, date, description, amount, method, warnings, confidence). Above it, a "Needs a retry" strip (7a): `publish_failed` with the reason and Retry, and `publishing` left by a crash with Retry once its `updatedAt` is over 2 minutes old (nothing resumes it automatically, ADR-0020).
+  - **Suggestion editor** (7a): fields generated per tab (spending: Date · Description · Category · Method · Price · Period; calcio: Date · Duration · Location · Price · Notes · Period); Category and Method are **strict picks** from `GET /meta/tabs` (a value not in the list, e.g. a `new_category` from the AI, must be replaced; only an empty list, the sheet unreadable, accepts any value). Amounts go through `parseMoneyToCents`; rows are checked against the strict row schemas before sending. Approve sends the edited operations only if something changed; Save changes (PATCH), Discard, Reject (optional note). The editor never adds or removes operations, except "Add row" on a suggestion that has none (unknown card, fallback `draft`), because edits keep each adjust's picked row by position (`withStoredRowRefs`). Reimbursements: top-5 candidates or a typed row number → `pick-row` (not while the form has unsaved changes); Approve stays disabled until every adjust has a row. A `publish_failed` suggestion is read-only except re-picking an unwritten adjust's row, then Retry.
+  - **Email viewer** (drawer, 7b): sandboxed HTML iframe, plain-text tab, headers tab.
+  - **Needs attention** (7b): unparsed emails, publish failures.
+  - **History** (7b): published/rejected with their interaction log.
+  - **Sync** (7a): status chip ("Synced 12 min ago · 3 pending", amber when the last run failed or the last success is over 2 h old) + "Sync now" (a `429` says how long to wait, from `Retry-After`); lists are re-read when a run finishes.
+  - **Rules** (admin, 7b): textarea editor with version history.
+- **Permissions**: a user without `write` sees everything with the fields disabled and no action buttons; the API checks again on every request.
 
 ## 8. Configuration
 
@@ -359,7 +364,7 @@ All config is read once by `packages/adapters/src/config.ts`, validated with zod
 | App services | Vitest + in-memory fakes of all ports | sync idempotency, cursor fallback, publish resume, trash rules, version conflicts |
 | Adapters | Vitest + DynamoDB Local; Gmail/Sheets through the real client libraries over a fake `fetch` with synthetic responses in Google's shapes (`google/fake-google.ts`); live tests (`*.live.test.ts`, `pnpm test:live`, `LIVE_TESTS=1`) | repo behavior; history paging and fallback, MIME decoding, trash guard; sheet header/next-row/write/read, no values in errors; publish resume after a simulated crash on a throwaway dev-sheet tab (`publish.live.test.ts`) |
 | API | Vitest calling `app.request()` (Hono), with app-services' in-memory fakes (`testing`) behind the routes | authz matrix, CSRF, validation, error codes, approve → one row, Retry-After |
-| Web | Vitest + React Testing Library + MSW | components, forms, optimistic updates |
+| Web | Vitest (jsdom) + React Testing Library + MSW, synthetic data only; an unhandled request fails the test | the form model (amounts, strict picks, tabs, drafts), the client (CSRF header, error codes, contract checks), sign-in gate and 401, inbox, approve/edit/reject request bodies, optimistic removal and rollback on `version_conflict`, `sheet_busy`, `publish_failed`, candidate picking, retry of stuck publishes, Sync now and `Retry-After` |
 | E2E | Playwright against the local stack with fake Gmail/Sheets/Suggester | sign-in (test-mode auth bypass, only allowed when `NODE_ENV=test`), approve, edit, reject, reimbursement |
 | AI eval | `pnpm eval` (`scripts/eval.ts`) | runs the Bedrock suggester, with the real rules and dev-sheet context, over: the parser fixtures with an owner-written `enrichment.expected.json`, the published suggestions in the local DB, and the synthetic unparsed emails in `scripts/eval/fallback-cases.json` (scored on the final draft). Reports agreement per field. `--fake` runs offline. At most the 50 most recently published suggestions are used, so a run is bounded (about 24 + 50 calls; not counted in the daily AI limit). Not part of CI (costs Bedrock tokens, under about $1 per run at Haiku 4.5's Bedrock price; DESIGN §12). |
 

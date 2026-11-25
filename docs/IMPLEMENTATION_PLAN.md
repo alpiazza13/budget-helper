@@ -157,7 +157,11 @@ Two PRs: a usable review loop first, then everything else.
 - Optimistic updates with rollback on `version_conflict`.
 - RTL + MSW tests.
 
-**Done when**: locally, you can sign in and approve, edit-then-approve and reject suggestions from a phone-sized browser window.
+**Done when**: locally, in laptop Chrome, you can sign in and approve, edit-then-approve and reject suggestions; in a narrow window the same flows still work (owner decision D1: laptop first, phone as a fallback).
+
+*Built; notes for later stages:* Owner decisions: laptop first, two panes from 768 px, one screen at a time below (D1); shadcn/ui + Tailwind on Radix, components copied in by hand to keep pins ([ADR-0021](adr/0021-shadcn-ui-tailwind.md), D2); buttons for every action and no keyboard shortcuts (moved to Stage 10), no confirmation on Approve, Reject asks for an optional note (D3); Category and Method are **strict picks** from `GET /meta/tabs` (a value not in the list must be replaced before approving). Additions: a "Needs a retry" strip above the inbox (`publish_failed` + Retry, a crashed `publishing` + Retry after 2 minutes), since "Needs attention" is 7b; "Add row" for a suggestion with no operations (unknown card, fallback draft); Save changes without approving. The editor never adds or removes operations otherwise, because edits keep each adjust's picked row by position (`withStoredRowRefs`), and pick-row is refused while the form has unsaved changes. The form is always editable for a pending suggestion (no separate Edit button). Responses are parsed with the contracts' zod schemas. `pnpm build` also builds the site (`apps/web/dist/site`).
+- Follow-up feature, before the Stage 8 dogfooding week: read the **Category and Method dropdowns** (data validation, `ONE_OF_LIST` or `ONE_OF_RANGE`) of the spending tabs from the sheet, and use them for `meta/tabs`, the AI's category list and `new_category`, instead of the values used in the last 500 rows (owner request, Stage 7a; both columns have dropdowns).
+- 7b: e2e runs against `pnpm dev:web` + `pnpm dev:api` (`NODE_ENV=test`, `POST /api/auth/test-login`); the email viewer goes in the open suggestion's pane (its `emails` already list the message IDs).
 
 ## Stage 7b — Remaining screens and e2e
 - Email viewer (sandboxed iframe + CSP, text, headers), Needs attention, History, Rules editor (admin).
@@ -199,6 +203,7 @@ Two PRs: the infrastructure is reviewed (and diffed) before anything is deployed
 
 ## Stage 10 — v1.1 candidates (not committed)
 - Admin UI for users.
+- Inbox keyboard shortcuts (`a` approve, `e` edit, `r` reject, `j`/`k` move), if still wanted after using the buttons (owner decision, Stage 7a).
 - Gmail push (watch → Pub/Sub → endpoint) if polling latency ever matters.
 - Workload Identity Federation (AWS → GCP) instead of a service-account key.
 - Edit-rate metrics per field (how often the AI's description/category gets changed).
