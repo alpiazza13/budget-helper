@@ -134,6 +134,7 @@ describe('PublishService, live (dev spreadsheet, throwaway tab)', () => {
     ]);
   });
 
+  // Adjusts the row the previous test published (row 2, $72.89): run the file as a whole, not this test alone.
   it('a reimbursement adjust after a crash: the price is reduced exactly once', async () => {
     const h = harness(crashingAfterWrite());
     const rowRef = { rowNumber: 2, expected: { date: row.date, description: row.description, priceCents: 7289 } };

@@ -156,7 +156,7 @@ Signing out: `POST /api/auth/logout` with the header `X-Requested-With: budget-h
 ## Reviewing through the API (until the web app, Stage 7a)
 `pnpm dev:api` now needs what sync needs too (Gmail, Sheets, identity, `SUGGESTER`; `pnpm config:check`), because the API trashes mail, writes the **dev sheet** and runs "Sync now" in its own process. Its startup line says whether trash is enabled. Sign in as above, then copy the `__Host-session` cookie's value from the browser (devtools → Application/Storage → Cookies → `http://localhost:8787`; it's a credential for 12 h: don't paste it anywhere else) and use curl. Every non-GET request needs the CSRF header.
 ```bash
-S='__Host-session=<paste the value>'
+read -rs 'V?session cookie value: '; S="__Host-session=$V"; unset V   # zsh; paste, Enter (kept out of shell history)
 H=(-b "$S" -H 'X-Requested-With: budget-helper' -H 'content-type: application/json')
 curl -s -b "$S" localhost:8787/api/suggestions | jq '.items[] | {id, version, kind, operations}'   # pending, newest first
 curl -s -b "$S" localhost:8787/api/suggestions/<id> | jq                                             # + source emails, history

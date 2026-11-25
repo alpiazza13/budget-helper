@@ -8,7 +8,7 @@ import {
   createGmailAdapter,
   createLambdaSyncTrigger,
   createPersistence,
-  createSheetsFor,
+  sheetsAdapterFactory,
   createSyncService,
   loadApiConfig,
   newId,
@@ -41,6 +41,8 @@ export function wireApp(config: ApiConfig, opts: WireOptions): Wired {
   const blobs = createBlobStoreFor(config, baseDir);
   // One Gmail adapter per process: it checks the token's mailbox once, before its first request.
   const mail = createGmailAdapter(config);
+  // The service-account key is read and its client built once (one access token); adapters are per request.
+  const newSheets = sheetsAdapterFactory(config, baseDir);
   const syncTrigger: SyncTrigger =
     config.SYNC_FUNCTION_NAME === undefined
       ? new InProcessSyncTrigger(() => createSyncService({ config, baseDir, repos: persistence, logger }), logger)
@@ -48,7 +50,7 @@ export function wireApp(config: ApiConfig, opts: WireOptions): Wired {
 
   const services = (): Services => {
     // A new Sheets adapter per request: its header check is cached for its lifetime (DESIGN §10).
-    const sheets = createSheetsFor(config, baseDir);
+    const sheets = newSheets();
     const common = {
       suggestions: persistence.suggestions,
       emails: persistence.emails,

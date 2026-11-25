@@ -69,7 +69,10 @@ const write = (perm: RequirePerm) => ({ security: SESSION_SECURITY, middleware: 
 const readErrors = { 401: errorResponses[401], 403: errorResponses[403], 500: errorResponses[500] };
 const writeErrors = { ...readErrors, 400: errorResponses[400], 404: notFound, 409: conflict };
 
-/** `EmailSummary` from a stored email: no body, no blob keys. */
+/**
+ * `EmailSummary` from a stored email, for the suggestion detail. (`GET /emails/{id}` and dismiss return the whole
+ * `SourceEmail` record; neither carries a body, which only `/raw` returns.)
+ */
 function summary(e: SourceEmail): z.infer<typeof EmailSummary> {
   return EmailSummary.parse({
     messageId: e.messageId,
