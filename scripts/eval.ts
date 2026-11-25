@@ -11,15 +11,9 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { PROMPT_VERSIONS } from '@budget-helper/adapters';
-import type { LogFields, Logger, SuggestionContext } from '@budget-helper/app-services';
+import { readTabLists, type LogFields, type Logger, type SuggestionContext } from '@budget-helper/app-services';
 import type { SpendingTabKey, Suggestion } from '@budget-helper/contracts';
-import {
-  VENMO_METHOD,
-  fallbackDraft,
-  fallbackRequest,
-  isAccountSecurityMail,
-  unwrapForwarded,
-} from '@budget-helper/domain';
+import { fallbackDraft, fallbackRequest, isAccountSecurityMail, unwrapForwarded } from '@budget-helper/domain';
 import { REPO_ROOT } from './lib/env-file.js';
 import {
   EVAL_BUILD_CONTEXT,
@@ -100,19 +94,14 @@ async function context(): Promise<SuggestionContext> {
   const recentRows: SuggestionContext['recentRows'] = {};
   const methods: SuggestionContext['methods'] = {};
   for (const tab of TABS) {
-    vocab[tab] = await sheets.readCategoryVocab(tab);
+    // The same lists sync uses (the dropdowns, else recent rows / CARD_ROUTES), read fresh: no cache.
+    const lists = await readTabLists(sheets, tab, config.CARD_ROUTES);
+    vocab[tab] = lists.categories;
+    methods[tab] = lists.methods;
     const next = await sheets.findNextEmptyRow(tab);
     const fromRow = Math.max(2, next - LOOKBACK);
     const rows = next - 1 >= fromRow ? await sheets.readRows(tab, { fromRow, toRow: next - 1 }) : [];
     recentRows[tab] = rows.flatMap((r) => (r.result.ok ? [r.result.row] : [])).slice(-EXAMPLES);
-    methods[tab] = [
-      ...new Set([
-        ...Object.values(config.CARD_ROUTES)
-          .filter((r) => r.tab === tab)
-          .map((r) => r.method),
-        VENMO_METHOD,
-      ]),
-    ];
   }
   return { ...(rules ? { rulesText: rules.text } : {}), vocab, recentRows, methods, memory: [] };
 }

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { emailBlobKeys } from './blob-keys.js';
 import { ReviewService, SYNC_COOLDOWN_MS } from './review-service.js';
 import { ServiceError } from './service-error.js';
+import { VOCAB_TTL_MS } from './tab-lists.js';
 import { USER, appendOp, email, sid, spendingRow, suggestion, T0 } from './testing/builders.js';
 import {
   CapturingLogger,
@@ -395,6 +396,29 @@ describe('tabs and rules', () => {
     // A sheet failure afterwards still serves the cached vocabulary.
     sheets.failReads = new Error('down');
     expect((await service().tabs())[0]?.categories).toEqual(['Food']);
+  });
+
+  it("tab metadata: the sheet's dropdowns, in their order, replace the recent rows and CARD_ROUTES", async () => {
+    sheets.type('spending', 2, spendingRow({ category: 'Food' }));
+    sheets.dropdowns.set('spending', { category: ['Groceries', 'Dining Out'], method: ['Cash', 'Venmo'] });
+    sheets.dropdowns.set('partner_spending', { method: ['Card B'] });
+    const tabs = await service().tabs();
+    expect(tabs[0]).toMatchObject({ categories: ['Groceries', 'Dining Out'], methods: ['Cash', 'Venmo'] });
+    // Per column: no Category dropdown on the partner tab → its recent rows (none), the Method dropdown still used.
+    expect(tabs[1]).toMatchObject({ categories: [], methods: ['Card B'] });
+
+    // Cached for 6 h, then read again.
+    sheets.dropdowns.set('spending', { category: ['Groceries'], method: ['Cash'] });
+    expect((await service().tabs())[0]?.categories).toEqual(['Groceries', 'Dining Out']);
+    clock.advance(VOCAB_TTL_MS + 1);
+    expect((await service().tabs())[0]).toMatchObject({ categories: ['Groceries'], methods: ['Cash'] });
+  });
+
+  it('tab metadata with nothing readable or cached: no categories, the CARD_ROUTES methods', async () => {
+    sheets.failReads = new Error('down');
+    const tabs = await service().tabs();
+    expect(tabs[0]).toMatchObject({ categories: [], methods: ['Autograph Card', 'Venmo'] });
+    expect(meta.vocab.size).toBe(0);
   });
 
   it('rules: a new version becomes the active one, created by the user', async () => {

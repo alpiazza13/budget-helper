@@ -166,10 +166,20 @@ export const SyncRequest = z.strictObject({
 });
 export type SyncRequest = z.infer<typeof SyncRequest>;
 
-/** Category vocabulary cached per tab (`Meta` item `vocab#<tab>`). */
+/** Where a tab's Category list came from: the column's Table dropdown, or the distinct values of its recent rows. */
+export const CategorySource = z.enum(['dropdown', 'recent_rows']);
+export type CategorySource = z.infer<typeof CategorySource>;
+
+/**
+ * A tab's Category and Method lists, cached per tab (`Meta` item `vocab#<tab>`, 6 h). `methods` is present only when
+ * it came from the Method column's dropdown; otherwise the list is built from `CARD_ROUTES` + `Venmo` when read, so a
+ * config change shows at once.
+ */
 export const VocabCache = z.strictObject({
   tabKey: TabKey,
   categories: z.array(z.string()),
+  categorySource: CategorySource,
+  methods: z.array(z.string()).optional(),
   fetchedAt: IsoDateTime,
 });
 export type VocabCache = z.infer<typeof VocabCache>;

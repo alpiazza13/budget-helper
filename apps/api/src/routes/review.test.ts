@@ -296,6 +296,14 @@ describe('meta', () => {
     expect(res.tabs.map((x) => x.tabKey)).toEqual(['spending', 'partner_spending', 'calcio']);
     expect(res.tabs[0]).toMatchObject({ categories: ['Food'], methods: ['Autograph Card', 'Venmo'] });
   });
+
+  it("the sheet's Category and Method dropdowns when it has them", async () => {
+    t.stores.sheets.dropdowns.set('spending', { category: ['Groceries', 'Dining Out'], method: ['Cash'] });
+    const res = (await (await get('/api/meta/tabs')).json()) as {
+      tabs: { tabKey: string; categories: string[]; methods: string[] }[];
+    };
+    expect(res.tabs[0]).toMatchObject({ categories: ['Groceries', 'Dining Out'], methods: ['Cash'] });
+  });
 });
 
 describe('logs', () => {

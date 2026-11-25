@@ -6,6 +6,7 @@ export * from './ports/logger.js';
 export * from './ports/sync-trigger.js';
 export * from './blob-keys.js';
 export * from './sync-service.js';
+export * from './tab-lists.js';
 export * from './service-error.js';
 export * from './email-trash.js';
 export * from './publish-service.js';

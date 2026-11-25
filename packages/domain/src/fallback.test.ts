@@ -194,7 +194,7 @@ describe('newCategoryWarnings', () => {
     const vocab = { spending: ['Groceries', 'Food'] };
     expect(newCategoryWarnings([op('spending', ' groceries ')], undefined, vocab)).toEqual([]);
     expect(newCategoryWarnings([op('spending', 'Gifts')], undefined, vocab)).toEqual([
-      { code: 'new_category', opIndex: 0, message: 'this category is not used in the tab yet' },
+      { code: 'new_category', opIndex: 0, message: "this category isn't in the tab's Category list" },
     ]);
   });
 
