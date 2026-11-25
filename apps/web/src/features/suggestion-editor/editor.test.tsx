@@ -1,11 +1,12 @@
-// Reimbursements (candidate picker), suggestions with no operations, and publish problems (retry).
+// Reimbursements (candidate picker), one write at a time, the pick lists, rejecting a failed publish,
+// suggestions with no operations, and publish problems (retry).
 import type { Suggestion } from '@budget-helper/contracts';
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
-import { detail, ID1, ID2, reimbursementOp, suggestion } from '../../test/factories';
+import { detail, ID1, ID2, purchaseRow, reimbursementOp, suggestion } from '../../test/factories';
 import { renderApp } from '../../test/render';
-import { server } from '../../test/server';
+import { server, TABS } from '../../test/server';
 
 const rowRef = { rowNumber: 214, expected: { date: '2026-11-14', description: 'Dinner out', priceCents: 6000 } };
 
@@ -112,6 +113,96 @@ describe('reimbursements', () => {
     expect(screen.getByText('Save or discard your changes before picking a row.')).toBeInTheDocument();
     expect(screen.getByLabelText('Row number')).toBeDisabled();
   });
+
+  it('blocks every other action while a pick-row is in flight (one write at a time)', async () => {
+    const withRow = { ...reimbursement, operations: [{ ...reimbursementOp, rowRef }] };
+    serveOne(withRow);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    server.use(
+      http.get('*/api/suggestions/:id/candidates', () =>
+        HttpResponse.json({ adjusts: [{ opIndex: 0, tabKey: 'spending', candidates: [] }] }),
+      ),
+      http.post('*/api/suggestions/:id/pick-row', async () => {
+        await gate;
+        return HttpResponse.json({ ...withRow, version: 1 });
+      }),
+    );
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    const approve = await screen.findByRole('button', { name: 'Approve' });
+    await waitFor(() => {
+      expect(approve).toBeEnabled();
+    });
+    await user.type(screen.getByLabelText('Row number'), '300');
+    await user.click(screen.getByRole('button', { name: 'Use row' }));
+    await waitFor(() => {
+      expect(approve).toBeDisabled();
+    });
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeDisabled();
+    expect(screen.getByLabelText('Price change')).toBeDisabled();
+    release();
+    expect(await screen.findByText('Row 300 picked.')).toBeInTheDocument();
+  });
+});
+
+describe('lists for the strict picks', () => {
+  it('says the lists failed to load, keeps Approve blocked, and loads them again on request', async () => {
+    serveOne(suggestion());
+    let fail = true;
+    server.use(
+      http.get('*/api/meta/tabs', () =>
+        fail
+          ? HttpResponse.json({ error: { code: 'internal', message: 'x' } }, { status: 500 })
+          : HttpResponse.json(TABS),
+      ),
+    );
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    expect(await screen.findByText('The category and method lists could not be loaded.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    fail = false;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
+    });
+  });
+});
+
+describe('rejecting a failed publish', () => {
+  it('names the rows already written, which rejecting does not undo', async () => {
+    const failed = suggestion({
+      kind: 'reimbursement',
+      status: 'publish_failed',
+      version: 4,
+      publishError: 'row_moved',
+      operations: [
+        { type: 'append', tabKey: 'partner_spending', row: { ...purchaseRow, method: 'Venmo' } },
+        { ...reimbursementOp, rowRef },
+      ],
+      opStatus: [
+        { index: 0, state: 'done', rowNumber: 88 },
+        { index: 1, state: 'failed' },
+      ],
+    });
+    serveOne(failed, { publish_failed: [failed] });
+    server.use(
+      http.get('*/api/suggestions/:id/candidates', () =>
+        HttpResponse.json({ adjusts: [{ opIndex: 1, tabKey: 'spending', candidates: [] }] }),
+      ),
+    );
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    const pane = await screen.findByRole('article', { name: 'Open suggestion' });
+    await user.click(await within(pane).findByRole('button', { name: 'Reject' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Already written, and staying in the sheet: Partner spending row 88.');
+    expect(dialog).not.toHaveTextContent('Nothing is written to the sheet.');
+  });
+
+  it('says nothing is written when nothing was', async () => {
+    serveOne(suggestion());
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    await user.click(await screen.findByRole('button', { name: 'Reject' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Nothing is written to the sheet.');
+  });
 });
 
 describe('a suggestion with no operations', () => {
@@ -135,7 +226,7 @@ describe('a suggestion with no operations', () => {
     expect(screen.getByLabelText('Price')).toHaveValue('15.00');
 
     await user.click(screen.getByRole('combobox', { name: 'Tab' }));
-    await user.click(await screen.findByRole('option', { name: 'spending' }));
+    await user.click(await screen.findByRole('option', { name: 'Spending' }));
     await user.click(screen.getByRole('combobox', { name: 'Category' }));
     await user.click(await screen.findByRole('option', { name: 'Groceries' }));
     await user.click(screen.getByRole('combobox', { name: 'Method' }));

@@ -5,15 +5,14 @@
  */
 import type { Suggestion } from '@budget-helper/contracts';
 import { Link } from 'react-router';
-import { toast } from 'sonner';
-import { describeError, describePublishError } from '../../api/messages';
-import { useRetry, useSuggestionList } from '../../api/queries';
+import { describePublishError } from '../../api/messages';
+import { useRetry, useSuggestionList, useWriting } from '../../api/queries';
 import { Button } from '../../components/ui/button';
 import { summarize, timeAgo } from '../../format';
 import { useNow } from '../../lib/use-now';
 import { cn } from '../../lib/utils';
 import { useCanWrite } from '../auth/me-context';
-import { announcePublishResult, isStuckPublishing } from '../suggestion-editor/publish-result';
+import { isStuckPublishing } from '../suggestion-editor/publish-result';
 
 export function PublishProblems({ selectedId }: { selectedId: string | undefined }) {
   const failed = useSuggestionList('publish_failed', { refetchInterval: 60_000 });
@@ -40,7 +39,9 @@ export function PublishProblems({ selectedId }: { selectedId: string | undefined
 }
 
 function ProblemRow({ suggestion: s, now, selected }: { suggestion: Suggestion; now: number; selected: boolean }) {
-  const retry = useRetry();
+  const retry = useRetry(s.id);
+  // Shared with the open editor's buttons: one write to a suggestion at a time.
+  const busy = useWriting(s.id);
   const canWrite = useCanWrite();
   const stuck = isStuckPublishing(s, now);
   const canRetry = s.status === 'publish_failed' || stuck;
@@ -61,12 +62,9 @@ function ProblemRow({ suggestion: s, now, selected }: { suggestion: Suggestion; 
           size="sm"
           variant="outline"
           className="mt-2"
-          disabled={!canWrite || retry.isPending}
+          disabled={!canWrite || busy}
           onClick={() => {
-            retry.mutate(
-              { id: s.id, version: s.version },
-              { onSuccess: announcePublishResult, onError: (e) => toast.error(describeError(e)) },
-            );
+            retry.mutate({ version: s.version });
           }}
         >
           {retry.isPending ? 'Retrying…' : 'Retry'}

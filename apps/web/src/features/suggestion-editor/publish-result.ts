@@ -10,12 +10,23 @@ export function isStuckPublishing(s: Suggestion, now: number): boolean {
   return s.status === 'publishing' && now - Date.parse(s.updatedAt) > PUBLISH_LEASE_MS;
 }
 
-/** Where each operation went, e.g. "Spending row 214". */
-export function writtenRows(s: Suggestion): string[] {
+function rowsIn(s: Suggestion, state: 'done' | 'writing'): string[] {
   return s.opStatus.flatMap((st) => {
     const op = s.operations[st.index];
-    return op && st.rowNumber !== undefined ? [`${TAB_LABEL[op.tabKey]} row ${st.rowNumber}`] : [];
+    return op && st.state === state && st.rowNumber !== undefined
+      ? [`${TAB_LABEL[op.tabKey]} row ${st.rowNumber}`]
+      : [];
   });
+}
+
+/** Where each finished operation went, e.g. "Spending row 214". */
+export function writtenRows(s: Suggestion): string[] {
+  return rowsIn(s, 'done');
+}
+
+/** Rows a stopped publish was writing when it failed: they may or may not be in the sheet. */
+export function maybeWrittenRows(s: Suggestion): string[] {
+  return rowsIn(s, 'writing');
 }
 
 /** Approve and retry answer 200 either way: say whether the rows were written or why not. */

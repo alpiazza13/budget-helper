@@ -54,4 +54,4 @@ export function detail(s: Suggestion): SuggestionDetail {
 }
 
 /** A friend paid the owner back $30 for a dinner: an adjust with no row picked yet. */
-export const reimbursementOp: Operation = { type: 'adjust', tabKey: 'spending', deltaCents: -3000 };
+export const reimbursementOp = { type: 'adjust', tabKey: 'spending', deltaCents: -3000 } as const satisfies Operation;

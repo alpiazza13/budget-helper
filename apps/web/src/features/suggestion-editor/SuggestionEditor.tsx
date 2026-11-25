@@ -9,16 +9,15 @@
  */
 import type { Suggestion } from '@budget-helper/contracts';
 import { useState } from 'react';
-import { toast } from 'sonner';
 import { describeError } from '../../api/messages';
-import { useApprove, useEdit, useReject, useRetry, useTabsMeta } from '../../api/queries';
+import { useApprove, useEdit, useReject, useRetry, useTabsMeta, useWriting } from '../../api/queries';
 import { Button } from '../../components/ui/button';
 import { useNow } from '../../lib/use-now';
 import { useCanWrite } from '../auth/me-context';
 import { CandidatePicker } from './CandidatePicker';
 import { checkForm, fromOperation, isDirty, newAppendDraft, type OpDraft } from './form-model';
 import { OperationFields } from './OperationFields';
-import { announcePublishResult, isStuckPublishing } from './publish-result';
+import { isStuckPublishing, maybeWrittenRows, writtenRows } from './publish-result';
 import { RejectDialog } from './RejectDialog';
 
 interface Props {
@@ -34,18 +33,23 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
   const [initial] = useState<OpDraft[]>(() => s.operations.map(fromOperation));
   const [drafts, setDrafts] = useState<OpDraft[]>(initial);
   const [rejecting, setRejecting] = useState(false);
-  const approve = useApprove();
-  const edit = useEdit();
-  const reject = useReject();
-  const retry = useRetry();
+  const approve = useApprove(s.id);
+  const edit = useEdit(s.id);
+  const reject = useReject(s.id);
+  const retry = useRetry(s.id);
 
   const pending = s.status === 'pending';
   const failed = s.status === 'publish_failed';
   const stuck = isStuckPublishing(s, now);
-  const busy = approve.isPending || edit.isPending || reject.isPending || retry.isPending;
+  // Any write to this suggestion (incl. a pick-row, a Retry from the strip) blocks the others: they would race
+  // on the same version, and one could publish a row the user was in the middle of changing.
+  const busy = useWriting(s.id);
   const dirty = isDirty(initial, drafts);
   const check = checkForm(drafts, tabs.data?.tabs);
-  const blockers = tabs.data ? check.blockers : ['Loading the category and method lists…'];
+  // Never approve without the lists: the strict Category/Method check needs them.
+  const blockers = tabs.data
+    ? check.blockers
+    : [tabs.isError ? 'The category and method lists could not be loaded.' : 'Loading the category and method lists…'];
 
   const opDone = (i: number) => {
     const state = s.opStatus.find((o) => o.index === i)?.state;
@@ -59,49 +63,41 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
     return undefined;
   };
 
+  // Toasts come from the mutation hooks (they survive a remount); here only what this screen does next.
   const onApprove = () => {
     approve.mutate(
-      { id: s.id, version: s.version, ...(dirty && check.operations ? { operations: check.operations } : {}) },
+      { version: s.version, ...(dirty && check.operations ? { operations: check.operations } : {}) },
       {
         onSuccess: (out) => {
-          announcePublishResult(out);
           if (out.status === 'published') onResolved();
         },
-        onError: (e) => toast.error(describeError(e)),
       },
     );
   };
   const onSave = () => {
     if (!check.operations) return;
-    edit.mutate(
-      { id: s.id, version: s.version, operations: check.operations },
-      { onSuccess: () => toast.success('Saved.'), onError: (e) => toast.error(describeError(e)) },
-    );
+    edit.mutate({ version: s.version, operations: check.operations });
   };
   const onRetry = () => {
     retry.mutate(
-      { id: s.id, version: s.version },
+      { version: s.version },
       {
         onSuccess: (out) => {
-          announcePublishResult(out);
           if (out.status === 'published') onResolved();
         },
-        onError: (e) => toast.error(describeError(e)),
       },
     );
   };
   const onReject = (note: string) => {
     reject.mutate(
-      { id: s.id, version: s.version, note },
+      { version: s.version, note },
       {
         onSuccess: () => {
           setRejecting(false);
-          toast.success('Rejected.');
           onResolved();
         },
-        onError: (e) => {
+        onError: () => {
           setRejecting(false);
-          toast.error(describeError(e));
         },
       },
     );
@@ -158,6 +154,14 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
               ))}
             </ul>
           ) : null}
+          {tabs.isError ? (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-destructive">{describeError(tabs.error)}</span>
+              <Button size="sm" variant="outline" disabled={tabs.isFetching} onClick={() => void tabs.refetch()}>
+                Try again
+              </Button>
+            </div>
+          ) : null}
           <div className="flex flex-wrap gap-2">
             <Button disabled={busy || blockers.length > 0} onClick={onApprove}>
               {approve.isPending ? 'Publishing…' : dirty ? 'Approve with changes' : 'Approve'}
@@ -212,7 +216,14 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
         </div>
       ) : null}
 
-      <RejectDialog open={rejecting} onOpenChange={setRejecting} onConfirm={onReject} busy={reject.isPending} />
+      <RejectDialog
+        open={rejecting}
+        onOpenChange={setRejecting}
+        onConfirm={onReject}
+        busy={busy}
+        written={failed ? writtenRows(s) : []}
+        maybeWritten={failed ? maybeWrittenRows(s) : []}
+      />
     </div>
   );
 }

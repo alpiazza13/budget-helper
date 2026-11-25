@@ -4,9 +4,8 @@
  */
 import type { Suggestion } from '@budget-helper/contracts';
 import { useState } from 'react';
-import { toast } from 'sonner';
 import { describeError } from '../../api/messages';
-import { useCandidates, usePickRow } from '../../api/queries';
+import { useCandidates, usePickRow, useWriting } from '../../api/queries';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { formatCents, formatDate, TAB_LABEL } from '../../format';
@@ -20,21 +19,17 @@ interface Props {
 
 export function CandidatePicker({ suggestion: s, opIndex, disabledReason }: Props) {
   const candidates = useCandidates(s.id, true);
-  const pick = usePickRow();
+  const pick = usePickRow(s.id);
+  // Shared with approve/save/reject/retry: no pick while another write to this suggestion runs, and vice versa.
+  const busy = useWriting(s.id);
   const [typed, setTyped] = useState('');
   const op = s.operations[opIndex];
   if (op?.type !== 'adjust') return null;
   const entry = candidates.data?.adjusts.find((a) => a.opIndex === opIndex);
-  const disabled = disabledReason !== undefined || pick.isPending;
+  const disabled = disabledReason !== undefined || busy;
 
   const choose = (rowNumber: number) => {
-    pick.mutate(
-      { id: s.id, version: s.version, opIndex, rowNumber },
-      {
-        onSuccess: () => toast.success(`Row ${rowNumber} picked.`),
-        onError: (e) => toast.error(describeError(e)),
-      },
-    );
+    pick.mutate({ version: s.version, opIndex, rowNumber });
   };
   const typedRow = /^\d+$/.test(typed.trim()) ? Number(typed.trim()) : undefined;
 
