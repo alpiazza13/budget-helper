@@ -29,8 +29,13 @@ test('the email viewer renders the HTML sandboxed, loads nothing remote, and lin
   await link.click();
   await expect(frame.getByText('Thanks for shopping with us.')).toBeVisible(); // still the email
   expect(page.context().pages()).toHaveLength(1); // no popup
-  expect(remote).toEqual([]); // the tracking pixel never loaded…
-  expect(blocked).toEqual(['csp']); // …because the email's CSP blocked it
+  // No element anywhere in the frame (open shadow roots included: CSS locators pierce them) has a link.
+  await expect(frame.getByText('Svg link')).toBeAttached(); // the payloads were rendered…
+  await expect(frame.locator('a[title="https://shop.example.com/order/1"]')).toHaveCount(1); // …the check can see…
+  await expect(frame.locator('[href], a[target], [*|href]')).toHaveCount(0); // …and found no link
+  await expect(frame.locator('set, animate')).toHaveCount(0);
+  await expect.poll(() => blocked).toEqual(['csp']); // the tracking pixel was blocked by the email's CSP…
+  expect(remote).toEqual([]); // …and nothing reached the network
 
   await page.getByRole('tab', { name: 'Headers' }).click();
   await expect(page.getByRole('tabpanel').getByText('Shop <receipts@shop.example.com>')).toBeVisible();

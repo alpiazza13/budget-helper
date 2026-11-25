@@ -221,6 +221,7 @@ Two PRs: the infrastructure is reviewed (and diffed) before anything is deployed
 - CDK assertion tests (no VPC, no public bucket, reserved concurrency, log retention, scoped IAM).
 - `Data` stack builds tables with `toCreateTableInput`/`TABLES` from `packages/adapters/src/dynamo/tables.ts` (prod `TABLE_PREFIX`, e.g. `bh-prod-`). Grant the Lambda roles `s3:ListBucket` on the raw-email bucket (plus Get/Put on its objects): without it, S3 answers a missing key with 403 AccessDenied instead of `NoSuchKey`, and `S3BlobStore.get` would throw instead of returning `undefined`. After deploy, verify the S3 blob store with a real put, get, and get of a missing key (only stub-tested in Stage 3), and run `pnpm migrate --env <prod env file>`.
 - `Api` Lambda environment (from Stage 6a): `NODE_ENV=production` is required (`loadLambdaConfig` refuses anything else at cold start: `test` would enable test sign-in, `development` would serve Swagger UI and skip the https check), and `APP_BASE_URL` must be the https origin users open, with `<APP_BASE_URL>/api/auth/google/callback` added to the web OAuth client's redirect URIs (SETUP §2.6). The handler is `apps/api/src/lambda/api.ts`.
+- Package each Lambda by bundling from its handler entry (esbuild), not by shipping `apps/api/dist/`: `tsc -b` also compiles `src/e2e/` (the e2e API, ADR-0022) and `src/test-helpers.ts` there, which must never be deployed (from the Stage 7b review).
 
 **Prerequisites**: AWS account with the `budget-helper` profile, CDK bootstrapped in the region, the $5 budget alarm (SETUP §4).
 

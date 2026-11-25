@@ -140,6 +140,12 @@ function emails(): EmailSeed[] {
       {
         html:
           '<html><body><p>Thanks for shopping with us.</p><img src="https://tracker.example.com/pixel.gif" alt="">' +
+          // Payloads that escape a naive rewrite, checked against Chrome's parser by screens.e2e.ts.
+          '<div><template shadowrootmode="open"><a href="https://evil.example.com/a" target="_self">Shadow</a>' +
+          '</template></div><svg><a><set attributeName="href" to="https://evil.example.com/b"></set>' +
+          '<text y="10">Svg link</text></a><use xlink:href="https://evil.example.com/c.svg#x"></use></svg>' +
+          '<math><mtext><table><mglyph><style><img src=x title="</style><a href=https://evil.example.com/d>m</a>">' +
+          '</style></mglyph></table></mtext></math>' +
           '<a href="https://shop.example.com/order/1">View order</a></body></html>',
         text: 'Thanks for shopping with us.',
       },
