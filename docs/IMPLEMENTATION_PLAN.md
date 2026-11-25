@@ -169,6 +169,8 @@ Two PRs: a usable review loop first, then everything else.
 
 **Done when**: every screen in ARCHITECTURE §7 exists, and `pnpm e2e` passes (sign-in, approve, edit, reject, reimbursement).
 
+*Owner decisions (plan):* **every email that reaches the budget inbox must be seen in the app**, with the option to dismiss it; the app never decides on its own that an email is done. So Needs attention lists unparsed emails, **"Ignored by the app"** (Venmo requests, statements) and publish failures, and `AUTO_TRASH_IGNORED` is removed (Q-A). Emails sync gave up on are item 3 of [Fixes and enhancements before Stage 8](#fixes-and-enhancements-before-stage-8) (Q-B). Spam isn't read (no change; SETUP has an optional "never send to Spam" Gmail filter, Q-C). e2e runs against an in-memory API with synthetic seed data (`apps/api/src/e2e-server.ts`), not the real wiring (D1, ADR-0022), and in CI (D2). Links in a rendered email do nothing when clicked (D3). Everyone with `read` sees the rules and their versions (new `GET /rules/versions`); only `admin` saves (D4). The email viewer sits in the open suggestion's pane and in Needs attention, not a drawer.
+
 ## Fixes and enhancements before Stage 8
 Found while verifying Stage 7a. Each is its own branch and PR from an up-to-date `main` (`fix-…` / `feature-…`, `/implement`), after the Stage 7a PR is merged, and done before the Stage 8 dogfooding week starts.
 
@@ -191,6 +193,16 @@ Found while verifying Stage 7a. Each is its own branch and PR from an up-to-date
    - Today `GET /meta/tabs` (and the AI's category list, and the `new_category` warning) use the values found in the tab's last 500 rows, so an option you've never used doesn't appear in the editor.
    - Both spending tabs are Sheets **Tables** whose Category and Method columns have column type `DROPDOWN` with a `ONE_OF_LIST` rule (found in Stage 7a: `spreadsheets.get` → `sheets.tables[].columnProperties[].dataValidationRule`; the cells themselves carry no data validation, and there's no conditional formatting). Read those lists, keep the 6 h Meta vocab cache, and fall back to the recent-rows values, never fail, if a tab has no such Table column or the column's rule is any other type (e.g. `ONE_OF_RANGE`, a list kept in another range).
    - The editor's strict pick and `new_category` then match exactly what the sheet's dropdown accepts.
+3. **Bug: an email sync gave up on is never shown** (`fix-gave-up-emails`; owner decision Q-B, Stage 7b).
+   - *What happens:* a message that fails to be fetched or stored in 3 runs over at least 24 h is given up on (ARCHITECTURE §6.2 failure policy) so one poison message can't freeze the cursor. Afterwards it exists only as one `sync.message.gave_up` log line and in the cursor's `lastError`, which the next run overwrites: the owner never sees it in the app. Owner rule (Stage 7b): **every email that reaches the budget inbox must be seen in the app**, with the option to act on it or dismiss it.
+   - *Fix:* when sync gives up on a message, record it durably (message ID, when it was given up, the failure's code; no content, no address), e.g. a capped list in Meta or a placeholder record; pick the storage in the plan. Needs attention gets a "Couldn't be read" section listing them, with a link that opens the message in Gmail and a Dismiss that trashes it (best effort; the message may be gone) and removes it from the list. Recording it must never stop the cursor from advancing.
+   - *Tests:* giving up records the entry once (a message that keeps failing isn't added twice); the cursor still advances; the list endpoint and dismiss (version or condition checked, `write` permission); the web section and dismiss flow.
+   - Touches sync and stored data: reviewed as data-safety commits.
+4. **Feature: "Ask partner" flag on a suggestion** (`feature-1-ask-partner`; owner request, Stage 7b).
+   - *Why:* the owner reviews everything, but often doesn't know the description for a partner purchase (e.g. a card alert for `SQ *BLUE BOTTLE $38.12`). They want to mark it and have the partner see only the marked ones.
+   - *Proposal (settle in the feature's plan):* a pending suggestion can be flagged "Ask partner" with an optional question; the card keeps a badge and stays pending; the inbox gets a filter chip "Ask partner (N)" listing only flagged ones; the partner edits and approves, or clicks "Done" to clear the flag and hand it back. Flag and unflag are recorded as Interactions.
+   - *Decide in the plan:* one fixed label or user-named labels; whether approving clears the flag; whether the partner may approve or only edit and hand back; adding her account (`pnpm users:add` with `read,write`).
+   - Adds a field to the stored Suggestion, so a schema version bump and a migration (ADR-0015). The partner can only reach the app on the owner's laptop until Stage 9, but it's built before then so it's ready.
 
 ## Stage 8 — Local dogfooding and cut-over
 Mostly an operational checklist, not a PR. The only code is the optional `memory:backfill` (a small PR if wanted); `sync:init --from-now` lands in Stage 5a.
@@ -231,4 +243,3 @@ Two PRs: the infrastructure is reviewed (and diffed) before anything is deployed
 - Workload Identity Federation (AWS → GCP) instead of a service-account key.
 - Edit-rate metrics per field (how often the AI's description/category gets changed).
 - More tabs (earnings, groceries detail, etc.).
-- Auto-trash for rule-ignored emails (Q6).
