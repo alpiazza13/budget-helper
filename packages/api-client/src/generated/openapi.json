@@ -67,8 +67,11 @@
                   "not_found",
                   "validation_failed",
                   "version_conflict",
+                  "invalid_state",
                   "schema_mismatch",
                   "row_moved",
+                  "sheet_busy",
+                  "rate_limited",
                   "internal"
                 ]
               },

@@ -255,7 +255,7 @@ export interface components {
         ApiError: {
             error: {
                 /** @enum {string} */
-                code: "unauthorized" | "forbidden" | "not_found" | "validation_failed" | "version_conflict" | "schema_mismatch" | "row_moved" | "internal";
+                code: "unauthorized" | "forbidden" | "not_found" | "validation_failed" | "version_conflict" | "invalid_state" | "schema_mismatch" | "row_moved" | "sheet_busy" | "rate_limited" | "internal";
                 details?: unknown;
                 message: string;
             };

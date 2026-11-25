@@ -1,13 +1,7 @@
 import type { Operation, RowRef, Suggestion } from '@budget-helper/contracts';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GoogleApiError } from './ports/google.js';
-import {
-  OWN_ROW_LOOKBACK,
-  PUBLISH_LOCK_TTL_MS,
-  PublishService,
-  publishLockName,
-  sheetLockName,
-} from './publish-service.js';
+import { PUBLISH_LOCK_TTL_MS, PublishService, publishLockName, sheetLockName } from './publish-service.js';
 import { ServiceError } from './service-error.js';
 import { USER, appendOp, email, sid, spendingRow, suggestion, T0 } from './testing/builders.js';
 import {
@@ -192,17 +186,33 @@ describe('no double append (resume)', () => {
     expect(sheets.count('spending')).toBe(4); // rows 2–4 plus the one append
   });
 
-  it(`looks back ${OWN_ROW_LOOKBACK} rows: a match further up is not taken for its own row`, async () => {
-    // An identical row (same purchase typed by hand long ago) far above: not ours.
-    sheets.type('spending', 3, spendingRow());
-    for (let r = 5; r <= 30; r++) sheets.type('spending', r, spendingRow({ description: `Row ${r}` }));
+  it('an identical row just above (a second subway ride the same day) is not taken for its own: it is written', async () => {
+    // Another suggestion's identical purchase is at row 5; this one was `writing` row 6 when a 503 hit, nothing landed.
+    sheets.type('spending', 5, spendingRow());
     const s = await store(
-      suggestion(1, { status: 'publishing', opStatus: [{ index: 0, state: 'writing', rowNumber: 31 }] }),
+      suggestion(1, { status: 'publish_failed', opStatus: [{ index: 0, state: 'writing', rowNumber: 6 }] }),
     );
-    clock.advance(PUBLISH_LOCK_TTL_MS + 1);
     const out = await service().retry(s.id, 0, USER);
-    expect(out.opStatus[0]).toEqual({ index: 0, state: 'done', rowNumber: 31 });
+    expect(out.opStatus[0]).toEqual({ index: 0, state: 'done', rowNumber: 6 });
+    expect(sheets.row('spending', 6)).toEqual(spendingRow());
     expect(sheets.writes).toHaveLength(1);
+  });
+
+  it('retry clears the previous attempt’s error on an op kept in `writing`', async () => {
+    const s = await store(
+      suggestion(1, {
+        status: 'publish_failed',
+        opStatus: [{ index: 0, state: 'writing', rowNumber: 5, error: 'sheets_error' }],
+      }),
+    );
+    sheets.beforeWrite = () => undefined;
+    let seen: unknown;
+    suggestions.beforeUpdate = (next) => {
+      seen ??= next.opStatus[0];
+      return undefined;
+    };
+    await service().retry(s.id, 0, USER);
+    expect(seen).toEqual({ index: 0, state: 'writing', rowNumber: 5 });
   });
 
   it('a crash mid-publish leaves `publishing`; retry is refused while the lock is held, then resumes', async () => {
@@ -327,6 +337,105 @@ describe('adjust (safe adjust)', () => {
     expect(sheets.writes.filter((w) => w.tabKey === 'spending')).toHaveLength(1);
     // Reimbursements don't write merchant memory.
     expect(memory.entries.size).toBe(0);
+  });
+});
+
+describe('adjust: interrupted writes', () => {
+  const rowRef: RowRef = { rowNumber: 3, expected: { date: '2026-11-14', description: 'Dinner', priceCents: 6000 } };
+  const adjust: Operation = { type: 'adjust', tabKey: 'spending', rowRef, deltaCents: -2000 };
+  const reimb = (n: number, over: Partial<Suggestion> = {}) =>
+    suggestion(n, { kind: 'reimbursement', operations: [adjust], parsedEvent: undefined, ...over });
+
+  beforeEach(() => {
+    sheets.type('spending', 3, spendingRow({ date: '2026-11-14', description: 'Dinner', priceCents: 6000 }));
+  });
+
+  it('two friends each pay $20 of a $60 dinner: B is refused while A stopped mid-write, so neither is lost', async () => {
+    const a = await store(reimb(1));
+    sheets.beforeWrite = () => new GoogleApiError('sheets', 'writeCell', 503, 'UNAVAILABLE', { tabKey: 'spending' });
+    const failedA = await service().approve(a.id, 0, USER);
+    expect(failedA.opStatus[0]?.state).toBe('writing');
+    sheets.beforeWrite = undefined;
+
+    const b = await store(reimb(2));
+    expect(await codeOf(service().approve(b.id, 0, USER))).toBe('invalid_state');
+    expect(sheets.row('spending', 3)).toMatchObject({ priceCents: 6000 });
+
+    expect((await service().retry(a.id, failedA.version, USER)).status).toBe('published');
+    expect(sheets.row('spending', 3)).toMatchObject({ priceCents: 4000 });
+    // B's snapshot (6000) no longer matches: row_moved, re-pick (snapshot 4000), then it publishes → 2000.
+    expect((await service().approve(b.id, 0, USER)).publishError).toBe('row_moved');
+  });
+
+  it('a write that landed, then the row was moved: found at its new place by the adjusted price, not subtracted again', async () => {
+    const s = await store(reimb(1));
+    sheets.afterWrite = () => new Error('crash');
+    const failed = await service().approve(s.id, 0, USER);
+    sheets.afterWrite = undefined;
+    // Someone sorts the tab: the dinner (now 4000) moves to row 4.
+    const moved = sheets.row('spending', 3);
+    sheets.type('spending', 3, sheets.row('spending', 4));
+    sheets.type('spending', 4, moved);
+    const out = await service().retry(s.id, failed.version, USER);
+    expect(out.status).toBe('published');
+    expect(out.opStatus[0]).toEqual({ index: 0, state: 'done', rowNumber: 4 });
+    expect(sheets.row('spending', 4)).toMatchObject({ priceCents: 4000 });
+    expect(sheets.writes).toHaveLength(1);
+  });
+});
+
+describe('publish keeps going or stops cleanly', () => {
+  it('sync linking a second Venmo copy mid-publish doesn’t stop it; the new source email is kept', async () => {
+    const s = await store(suggestion(1));
+    let linked = false;
+    sheets.beforeWrite = () => {
+      if (!linked) {
+        linked = true;
+        const cur = suggestions.items.get(s.id);
+        if (cur) suggestions.items.set(s.id, { ...cur, sourceMessageIds: ['m1', 'm2'], version: cur.version + 1 });
+      }
+      return undefined;
+    };
+    const out = await service().approve(s.id, 0, USER);
+    expect(out.status).toBe('published');
+    expect(out.sourceMessageIds).toEqual(['m1', 'm2']);
+    expect(sheets.writes).toHaveLength(1);
+  });
+
+  it('another retry took over (the op state changed under it): stops without writing more', async () => {
+    const s = await store(suggestion(1));
+    sheets.beforeWrite = () => {
+      const cur = suggestions.items.get(s.id);
+      if (cur)
+        suggestions.items.set(s.id, {
+          ...cur,
+          opStatus: [{ index: 0, state: 'done', rowNumber: 5 }],
+          version: cur.version + 1,
+        });
+      return undefined;
+    };
+    const out = await service().approve(s.id, 0, USER);
+    expect(out.status).toBe('publishing');
+    expect(logger.lines.some((l) => l.fields?.code === 'lease_lost')).toBe(true);
+  });
+
+  it('a lease that can’t be renewed stops the publish before the next operation', async () => {
+    const s = await store(suggestion(1));
+    lock.loseOnRenew = true;
+    const out = await service().approve(s.id, 0, USER);
+    expect(out.status).toBe('publishing');
+    expect(sheets.writes).toHaveLength(0);
+  });
+
+  it('if recording the failure fails too, the suggestion stays `publishing` for retry (logged)', async () => {
+    const s = await store(suggestion(1));
+    sheets.beforeWrite = () => {
+      suggestions.beforeUpdate = (next) => (next.status === 'publish_failed' ? new Error('db down') : undefined);
+      return new Error('boom');
+    };
+    const out = await service().approve(s.id, 0, USER);
+    expect(out.status).toBe('publishing');
+    expect(logger.lines.some((l) => l.event === 'publish.failure_not_recorded')).toBe(true);
   });
 });
 

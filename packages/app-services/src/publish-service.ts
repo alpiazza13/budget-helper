@@ -37,6 +37,7 @@ import {
   normalizeMerchant,
   publishProblems,
   rowMatchesAppend,
+  type AdjustCheck,
 } from '@budget-helper/domain';
 import { trashResolvedEmails } from './email-trash.js';
 import {
@@ -62,8 +63,6 @@ import { ServiceError, notFound, versionConflict } from './service-error.js';
 import { describeError } from './sync-service.js';
 
 export const PUBLISH_LOCK_TTL_MS = 2 * 60_000;
-/** How far back an append in `writing` looks for its own row. */
-export const OWN_ROW_LOOKBACK = 20;
 /** Rows read per request when an adjust scans the whole tab for its moved row. */
 const SCAN_CHUNK = 2000;
 
@@ -115,6 +114,7 @@ export class PublishService {
     if (s.status !== 'pending') throw invalidState(s.status, 'approved');
     const operations = edited === undefined ? s.operations : edited.map((op) => Operation.parse(op));
     assertPublishable(operations);
+    await this.assertNoAdjustInFlight(s.id, operations);
     const locks = await this.takeLocks(s.id, operations);
     try {
       const next: Suggestion = withoutError({
@@ -140,6 +140,7 @@ export class PublishService {
     const s = await this.load(id, version);
     if (s.status !== 'publish_failed' && s.status !== 'publishing') throw invalidState(s.status, 'retried');
     assertPublishable(s.operations);
+    await this.assertNoAdjustInFlight(s.id, s.operations);
     // For `publishing`, getting the lock is what proves the earlier publish is no longer running.
     const locks = await this.takeLocks(s.id, s.operations);
     try {
@@ -150,7 +151,8 @@ export class PublishService {
           const st = s.opStatus.find((o) => o.index === index);
           // A failed op starts over; `writing` stays, so the op first looks for what it may already have written.
           if (st === undefined || st.state === 'failed') return { index, state: 'todo' as const };
-          return st;
+          // The previous attempt's error goes; the row it was writing to stays.
+          return { index, state: st.state, ...(st.rowNumber === undefined ? {} : { rowNumber: st.rowNumber }) };
         }),
         updatedAt: this.now(),
       });
@@ -179,10 +181,7 @@ export class PublishService {
       }
       current = undefined;
       const now = this.now();
-      run.s = await this.update(
-        withoutError({ ...run.s, status: 'published', publishedAt: now, updatedAt: now }),
-        run.s.version,
-      );
+      await this.persist(run, (s) => withoutError({ ...s, status: 'published', publishedAt: now, updatedAt: now }));
       this.deps.logger.info('publish.done', { suggestionId: run.s.id, ops: run.s.operations.length });
     } catch (e) {
       return this.recordFailure(run.s, current, toStop(e));
@@ -235,12 +234,9 @@ export class PublishService {
   private async append(run: Run, index: number, op: AppendOperation): Promise<void> {
     const { sheets } = this.deps;
     const st = stateOf(run.s, index);
-    if (st.state === 'writing') {
-      const found = await this.findOwnRow(op, st.rowNumber);
-      if (found !== undefined) {
-        await this.setOp(run, index, { state: 'done', rowNumber: found });
-        return;
-      }
+    if (st.state === 'writing' && st.rowNumber !== undefined && (await this.holdsAppend(op, st.rowNumber))) {
+      await this.setOp(run, index, { state: 'done', rowNumber: st.rowNumber });
+      return;
     }
     const rowNumber = await sheets.findNextEmptyRow(op.tabKey);
     await this.setOp(run, index, { state: 'writing', rowNumber });
@@ -248,15 +244,15 @@ export class PublishService {
     await this.setOp(run, index, { state: 'done', rowNumber });
   }
 
-  /** The row holding exactly this append's content: the intended row if it matches, else the latest match. */
-  private async findOwnRow(op: AppendOperation, intended: number | undefined): Promise<number | undefined> {
-    const { sheets } = this.deps;
-    const next = await sheets.findNextEmptyRow(op.tabKey);
-    const from = Math.max(2, Math.min(intended ?? next, next - OWN_ROW_LOOKBACK));
-    if (next - 1 < from) return undefined;
-    const rows = await sheets.readRows(op.tabKey, { fromRow: from, toRow: next - 1 });
-    const matches = rows.filter((r) => r.result.ok && rowMatchesAppend(op, r.result.row)).map((r) => r.rowNumber);
-    return matches.includes(intended ?? -1) ? intended : matches.at(-1);
+  /**
+   * Whether the row this append was writing to holds exactly its content: then the write landed and only its
+   * response was lost. Only that row counts. An identical row elsewhere is far more likely another purchase (two
+   * subway rides on one day) than this write moved by hand, so it is never taken as ours: that would silently drop a
+   * row. The cost of this choice: if rows above were deleted after the write landed, the retry appends a duplicate.
+   */
+  private async holdsAppend(op: AppendOperation, rowNumber: number): Promise<boolean> {
+    const [read] = await this.deps.sheets.readRows(op.tabKey, { fromRow: rowNumber, toRow: rowNumber });
+    return read?.rowNumber === rowNumber && read.result.ok && rowMatchesAppend(op, read.result.row);
   }
 
   private async adjust(run: Run, index: number, op: AdjustOperation): Promise<void> {
@@ -275,10 +271,9 @@ export class PublishService {
       check = { state: 'different' };
     }
     if (check.state === 'different') {
-      rowNumber = await this.findMovedRow(op.tabKey, target);
-      const moved = await this.readSpendingRow(op.tabKey, rowNumber);
-      check = moved === undefined ? { state: 'different' } : checkAdjust(target, moved);
-      if (check.state !== 'expected') throw new PublishStop('row_moved');
+      const moved = await this.findMovedRow(op.tabKey, target, st.state === 'writing');
+      rowNumber = moved.rowNumber;
+      check = moved.check;
     }
     if (check.state === 'expected') {
       await this.setOp(run, index, { state: 'writing', rowNumber });
@@ -292,15 +287,28 @@ export class PublishService {
     return read?.rowNumber === rowNumber && read.result.ok ? read.result.row : undefined;
   }
 
-  /** Rows may have moved (sorted, inserted above): the one row still matching the snapshot, or `row_moved`. */
-  private async findMovedRow(tab: SpendingTabKey, op: AdjustOperation & { rowRef: RowRef }): Promise<number> {
+  /**
+   * Rows may have moved (sorted, inserted above): the one row still matching the snapshot, or `row_moved`. After an
+   * attempt that reached `writing`, a row already showing the adjusted price counts too (the write landed, then the
+   * row moved), so a re-pick can't snapshot the reduced price and subtract again. More than one match → `row_moved`.
+   */
+  private async findMovedRow(
+    tab: SpendingTabKey,
+    op: AdjustOperation & { rowRef: RowRef },
+    wasWriting: boolean,
+  ): Promise<{ rowNumber: number; check: AdjustCheck }> {
     const { sheets } = this.deps;
     const last = (await sheets.findNextEmptyRow(tab)) - 1;
-    const matches: number[] = [];
+    const matches: { rowNumber: number; check: AdjustCheck }[] = [];
     for (let from = 2; from <= last; from += SCAN_CHUNK) {
       const rows = await sheets.readRows(tab, { fromRow: from, toRow: Math.min(last, from + SCAN_CHUNK - 1) });
-      for (const r of rows)
-        if (r.result.ok && checkAdjust(op, r.result.row).state === 'expected') matches.push(r.rowNumber);
+      for (const r of rows) {
+        if (!r.result.ok) continue;
+        const check = checkAdjust(op, r.result.row);
+        if (check.state === 'expected' || (wasWriting && check.state === 'applied')) {
+          matches.push({ rowNumber: r.rowNumber, check });
+        }
+      }
     }
     const [only] = matches;
     if (only === undefined || matches.length > 1) throw new PublishStop('row_moved');
@@ -354,8 +362,29 @@ export class PublishService {
 
   /** Persist one op's state before the Sheets call it guards (or after the one it records). */
   private async setOp(run: Run, index: number, st: Omit<OpStatus, 'index'>): Promise<void> {
-    const s = run.s;
-    run.s = await this.update({ ...s, opStatus: setState(s.opStatus, index, st), updatedAt: this.now() }, s.version);
+    await this.persist(run, (s) => ({ ...s, opStatus: setState(s.opStatus, index, st), updatedAt: this.now() }));
+  }
+
+  /**
+   * Store `change(run.s)`. If the suggestion changed meanwhile without touching the publish (sync linking a second
+   * Venmo copy adds a source message), re-apply the change on the fresh copy once. Anything else that changed it
+   * (another retry took over after our lease expired) is a conflict: the publish stops (`lease_lost`).
+   */
+  private async persist(run: Run, change: (s: Suggestion) => Suggestion): Promise<void> {
+    try {
+      run.s = await this.update(change(run.s), run.s.version);
+      return;
+    } catch (e) {
+      if (!(e instanceof ServiceError && e.code === 'version_conflict')) throw e;
+    }
+    const fresh = await this.deps.suggestions.get(run.s.id);
+    const untouched =
+      fresh !== undefined &&
+      fresh.status === run.s.status &&
+      JSON.stringify(fresh.opStatus) === JSON.stringify(run.s.opStatus) &&
+      JSON.stringify(fresh.operations) === JSON.stringify(run.s.operations);
+    if (!untouched) throw versionConflict();
+    run.s = await this.update(change(fresh), fresh.version);
   }
 
   private async audit(action: Interaction['action'], before: Suggestion, after: Suggestion, user: User): Promise<void> {
@@ -368,6 +397,41 @@ export class PublishService {
       before,
       after,
     });
+  }
+
+  /**
+   * Refuse to adjust a row while another suggestion's adjust of it stopped mid-write (`writing`, outcome unknown).
+   * Otherwise two reimbursements of the same amount on one row (two friends each paying $20 of a $60 dinner) could
+   * lose one: B writes 40, then A's retry sees 40, its own target price, and takes it as already applied. That one
+   * must be retried (or rejected) first.
+   */
+  private async assertNoAdjustInFlight(id: string, operations: readonly Operation[]): Promise<void> {
+    const ours = new Set(
+      operations.flatMap((op) => (op.type === 'adjust' && op.rowRef ? [`${op.tabKey}#${op.rowRef.rowNumber}`] : [])),
+    );
+    if (ours.size === 0) return;
+    for (const status of ['publishing', 'publish_failed'] as const) {
+      let cursor: string | undefined;
+      do {
+        const page = await this.deps.suggestions.listByStatus(status, { cursor });
+        for (const other of page.items) {
+          if (other.id === id) continue;
+          for (const st of other.opStatus) {
+            const op = other.operations[st.index];
+            if (st.state !== 'writing' || op?.type !== 'adjust') continue;
+            const row = st.rowNumber ?? op.rowRef?.rowNumber;
+            if (row !== undefined && ours.has(`${op.tabKey}#${row}`)) {
+              throw new ServiceError(
+                'invalid_state',
+                'Another suggestion’s change to that row didn’t finish: retry or reject it first.',
+                { suggestionId: other.id },
+              );
+            }
+          }
+        }
+        cursor = page.cursor;
+      } while (cursor !== undefined);
+    }
   }
 
   private async takeLocks(id: string, operations: readonly Operation[]): Promise<Locks> {
