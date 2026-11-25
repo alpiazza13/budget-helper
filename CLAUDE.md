@@ -22,7 +22,7 @@ Read [docs/DESIGN.md](docs/DESIGN.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTU
 - Nothing is pushed unreviewed: run the reviewer agent (`subagent_type: "reviewer"`) on all unreviewed commits before every push to a PR branch. Spending, credentials/IAM, privacy (incl. fixtures) and data-safety commits are reviewed as soon as they're made; docs-only and plain data commits may share a review run with others. Details: `/implement` Phase 4 step 4.
 
 ## Git workflow
-- One branch per stage, feature or bug fix, created from an up-to-date `main`: `stage-<n>-<short-name>` (e.g. `stage-0-scaffold`), `feature-<n>-<short-name>`, or `fix-<short-name>`.
+- One branch per stage, feature or bug fix, created from an up-to-date `main`: `stage-<n>-<short-name>` (e.g. `stage-0-scaffold`), `feature-<short-name>` (no number; e.g. `feature-sheet-dropdowns`), or `fix-<short-name>`.
 - Use the `/implement` skill (`.claude/skills/implement/SKILL.md`) for stages, features and bug fixes: it encodes this workflow, including plan approval and the reviewer agent.
 - Small commits with conventional messages; never commit directly to `main`.
 - At the end of a stage: all checks green, docs + CHANGELOG updated, then open a PR (`gh pr create`) summarizing what was built and any deviations from the docs.

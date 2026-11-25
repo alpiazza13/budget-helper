@@ -69,7 +69,7 @@ Once the decisions are settled, and before any branch or code, go through the pr
 Then **STOP**: report the table and anything learned, and wait for the owner's go-ahead before Phase 3. If the task needs nothing from the owner's machine or accounts, say so in one line and continue to Phase 3 without stopping.
 
 ## Phase 3 — Implement
-- Branch from up-to-date `main`: `stage-<n>-<short-name>`, `feature-<n>-<short-name>` (n = next unused feature number; check `git branch -a` and merged PR titles), or `fix-<short-name>`.
+- Branch from up-to-date `main`: `stage-<n>-<short-name>`, `feature-<short-name>` (no number; pick a name not used by an existing branch or one named in the plan, e.g. `feature-sheet-dropdowns`), or `fix-<short-name>`.
 - Follow CLAUDE.md conventions (zod at boundaries, integer cents, New York dates, dependency rule, tests next to code).
 - Small conventional commits that each pass the checks where practical. Never commit to `main`, never force-push.
 - Update docs **in the same change** (CLAUDE.md "Every change"). If routes changed, `pnpm gen:openapi` and commit the generated types.
