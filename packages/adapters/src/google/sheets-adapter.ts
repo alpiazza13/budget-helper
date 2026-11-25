@@ -15,7 +15,7 @@
  * URLs and Google's error messages contain the tab title (the partner's is private): neither is ever logged or put
  * in an error (`errors.ts`).
  */
-import type { SheetColumn, SheetPort, SheetRowRead } from '@budget-helper/app-services';
+import type { DropdownList, DropdownLists, SheetColumn, SheetPort, SheetRowRead } from '@budget-helper/app-services';
 import { GoogleApiError, RowNotEmptyError, SchemaMismatchError } from '@budget-helper/app-services';
 import type { SpendingTabKey, TabKey } from '@budget-helper/contracts';
 import { headersMatch, rowToSheetValues, sheetValuesToRow, textCell, type RowFor } from '@budget-helper/domain';
@@ -290,6 +290,55 @@ export class SheetsAdapter implements SheetPort {
       .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
       .map((c) => c.name);
   }
+
+  /**
+   * The Category and Method dropdowns of the tab's Table (found in Stage 7a: the spending tabs are Sheets Tables whose
+   * C and D columns have type `DROPDOWN` with a `ONE_OF_LIST` rule; the cells themselves carry no data validation).
+   * One `spreadsheets.get` limited to the tab, Tables' range and column properties only.
+   */
+  async readDropdownLists(tabKey: SpendingTabKey): Promise<DropdownLists> {
+    const res = await this.call(tabKey, 'readDropdownLists', () =>
+      this.api.get({
+        spreadsheetId: this.opts.spreadsheetId,
+        ranges: [this.range(tabKey, 'A1')],
+        fields: 'sheets(tables(range,columnProperties(columnIndex,columnType,dataValidationRule)))',
+      }),
+    );
+    const tables = res.data.sheets?.[0]?.tables ?? [];
+    return { category: dropdownListOf(tables, CATEGORY_COLUMN), method: dropdownListOf(tables, METHOD_COLUMN) };
+  }
+}
+
+/** 0-based sheet columns of Category (C) and Method (D) on the spending tabs. */
+const CATEGORY_COLUMN = 2;
+const METHOD_COLUMN = 3;
+
+/**
+ * The dropdown options of sheet column `column` (0-based), from the tab's Tables. Only a Table whose range starts at
+ * row 1 (its header row is the tab's header row, which every write checks) and covers the column counts; exactly one
+ * must. Options keep the sheet's order; blanks and repeats are dropped. Pure and value-free on failure.
+ */
+export function dropdownListOf(tables: readonly sheets_v4.Schema$Table[], column: number): DropdownList {
+  const covering = tables.filter((t) => {
+    const r = t.range ?? {};
+    const start = r.startColumnIndex ?? 0;
+    // The API omits 0-valued indexes; an absent end means the range runs to the last column.
+    return (r.startRowIndex ?? 0) === 0 && start <= column && (r.endColumnIndex == null || column < r.endColumnIndex);
+  });
+  const [table] = covering;
+  if (!table) return { ok: false, reason: 'no_table' };
+  if (covering.length > 1) return { ok: false, reason: 'several_tables' };
+  const start = table.range?.startColumnIndex ?? 0;
+  const props = (table.columnProperties ?? []).find((p) => start + (p.columnIndex ?? 0) === column);
+  if (props?.columnType !== 'DROPDOWN') return { ok: false, reason: 'not_dropdown' };
+  const condition = props.dataValidationRule?.condition;
+  if (condition?.type !== 'ONE_OF_LIST') return { ok: false, reason: 'rule_type' };
+  const options: string[] = [];
+  for (const v of condition.values ?? []) {
+    const option = v.userEnteredValue;
+    if (typeof option === 'string' && option.trim() !== '' && !options.includes(option)) options.push(option);
+  }
+  return options.length > 0 ? { ok: true, options } : { ok: false, reason: 'empty_list' };
 }
 
 /** A Sheets client authorized as the service account. */

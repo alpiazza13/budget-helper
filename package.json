@@ -41,6 +41,7 @@
     "users:remove": "tsx scripts/users.ts remove",
     "rules:set": "tsx scripts/rules.ts set",
     "rules:show": "tsx scripts/rules.ts show",
+    "sheets:lists": "tsx scripts/sheets-lists.ts",
     "eval": "tsx scripts/eval.ts"
   },
   "devDependencies": {

@@ -265,10 +265,31 @@ describe.skipIf(!available)('DynamoDB repositories (DynamoDB Local)', () => {
       await repos.meta.putSyncCursor(cursor);
       expect(await repos.meta.getSyncCursor()).toEqual(cursor);
 
-      const vocab = { tabKey: 'calcio' as const, categories: ['A', 'B'], fetchedAt: '2026-11-22T10:00:00.000Z' };
+      const vocab = {
+        tabKey: 'calcio' as const,
+        categories: ['A', 'B'],
+        categorySource: 'dropdown' as const,
+        methods: ['M'],
+        fetchedAt: '2026-11-22T10:00:00.000Z',
+      };
       await repos.meta.putVocab(vocab);
       expect(await repos.meta.getVocab('calcio')).toEqual(vocab);
       expect(await repos.meta.getVocab('spending')).toBeUndefined();
+      // A version-1 item (before the dropdown lists) is refused; tab-lists.ts reads that as a cache miss.
+      const { ctx } = tables();
+      await ctx.doc.send(
+        new PutCommand({
+          TableName: ctx.tables.meta,
+          Item: {
+            pk: 'vocab#spending',
+            schemaVersion: 1,
+            tabKey: 'spending',
+            categories: ['A'],
+            fetchedAt: vocab.fetchedAt,
+          },
+        }),
+      );
+      await expect(repos.meta.getVocab('spending')).rejects.toBeInstanceOf(SchemaVersionError);
 
       await repos.meta.recordMigration({ id: '0002-b', appliedAt: '2026-11-22T10:00:00.000Z' });
       await repos.meta.recordMigration({ id: '0001-a', appliedAt: '2026-11-22T10:00:00.000Z' });

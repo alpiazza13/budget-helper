@@ -16,7 +16,7 @@ import { fromItem, isConditionFailure, toItem, type Item } from './item.js';
 /*
  * The Meta table holds small singleton items keyed by `pk` (ARCHITECTURE §4):
  *   sync#gmail        Gmail sync cursor
- *   vocab#<tabKey>    category vocabulary cache
+ *   vocab#<tabKey>    Category and Method lists cache (tab-lists.ts)
  *   migration#<id>    applied data migrations
  *   lock#<name>       leases (lease-lock.ts)
  *   ai-usage#<date>   AI calls made on a New York day (the daily spending limit); one small item per day
@@ -26,7 +26,12 @@ import { fromItem, isConditionFailure, toItem, type Item } from './item.js';
  * shape is frozen (ADR-0015), and APPLIED_MIGRATION_SCHEMA_VERSION must never change.
  */
 export const SYNC_CURSOR_SCHEMA_VERSION = 1;
-export const VOCAB_SCHEMA_VERSION = 1;
+/*
+ * 2: Category source and the Method dropdown (item 2 before Stage 8). No migration: `vocab#` is a cache, and every
+ * reader treats an item it can't read (a version-1 item included) as a miss, re-reads the sheet and overwrites it
+ * (`tab-lists.ts`). The exception to scripts/migrations/README.md's rule is recorded there.
+ */
+export const VOCAB_SCHEMA_VERSION = 2;
 export const APPLIED_MIGRATION_SCHEMA_VERSION = 1;
 export const AI_USAGE_SCHEMA_VERSION = 1;
 export const SYNC_REQUEST_SCHEMA_VERSION = 1;

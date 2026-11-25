@@ -34,7 +34,6 @@ import {
   type Warning,
 } from '@budget-helper/contracts';
 import {
-  VENMO_METHOD,
   allSuggestionsResolved,
   buildDraft,
   buildParserRegistry,
@@ -50,6 +49,7 @@ import {
   pendingEntries,
   placeholderEnrichment,
   planVenmo,
+  snapToOptions,
   untrustedForwardWarning,
   unwrapForwarded,
   venmoDedupeLookupKeys,
@@ -63,8 +63,10 @@ import {
   type ParserContext,
   type Party,
   type PurchaseEnrichmentRequest,
+  type TabOptions,
 } from '@budget-helper/domain';
 import { emailBlobKeys } from './blob-keys.js';
+import { loadTabLists, type TabLists } from './tab-lists.js';
 import {
   GoogleApiError,
   WrongMailboxError,
@@ -106,8 +108,6 @@ export const SHEET_LOOKBACK_ROWS = 200;
 export const AI_EXAMPLE_ROWS = 50;
 /** How many earlier approvals for the same merchant the AI gets. */
 export const AI_MEMORY_HITS = 3;
-/** A tab's category vocabulary (Meta `vocab#<tab>`) is re-read from the sheet when older than this. */
-export const VOCAB_TTL_MS = 6 * 60 * 60_000;
 const SPENDING_TABS: readonly SpendingTabKey[] = ['spending', 'partner_spending'];
 /** Shown when the AI couldn't answer and placeholders were used (DESIGN §12). */
 export const AI_UNAVAILABLE_WARNING: Warning = {
@@ -152,10 +152,10 @@ function isSkipped(labelIds: readonly string[]): boolean {
 export interface SyncDeps {
   mail: MailPort;
   /**
-   * Read-only here: the duplicate check and the AI's examples read the last rows of the tabs involved; the category
-   * vocabulary refreshes the Meta cache.
+   * Read-only here: the duplicate check and the AI's examples read the last rows of the tabs involved; the Category
+   * and Method lists (the dropdowns, else recent rows) refresh the Meta cache.
    */
-  sheets: Pick<SheetPort, 'findNextEmptyRow' | 'readRows' | 'readCategoryVocab'>;
+  sheets: Pick<SheetPort, 'findNextEmptyRow' | 'readRows' | 'readCategoryVocab' | 'readDropdownLists'>;
   emails: EmailsRepo;
   suggestions: SuggestionsRepo;
   meta: MetaRepo;
@@ -313,7 +313,8 @@ class RunState {
   pending: ExistingEntry[] | undefined;
   /** Each tab's last SHEET_LOOKBACK_ROWS rows, read once; `undefined` when the read failed. */
   readonly sheetRows = new Map<TabKey, SheetRowRead<TabKey>[] | undefined>();
-  readonly vocab = new Map<SpendingTabKey, readonly string[] | undefined>();
+  /** Each spending tab's Category and Method lists, read once. */
+  readonly lists = new Map<SpendingTabKey, TabLists>();
   rules: { version: number; text?: string } | undefined;
   /** Messages that couldn't be fetched or stored this run. */
   readonly failed = new Set<string>();
@@ -700,7 +701,7 @@ export class SyncService {
           },
         ]
       : [];
-    return this.toSuggestion(draft, { id, messageId, event, pre, post, vocab: context?.vocab ?? {} }, run);
+    return this.toSuggestion(draft, { id, messageId, event, pre, post, context }, run);
   }
 
   /**
@@ -809,13 +810,16 @@ export class SyncService {
     }
     const draft = fallbackDraft(extraction, request);
     if (!draft) return unparsed;
-    const s = await this.toSuggestion(draft, { id, messageId: view.id, pre: [], post: [], vocab: context.vocab }, run);
+    const s = await this.toSuggestion(draft, { id, messageId: view.id, pre: [], post: [], context }, run);
     return suggested(s, false);
   }
 
-  /** A pending suggestion from a draft, with the duplicate and new-category checks. */
+  /**
+   * A pending suggestion from a draft, with the duplicate and new-category checks. A category (and a fallback's
+   * method) that matches one of the tab's options except for case is first given the option's spelling.
+   */
   private async toSuggestion(
-    draft: Draft,
+    unsnapped: Draft,
     o: {
       id: string;
       messageId: string;
@@ -823,17 +827,29 @@ export class SyncService {
       /** Warnings shown before / after the draft's own. */
       pre: Warning[];
       post: Warning[];
-      vocab: SuggestionContext['vocab'];
+      /** The AI context the draft was made with, if any: its Category and Method lists. */
+      context: SuggestionContext | undefined;
     },
     run: RunState,
   ): Promise<Suggestion> {
+    const vocab = o.context?.vocab ?? {};
+    const options: TabOptions = {};
+    for (const tab of SPENDING_TABS) options[tab] = { categories: vocab[tab], methods: o.context?.methods[tab] };
+    const snapped = snapToOptions(unsnapped.operations, unsnapped.draftRow, options, {
+      methods: unsnapped.kind === 'fallback',
+    });
+    const draft: Draft = {
+      ...unsnapped,
+      operations: snapped.operations,
+      ...(snapped.draftRow === undefined ? {} : { draftRow: snapped.draftRow }),
+    };
     const tabs = new Set(draft.operations.filter((op) => op.type === 'append').map((op) => op.tabKey));
     const existing = await this.existingEntries([...tabs], run);
     const warnings = [
       ...o.pre,
       ...draft.warnings,
       ...duplicateWarnings(draft.operations, existing),
-      ...newCategoryWarnings(draft.operations, draft.draftRow, o.vocab),
+      ...newCategoryWarnings(draft.operations, draft.draftRow, vocab),
       ...o.post,
     ];
     const now = this.deps.clock.now().toISOString();
@@ -881,15 +897,15 @@ export class SyncService {
     // the tab's rows on its own; `new_category` has nothing to flag on the placeholder category).
     if (!this.deps.suggester.usesAi) return { vocab, recentRows, methods, memory: [] };
     for (const tab of tabs) {
-      const v = await this.vocabFor(tab, run);
-      if (v !== undefined) vocab[tab] = v;
+      const lists = await this.listsFor(tab, run);
+      if (lists.categories !== undefined) vocab[tab] = lists.categories;
+      methods[tab] = lists.methods;
       const rows = await this.sheetRows(tab, run);
       if (rows !== undefined) {
         recentRows[tab] = rows
           .flatMap((r) => (r.result.ok ? [r.result.row as SheetSpendingRow] : []))
           .slice(-AI_EXAMPLE_ROWS);
       }
-      methods[tab] = this.methodsFor(tab);
     }
     return {
       ...(run.rules?.text === undefined ? {} : { rulesText: run.rules.text }),
@@ -898,14 +914,6 @@ export class SyncService {
       methods,
       memory: request?.source === 'card' ? await this.memoryFor(request.merchantRaw) : [],
     };
-  }
-
-  /** CARD_ROUTES methods for the tab, then `Venmo`. */
-  private methodsFor(tab: SpendingTabKey): string[] {
-    const fromRoutes = Object.values(this.settings.build.cardRoutes)
-      .filter((r) => r.tab === tab)
-      .map((r) => r.method);
-    return [...new Set([...fromRoutes, VENMO_METHOD])];
   }
 
   private async memoryFor(merchantRaw: string): Promise<MemoryEntry[]> {
@@ -921,31 +929,21 @@ export class SyncService {
   }
 
   /**
-   * The tab's category vocabulary: the Meta cache if younger than VOCAB_TTL_MS, else re-read from the sheet and
-   * cached. On a failure, a stale cache is better than nothing; with no cache, `undefined` (no `new_category`).
+   * The tab's Category and Method lists (`tab-lists.ts`: the sheet's dropdowns, else recent rows / `CARD_ROUTES`;
+   * 6 h Meta cache), read once per run. With nothing readable or cached, categories are `undefined` (no
+   * `new_category`).
    */
-  private async vocabFor(tab: SpendingTabKey, run: RunState): Promise<readonly string[] | undefined> {
-    if (run.vocab.has(tab)) return run.vocab.get(tab);
-    const { meta, sheets, clock, logger } = this.deps;
-    let result: readonly string[] | undefined;
-    const cached = await meta.getVocab(tab).catch(() => undefined);
-    if (cached && clock.now().getTime() - new Date(cached.fetchedAt).getTime() < VOCAB_TTL_MS) {
-      result = cached.categories;
-    } else {
-      try {
-        const categories = await sheets.readCategoryVocab(tab);
-        result = categories;
-        await meta.putVocab({ tabKey: tab, categories, fetchedAt: clock.now().toISOString() }).catch((e: unknown) => {
-          logger.warn('sync.vocab.cache_write_failed', { tabKey: tab, error: describeError(e) });
-        });
-      } catch (e) {
-        if (isFatal(e)) throw e;
-        logger.warn('sync.vocab.unavailable', { tabKey: tab, error: describeError(e) });
-        result = cached?.categories;
-      }
-    }
-    run.vocab.set(tab, result);
-    return result;
+  private async listsFor(tab: SpendingTabKey, run: RunState): Promise<TabLists> {
+    const known = run.lists.get(tab);
+    if (known) return known;
+    const lists = await loadTabLists(this.deps, tab, {
+      cardRoutes: this.settings.build.cardRoutes,
+      logPrefix: 'sync',
+      isFatal,
+      describe: describeError,
+    });
+    run.lists.set(tab, lists);
+    return lists;
   }
 
   /** Pending suggestions' appends as they were when the run started (listed once per run). */

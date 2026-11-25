@@ -23,7 +23,6 @@ import {
 import {
   CANDIDATE_SCAN_ROWS,
   TABS,
-  VENMO_METHOD,
   pickRow,
   publishProblems,
   rankCandidates,
@@ -51,7 +50,8 @@ import {
 } from './ports/persistence.js';
 import type { SyncTrigger } from './ports/sync-trigger.js';
 import { ServiceError, notFound, versionConflict } from './service-error.js';
-import { VOCAB_TTL_MS, describeError } from './sync-service.js';
+import { describeError } from './sync-service.js';
+import { loadTabLists } from './tab-lists.js';
 
 /** "Sync now" is refused if a run or request started less than this long ago (owner decision, Stage 5b). */
 export const SYNC_COOLDOWN_MS = 5 * 60_000;
@@ -66,7 +66,7 @@ export interface ReviewDeps {
   meta: MetaRepo;
   blobs: BlobPort;
   /** One adapter per request (header cache). Read-only here. */
-  sheets: Pick<SheetPort, 'readRows' | 'findNextEmptyRow' | 'readCategoryVocab'>;
+  sheets: Pick<SheetPort, 'readRows' | 'findNextEmptyRow' | 'readCategoryVocab' | 'readDropdownLists'>;
   mail: Pick<MailPort, 'trash'>;
   syncTrigger: SyncTrigger;
   clock: Clock;
@@ -289,33 +289,20 @@ export class ReviewService {
         tabKey,
         headers: [...def.headers],
         dateFormat: def.dateFormat,
-        categories: spending ? await this.vocab(tabKey) : [],
-        methods: spending ? this.methods(tabKey) : [],
+        ...(spending ? await this.lists(tabKey) : { categories: [], methods: [] }),
       });
     }
     return out;
   }
 
-  /** The Meta cache if younger than 6 h, else re-read from the sheet; a failure gives the stale cache or nothing. */
-  private async vocab(tab: SpendingTabKey): Promise<string[]> {
-    const { meta, sheets, clock, logger } = this.deps;
-    const cached = await meta.getVocab(tab).catch(() => undefined);
-    if (cached && clock.now().getTime() - Date.parse(cached.fetchedAt) < VOCAB_TTL_MS) return cached.categories;
-    try {
-      const categories = await sheets.readCategoryVocab(tab);
-      await meta.putVocab({ tabKey: tab, categories, fetchedAt: clock.now().toISOString() }).catch(() => undefined);
-      return categories;
-    } catch (e) {
-      logger.warn('meta.vocab_unavailable', { tabKey: tab, error: describeError(e) });
-      return cached?.categories ?? [];
-    }
-  }
-
-  private methods(tab: SpendingTabKey): string[] {
-    const fromRoutes = Object.values(this.settings.cardRoutes)
-      .filter((r) => r.tab === tab)
-      .map((r) => r.method);
-    return [...new Set([...fromRoutes, VENMO_METHOD])];
+  /** The tab's Category and Method lists (`tab-lists.ts`: the sheet's dropdowns, 6 h cache, never fails). */
+  private async lists(tab: SpendingTabKey): Promise<{ categories: string[]; methods: string[] }> {
+    const lists = await loadTabLists(this.deps, tab, {
+      cardRoutes: this.settings.cardRoutes,
+      logPrefix: 'meta',
+      describe: describeError,
+    });
+    return { categories: [...(lists.categories ?? [])], methods: [...lists.methods] };
   }
 
   async activeRules(): Promise<ParsingRules | undefined> {

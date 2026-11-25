@@ -147,9 +147,12 @@ export const TabMeta = z.strictObject({
   tabKey: TabKey,
   headers: z.array(z.string()),
   dateFormat: z.string(),
-  /** Category vocabulary (spending tabs; empty for calcio or when the sheet couldn't be read). */
+  /**
+   * Category options (spending tabs): the Category column's Table dropdown in the sheet's order, or else the distinct
+   * values of the tab's recent rows. Empty for calcio or when the sheet couldn't be read.
+   */
   categories: z.array(z.string()),
-  /** Method labels in use: `CARD_ROUTES` methods for the tab, plus `Venmo` (spending tabs). */
+  /** Method options (spending tabs): the Method column's dropdown, or else `CARD_ROUTES` methods for the tab + `Venmo`. */
   methods: z.array(z.string()),
 });
 export type TabMeta = z.infer<typeof TabMeta>;

@@ -13,6 +13,7 @@ import {
   SyncService,
   type SyncSettings,
 } from './sync-service.js';
+import { VOCAB_TTL_MS } from './tab-lists.js';
 import {
   CapturingLogger,
   FakeBlobs,
@@ -698,6 +699,16 @@ describe('SyncService: AI (Stage 5b)', () => {
     expect(req?.text).not.toContain('Partner Name');
   });
 
+  it("gives a fallback's category and method the dropdown option's spelling when only case differs", async () => {
+    sheets.dropdowns.set('spending', { category: ['Groceries'], method: ['CASH'] });
+    suggester.fallbackAnswer = { ...fullAnswer, category: 'GROCERIES' };
+    listing([note('n')]);
+    await service().run();
+    const [s] = all();
+    expect(s?.operations[0]).toMatchObject({ row: { category: 'Groceries', method: 'CASH', priceCents: 1500 } });
+    expect(s?.warnings).toEqual([{ code: 'needs_review', message: expect.any(String) as string }]);
+  });
+
   it('leaves a non-budget email in "Needs attention" with no suggestion', async () => {
     listing([{ id: 'x', internalDate: NOON_NY, from: 'news@shop.example.com', subject: 'Sale!', text: 'Big sale' }]);
     const summary = await service().run();
@@ -794,20 +805,31 @@ describe('SyncService: AI (Stage 5b)', () => {
     expect(all()[0]?.warnings).toContainEqual({
       code: 'new_category',
       opIndex: 0,
-      message: 'this category is not used in the tab yet',
+      message: "this category isn't in the tab's Category list",
     });
-    expect(meta.vocab.get('spending')?.categories).toEqual(['Food', 'Groceries']);
+    // No dropdown on the fake tab: the recent rows' categories are cached, the route methods aren't.
+    expect(meta.vocab.get('spending')).toMatchObject({
+      categories: ['Food', 'Groceries'],
+      categorySource: 'recent_rows',
+    });
+    expect(meta.vocab.get('spending')?.methods).toBeUndefined();
+    expect(logger.lines.filter((l) => l.event === 'sync.tab_lists.fallback').map((l) => l.fields)).toEqual([
+      { tabKey: 'spending', column: 'category', reason: 'no_table' },
+      { tabKey: 'spending', column: 'method', reason: 'no_table' },
+    ]);
   });
 
   it('uses a fresh vocabulary cache without reading the sheet, and survives a failed read', async () => {
     meta.vocab.set('spending', {
       tabKey: 'spending',
       categories: ['Uncategorized'],
+      categorySource: 'recent_rows',
       fetchedAt: clock.now().toISOString(),
     });
     listing([wf('m1')]);
     await service().run();
     expect(sheets.vocabReads).toEqual([]);
+    expect(sheets.dropdownReads).toEqual([]);
     expect(all()[0]?.warnings).toEqual([]);
 
     meta.vocab.clear();
@@ -815,6 +837,95 @@ describe('SyncService: AI (Stage 5b)', () => {
     listing([wf('m2', '$1.00')], '30');
     expect(await service().run()).toMatchObject({ suggested: 1, cursorAdvanced: true });
     expect(all().find((s) => s.sourceMessageIds.includes('m2'))?.warnings).toEqual([]);
+  });
+
+  it('takes the Category and Method lists from the dropdowns, without reading the recent rows for them', async () => {
+    sheets.dropdowns.set('spending', { category: ['Groceries', 'Gifts'], method: ['Autograph Card', 'Cash', 'Venmo'] });
+    sheets.vocab.set('spending', ['Food']);
+    suggester.category = 'Food';
+    listing([wf('m1')]);
+    await service().run();
+
+    expect(suggester.contexts[0]).toMatchObject({
+      vocab: { spending: ['Groceries', 'Gifts'] },
+      methods: { spending: ['Autograph Card', 'Cash', 'Venmo'] },
+    });
+    expect(sheets.vocabReads).toEqual([]);
+    // "Food" is in the recent rows but not in the dropdown.
+    expect(all()[0]?.warnings).toContainEqual(expect.objectContaining({ code: 'new_category', opIndex: 0 }));
+    expect(meta.vocab.get('spending')).toMatchObject({
+      categories: ['Groceries', 'Gifts'],
+      categorySource: 'dropdown',
+      methods: ['Autograph Card', 'Cash', 'Venmo'],
+    });
+  });
+
+  it('falls back per column: a Method dropdown with no Category dropdown', async () => {
+    sheets.dropdowns.set('spending', { method: ['Cash'] });
+    sheets.vocab.set('spending', ['Food']);
+    listing([wf('m1')]);
+    await service().run();
+    expect(suggester.contexts[0]).toMatchObject({ vocab: { spending: ['Food'] }, methods: { spending: ['Cash'] } });
+    expect(meta.vocab.get('spending')).toMatchObject({ categorySource: 'recent_rows', methods: ['Cash'] });
+  });
+
+  it('a failed dropdown read uses the stale cache and caches nothing; the run carries on', async () => {
+    meta.vocab.set('spending', {
+      tabKey: 'spending',
+      categories: ['Groceries'],
+      categorySource: 'dropdown',
+      methods: ['Cash'],
+      fetchedAt: new Date(clock.now().getTime() - VOCAB_TTL_MS - 1).toISOString(),
+    });
+    const stale = meta.vocab.get('spending');
+    sheets.failDropdowns = new Error('boom');
+    listing([wf('m1')]);
+    expect(await service().run()).toMatchObject({ suggested: 1, cursorAdvanced: true });
+    expect(suggester.contexts[0]).toMatchObject({
+      vocab: { spending: ['Groceries'] },
+      methods: { spending: ['Cash'] },
+    });
+    expect(meta.vocab.get('spending')).toEqual(stale);
+    expect(logger.lines.some((l) => l.event === 'sync.tab_lists.unavailable')).toBe(true);
+  });
+
+  it('a failed dropdown read with nothing cached falls back to the recent rows (uncached)', async () => {
+    sheets.failDropdowns = new Error('boom');
+    sheets.vocab.set('spending', ['Food']);
+    listing([wf('m1')]);
+    expect(await service().run()).toMatchObject({ suggested: 1, cursorAdvanced: true });
+    expect(suggester.contexts[0]).toMatchObject({
+      vocab: { spending: ['Food'] },
+      methods: { spending: ['Autograph Card', 'Venmo'] },
+    });
+    expect(meta.vocab.size).toBe(0);
+  });
+
+  it('a revoked token from the dropdown read still stops the run', async () => {
+    sheets.failDropdowns = new GoogleApiError('sheets', 'readDropdownLists', 400, 'invalid_grant');
+    listing([wf('m1')]);
+    await expect(service().run()).rejects.toThrow(/invalid_grant/);
+    expect(meta.cursor?.historyId).toBe('10');
+  });
+
+  it('warns, with counts only, when a routed method is missing from the Method dropdown', async () => {
+    sheets.dropdowns.set('spending', { category: ['Groceries'], method: ['Venmo', 'Cash'] });
+    listing([wf('m1')]);
+    await service().run();
+    expect(logger.lines.filter((l) => l.event === 'sync.tab_lists.routes_missing')).toEqual([
+      { level: 'warn', event: 'sync.tab_lists.routes_missing', fields: { tabKey: 'spending', missing: 1, of: 2 } },
+    ]);
+  });
+
+  it("gives the AI's category the option's spelling when only case differs (owner decision D3)", async () => {
+    sheets.dropdowns.set('spending', { category: ['Groceries'], method: ['Autograph Card', 'Venmo'] });
+    suggester.category = 'groceries';
+    listing([wf('m1')]);
+    await service().run();
+    const [s] = all();
+    expect(s?.operations[0]).toMatchObject({ row: { category: 'Groceries', method: 'Autograph Card' } });
+    expect(s?.aiOperations).toEqual(s?.operations);
+    expect(s?.warnings).toEqual([]);
   });
 
   it('stops calling the AI once the run reaches its limit (spending guard)', async () => {

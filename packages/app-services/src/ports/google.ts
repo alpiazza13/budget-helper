@@ -148,6 +148,24 @@ export interface SheetPort {
    * @throws SchemaMismatchError, GoogleApiError, RangeError
    */
   writeCell(tabKey: TabKey, rowNumber: number, column: SheetColumn, value: number | string): Promise<void>;
-  /** Distinct Category values (column C) in the last 500 rows, most used first. */
+  /** Distinct Category values (column C) in the last 500 rows, most used first (the fallback for `readDropdownLists`). */
   readCategoryVocab(tabKey: SpendingTabKey): Promise<string[]>;
+  /**
+   * The options of the Category (C) and Method (D) columns' Table dropdowns, in the sheet's order. A column without
+   * a usable dropdown gives a value-free reason instead; only a failed request throws.
+   * @throws GoogleApiError
+   */
+  readDropdownLists(tabKey: SpendingTabKey): Promise<DropdownLists>;
+}
+
+/**
+ * Why a column has no list to read: no Table on the tab starts at row 1 and covers the column (`no_table`), more
+ * than one does (`several_tables`), the column isn't a dropdown (`not_dropdown`), its rule isn't a plain list (e.g.
+ * `ONE_OF_RANGE`, a list kept in another range: `rule_type`), or the list has no options (`empty_list`).
+ */
+export type DropdownMissingReason = 'no_table' | 'several_tables' | 'not_dropdown' | 'rule_type' | 'empty_list';
+export type DropdownList = { ok: true; options: string[] } | { ok: false; reason: DropdownMissingReason };
+export interface DropdownLists {
+  category: DropdownList;
+  method: DropdownList;
 }

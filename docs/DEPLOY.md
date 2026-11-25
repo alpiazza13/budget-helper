@@ -28,7 +28,7 @@ Create them with `scripts/ssm-put.ts` (reads from a local file you then delete).
 5. `pnpm sync:init --from-now --env .env.prod-local` (or copy the local cursor if cutting over from local).
 6. Google Cloud: add `https://budget.<your-domain>/api/auth/google/callback` to the web OAuth client.
 
-**Every later deploy that bumps a `*_SCHEMA_VERSION`**: run `pnpm migrate --env .env.prod-local` first, then deploy ([ADR-0015](adr/0015-schema-versions-and-migrations.md)).
+**Every later deploy that bumps a `*_SCHEMA_VERSION`**: run `pnpm migrate --env .env.prod-local` first, then deploy ([ADR-0015](adr/0015-schema-versions-and-migrations.md)). A bump of the `vocab#` cache's version needs no migration (`migrate` is then a harmless no-op): its items are re-read from the sheet.
 
 ## Custom domain (Porkbun)
 1. CDK requests an ACM certificate for `budget.<your-domain>` in `us-east-1` (DNS validation).
