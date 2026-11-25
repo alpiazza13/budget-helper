@@ -243,6 +243,9 @@ importers:
       '@budget-helper/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@hono/aws-lambda':
+        specifier: 1.0.1
+        version: 1.0.1(hono@4.13.17)
       '@hono/node-server':
         specifier: 1.19.18
         version: 1.19.18(hono@4.13.17)
@@ -769,6 +772,12 @@ packages:
   '@googleapis/sheets@18.1.2':
     resolution: {integrity: sha512-Roabm5YjcNKT8GXfIoIC1ne3bdIwu7vuWQUP3zwno9mkPnKlJ20bhk/Kf0RNYxvbQcNgjW9bnJ7l1uVmcVRk2Q==}
     engines: {node: '>=22.0.0'}
+
+  '@hono/aws-lambda@1.0.1':
+    resolution: {integrity: sha512-JfP6JccWwUIvhMhUkPdVcheYK8YU81qEkEcjuHkeIju08sANJBg5sFyx3vhIlZP+n6qPh9QpF3TDen0hXy4/dw==}
+    engines: {node: '>=16.9.0'}
+    peerDependencies:
+      hono: '>=4.13.9 || ^5.0.0-0'
 
   '@hono/node-server@1.19.18':
     resolution: {integrity: sha512-609kppIP9GITS+EwPyB6Kiq8z2yXONaYD1VHpo7MMP9celRJYbkFr9KakJncHwK0EK/XYtlogqmrLchDv5HX5w==}
@@ -2603,6 +2612,10 @@ snapshots:
       googleapis-common: 9.3.1(supports-color@10.2.2)
     transitivePeerDependencies:
       - supports-color
+
+  '@hono/aws-lambda@1.0.1(hono@4.13.17)':
+    dependencies:
+      hono: 4.13.17
 
   '@hono/node-server@1.19.18(hono@4.13.17)':
     dependencies:

@@ -1,2 +1,2 @@
-// Generated OpenAPI types (openapi-typescript). Populated by `pnpm gen:openapi` in Stage 6.
-export {};
+// Generated OpenAPI types (openapi-typescript), for openapi-fetch in the web app. Regenerate with `pnpm gen:openapi`.
+export type { components, operations, paths } from './generated/schema.js';

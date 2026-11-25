@@ -86,3 +86,14 @@ jobs:
           # Fail (rather than skip) the DynamoDB integration tests if DynamoDB Local isn't reachable.
           DYNAMODB_TESTS: required
       - run: pnpm build
+
+      # The generated API contract must match the routes (ARCHITECTURE §5). `pnpm test` checks it too
+      # (apps/api/src/openapi-files.test.ts); this also catches a generated file that was never committed.
+      - name: Generated API client is up to date
+        run: |
+          pnpm gen:openapi
+          git add -N packages/api-client/src/generated
+          git diff --exit-code --stat -- packages/api-client/src/generated || {
+            echo "::error::packages/api-client/src/generated is stale: run pnpm gen:openapi and commit the result."
+            exit 1
+          }
