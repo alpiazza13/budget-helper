@@ -83,8 +83,19 @@ export interface EmailsRepo {
    * @throws VersionConflictError if it changed, NotFoundError if it isn't stored.
    */
   update(next: SourceEmail, expectedVersion: number): Promise<SourceEmail>;
-  /** Newest `internalDate` first. */
-  listByDisposition(disposition: EmailDisposition, page?: PageRequest): Promise<Page<SourceEmail>>;
+  /**
+   * Newest `internalDate` first. `filter.dismissed`: only emails dismissed (`true`) or not (`false`); absent: all.
+   * A filtered page may hold fewer than `limit` emails even when more follow (keep paging while `cursor` is set).
+   */
+  listByDisposition(
+    disposition: EmailDisposition,
+    page?: PageRequest,
+    filter?: EmailListFilter,
+  ): Promise<Page<SourceEmail>>;
+}
+
+export interface EmailListFilter {
+  dismissed?: boolean | undefined;
 }
 
 export interface SuggestionsRepo {

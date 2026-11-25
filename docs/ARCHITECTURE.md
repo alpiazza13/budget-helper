@@ -181,7 +181,7 @@ Table names are `TABLE_PREFIX` + the name below (`bh-dev-Users` locally; prod ge
 | `Meta` | PK `pk` | sync cursor (`pk=sync#gmail`: `historyId`, `startFrom` (set by `sync:init`), `lastRunAt`, `lastSuccessAt`, `lastError`, `failing`, `floodAllowed`), locks (`pk=lock#<name>`: `owner`, `expiresAt`), applied migrations (`pk=migration#<id>`: `appliedAt`), category vocab cache (`pk=vocab#<tab>`: `categories`, `fetchedAt`), daily AI usage (`pk=ai-usage#<YYYY-MM-DD>`: `date`, `calls`; incremented with one conditional update per AI call, so the daily limit holds across concurrent runs; one small item per day), last "Sync now" (`pk=sync-request`: `requestedAt`, `runId`; a conditional put that only succeeds outside the 5-minute cooldown) | — |
 
 Repository behavior worth knowing:
-- **Suggestions**: `create` fails if the id exists. `update(next, expectedVersion)` is a conditional put (`version = expectedVersion`). It stores `expectedVersion + 1`, and throws `VersionConflictError` if the item changed or `NotFoundError` if it was never stored, so of two concurrent edits only one wins. `listByStatus` and `SourceEmails.listByDisposition` page newest first with an opaque cursor.
+- **Suggestions**: `create` fails if the id exists. `update(next, expectedVersion)` is a conditional put (`version = expectedVersion`). It stores `expectedVersion + 1`, and throws `VersionConflictError` if the item changed or `NotFoundError` if it was never stored, so of two concurrent edits only one wins. `listByStatus` and `SourceEmails.listByDisposition` page newest first with an opaque cursor. `listByDisposition` can filter on `dismissedAt` (a DynamoDB filter, applied after `Limit`), so it repeats the query, up to 5 times, each asking only for what's missing, to fill a page past a run of dismissed emails.
 - **Dedupe lookups read a GSI, which is eventually consistent**: a suggestion created a moment ago may not be found yet. Sync (Stage 5a) must also remember the dedupe keys it created in the current run.
 - **SourceEmails**: `create` fails if the message is already stored (`AlreadyExistsError`), which keeps ingest idempotent. `update(next, expectedVersion)` works like Suggestions' update, because sync, dismiss and trash can each update the same email.
 - **ParsingRules**: `createVersion` writes version N+1 and turns the previous active version off in one transaction. A concurrent creator gets `VersionConflictError`, so exactly one version is active.
@@ -221,7 +221,7 @@ Base path `/api`. Every endpoint except `auth/*` and `health` requires a session
 | `POST /suggestions/{id}/approve` | write | optional edited `operations` + `version` → publish inside the request → the suggestion `published` or `publish_failed` (ADR-0020) |
 | `POST /suggestions/{id}/reject` | write | optional `note`; pending or `publish_failed` |
 | `POST /suggestions/{id}/retry` | write | retry `publish_failed`, or a `publishing` left by a crash once its lock expired |
-| `GET /emails?disposition=&cursor=&limit=` | read | default `unparsed` (needing attention), newest first |
+| `GET /emails?disposition=&dismissed=&cursor=&limit=` | read | default `unparsed`, newest first; `dismissed=false` only emails still waiting (Needs attention), `true` only dismissed ones (a filtered page may be short while `cursor` is set) |
 | `GET /emails/{messageId}` | read | metadata + linked suggestions |
 | `GET /emails/{messageId}/raw?format=html\|text\|headers` | read | `{format, content}`: raw content as a JSON string (never `text/html`; the web app uses `srcdoc`) |
 | `POST /emails/{messageId}/dismiss` | write | `{version}`: resolve an unparsed/ignored email (trashes it; sets `dismissedAt`, `dismissedBy`) |
@@ -229,6 +229,7 @@ Base path `/api`. Every endpoint except `auth/*` and `health` requires a session
 | `GET /sync/status` | read | initialized, last run, last success, last error, last request, pending count (up to 1000) |
 | `GET /meta/tabs` | read | tab schemas + category & method vocab for form building |
 | `GET /rules` | read | active parsing rules |
+| `GET /rules/versions` | read | every rules version, newest first, at most 50 (Stage 7b, owner decision D4: everyone sees them, only admins save) |
 | `PUT /rules` | admin | new rules version |
 | `GET /openapi.json` | read | the spec (Swagger UI at `/api/docs` in dev only) |
 | `POST /auth/test-login` | — | **test mode only** (`NODE_ENV=test`): `{email}` of an allowlisted user → the real session cookie, for e2e tests. Not in the spec; the Lambda refuses to start with any `NODE_ENV` but `production` |

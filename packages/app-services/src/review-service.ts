@@ -6,6 +6,7 @@
  */
 import {
   Operation,
+  RULES_VERSIONS_LIMIT,
   type EmailDisposition,
   type Interaction,
   type ParsingRules,
@@ -39,6 +40,7 @@ import {
   VersionConflictError,
   type BlobPort,
   type Clock,
+  type EmailListFilter,
   type EmailsRepo,
   type InteractionsRepo,
   type MetaRepo,
@@ -207,8 +209,12 @@ export class ReviewService {
 
   // ---------- emails ----------
 
-  listEmails(disposition: EmailDisposition, page: PageRequest): Promise<Page<SourceEmail>> {
-    return this.deps.emails.listByDisposition(disposition, page);
+  listEmails(
+    disposition: EmailDisposition,
+    page: PageRequest,
+    filter: EmailListFilter = {},
+  ): Promise<Page<SourceEmail>> {
+    return this.deps.emails.listByDisposition(disposition, page, filter);
   }
 
   async viewEmail(messageId: string): Promise<{ email: SourceEmail; suggestions: Suggestion[] }> {
@@ -314,6 +320,11 @@ export class ReviewService {
 
   async activeRules(): Promise<ParsingRules | undefined> {
     return this.deps.rules.getActive();
+  }
+
+  /** Stored versions, newest first, at most `RULES_VERSIONS_LIMIT` (the Rules screen's history). */
+  async rulesVersions(): Promise<ParsingRules[]> {
+    return (await this.deps.rules.list()).slice(0, RULES_VERSIONS_LIMIT);
   }
 
   async putRules(text: string, user: User): Promise<ParsingRules> {

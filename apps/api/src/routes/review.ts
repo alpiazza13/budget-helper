@@ -28,6 +28,7 @@ import {
   SyncStatus,
   TabsMeta,
   RulesResponse,
+  RulesVersions,
 } from '@budget-helper/contracts';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { AppDeps, AppEnv } from '../env.js';
@@ -48,6 +49,7 @@ const schemas = {
   syncStatus: SyncStatus.meta({ id: 'SyncStatus' }),
   tabs: TabsMeta.meta({ id: 'TabsMeta' }),
   rules: RulesResponse.meta({ id: 'RulesResponse' }),
+  rulesVersions: RulesVersions.meta({ id: 'RulesVersions' }),
   parsingRules: ParsingRules.meta({ id: 'ParsingRules' }),
 };
 
@@ -248,14 +250,20 @@ export function registerReviewRoutes(app: OpenAPIHono<AppEnv>, deps: AppDeps, pe
       path: '/api/emails',
       tags: ['emails'],
       summary: 'List emails by disposition',
-      description: 'Default `unparsed` ("Needs attention"), newest first.',
+      description:
+        'Default `unparsed`, newest first. `dismissed=false` lists only emails still waiting ("Needs attention"), ' +
+        '`dismissed=true` only dismissed ones. A filtered page can hold fewer than `limit` emails while `cursor` is set.',
       ...read(perm),
       request: { query: EmailListQuery },
       responses: { 200: json('A page of emails', schemas.emailPage), 400: errorResponses[400], ...readErrors },
     }),
     async (c) => {
       const q = c.req.valid('query');
-      return c.json(await services().review.listEmails(q.disposition, { cursor: q.cursor, limit: q.limit }), 200);
+      const filter = q.dismissed === undefined ? {} : { dismissed: q.dismissed === 'true' };
+      return c.json(
+        await services().review.listEmails(q.disposition, { cursor: q.cursor, limit: q.limit }, filter),
+        200,
+      );
     },
   );
 
@@ -368,6 +376,19 @@ export function registerReviewRoutes(app: OpenAPIHono<AppEnv>, deps: AppDeps, pe
       responses: { 200: json('The active version, or `null`', schemas.rules), ...readErrors },
     }),
     async (c) => c.json({ rules: (await services().review.activeRules()) ?? null }, 200),
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/api/rules/versions',
+      tags: ['rules'],
+      summary: 'Every rules version, newest first',
+      description: 'At most 50. Permission `read`, like the active rules; saving needs `admin`.',
+      ...read(perm),
+      responses: { 200: json('The versions', schemas.rulesVersions), ...readErrors },
+    }),
+    async (c) => c.json({ versions: await services().review.rulesVersions() }, 200),
   );
 
   app.openapi(

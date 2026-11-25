@@ -95,6 +95,8 @@ export type CandidatesResponse = z.infer<typeof CandidatesResponse>;
 
 export const EmailListQuery = z.strictObject({
   disposition: EmailDisposition.default('unparsed'),
+  /** `false`: only emails still waiting (Needs attention); `true`: only dismissed ones; absent: all. */
+  dismissed: z.enum(['true', 'false']).optional(),
   cursor: PageCursor.optional(),
   limit: PageLimit.optional(),
 });
@@ -157,6 +159,11 @@ export type TabsMeta = z.infer<typeof TabsMeta>;
 
 export const RulesResponse = z.strictObject({ rules: ParsingRules.nullable() });
 export type RulesResponse = z.infer<typeof RulesResponse>;
+
+/** Every stored version, newest first (at most `RULES_VERSIONS_LIMIT`). */
+export const RULES_VERSIONS_LIMIT = 50;
+export const RulesVersions = z.strictObject({ versions: z.array(ParsingRules).max(RULES_VERSIONS_LIMIT) });
+export type RulesVersions = z.infer<typeof RulesVersions>;
 
 export const PutRulesBody = z.strictObject({ text: ParsingRules.shape.text });
 export type PutRulesBody = z.infer<typeof PutRulesBody>;
