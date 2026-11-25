@@ -87,7 +87,7 @@ describe('approve', () => {
     expect(memory.entries.get('merchant#corner deli')?.[0]?.row).toEqual(spendingRow());
     // Trash is disabled in the fake mailbox: logged, not trashed.
     expect(logger.lines.some((l) => l.event === 'email.would_trash' && l.fields?.messageId === 'm1')).toBe(true);
-    expect((await emails.get('m1'))?.trashedAt).toBeUndefined();
+    expect((await emails.get('m1'))?.resolved).toBeUndefined();
     // Locks released.
     expect(lock.held.size).toBe(0);
   });
@@ -477,7 +477,7 @@ describe('trash after publish', () => {
     const s = await store(suggestion(1));
     await service().approve(s.id, 0, USER);
     expect(mail.trashed).toEqual(['m1']);
-    expect((await emails.get('m1'))?.trashedAt).toBe(T0);
+    expect((await emails.get('m1'))?.resolved).toEqual({ at: T0, action: 'trash' });
   });
 
   it('keeps an email linked to a still-pending suggestion (two events from one message)', async () => {

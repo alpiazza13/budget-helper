@@ -1106,7 +1106,7 @@ export class SyncService {
         logger.info('sync.would_trash', { messageId: email.messageId });
       } else if (result === 'trashed') {
         run.summary.trashed++;
-        await emails.update({ ...email, trashedAt: clock.now().toISOString() }, email.version);
+        await emails.update({ ...email, resolved: { at: clock.now().toISOString(), action: 'trash' } }, email.version);
       }
     } catch (e) {
       if (isFatal(e)) throw e;

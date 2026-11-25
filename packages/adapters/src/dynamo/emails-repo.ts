@@ -12,7 +12,8 @@ import type { DynamoContext } from './context.js';
 import { decodeCursor, encodeCursor, fromItem, isConditionFailure, pageSize, toItem } from './item.js';
 import { versionedPut } from './versioned-put.js';
 
-export const EMAILS_SCHEMA_VERSION = 1;
+/** 2: `trashedAt` became `resolved: { at, action }` (migration 0001, item 6 before Stage 8). */
+export const EMAILS_SCHEMA_VERSION = 2;
 
 /** Most queries one filtered listing makes (each reads at most a page of the index). */
 const FILTERED_QUERIES = 5;

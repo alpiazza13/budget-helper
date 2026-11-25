@@ -254,22 +254,22 @@ export class ReviewService {
     const now = this.now();
     // Trash first, then the versioned update: if sync changed the email meanwhile (version_conflict), it is trashed
     // but not yet marked dismissed; dismissing again with the fresh version finishes it (trashing is idempotent).
-    let trashedAt = email.trashedAt;
-    if (trashedAt === undefined) {
+    let resolved = email.resolved;
+    if (resolved === undefined) {
       const result = await this.deps.mail.trash(messageId);
       if (result === 'disabled') this.deps.logger.info('email.would_trash', { messageId });
-      else if (result === 'trashed') trashedAt = now;
+      else if (result === 'trashed') resolved = { at: now, action: 'trash' };
       else this.deps.logger.warn('email.trash_skipped', { messageId, reason: 'gone_from_gmail' });
     }
     const next: SourceEmail = {
       ...email,
       dismissedAt: now,
       dismissedBy: user.email,
-      ...(trashedAt === undefined ? {} : { trashedAt }),
+      ...(resolved === undefined ? {} : { resolved }),
     };
     try {
       const stored = await this.deps.emails.update(next, email.version);
-      this.deps.logger.info('email.dismissed', { messageId, trashed: trashedAt !== undefined });
+      this.deps.logger.info('email.dismissed', { messageId, trashed: resolved !== undefined });
       return stored;
     } catch (e) {
       if (e instanceof VersionConflictError) throw versionConflict();

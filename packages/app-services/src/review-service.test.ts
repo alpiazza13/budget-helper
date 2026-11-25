@@ -297,14 +297,14 @@ describe('emails', () => {
     await emails.create(email('m1', { disposition: 'unparsed' }));
     const out = await service().dismiss('m1', 0, USER);
     expect(out).toMatchObject({ dismissedAt: T0, dismissedBy: USER.email, version: 1 });
-    expect(out.trashedAt).toBeUndefined();
+    expect(out.resolved).toBeUndefined();
     expect(logger.lines.some((l) => l.event === 'email.would_trash')).toBe(true);
   });
 
   it('dismiss: trash enabled → trashed; suggested emails, a second dismiss and stale versions are refused', async () => {
     mail.trashEnabled = true;
     await emails.create(email('m1', { disposition: 'ignored' }));
-    expect((await service().dismiss('m1', 0, USER)).trashedAt).toBe(T0);
+    expect((await service().dismiss('m1', 0, USER)).resolved).toEqual({ at: T0, action: 'trash' });
     expect(mail.trashed).toEqual(['m1']);
     expect(await codeOf(service().dismiss('m1', 1, USER))).toBe('invalid_state');
     await emails.create(email('m2'));

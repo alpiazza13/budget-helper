@@ -82,7 +82,7 @@ function summary(e: SourceEmail): z.infer<typeof EmailSummary> {
     subject: e.subject,
     internalDate: e.internalDate,
     disposition: e.disposition,
-    ...(e.trashedAt === undefined ? {} : { trashedAt: e.trashedAt }),
+    ...(e.resolved === undefined ? {} : { resolved: e.resolved }),
     ...(e.dismissedAt === undefined ? {} : { dismissedAt: e.dismissedAt }),
   });
 }

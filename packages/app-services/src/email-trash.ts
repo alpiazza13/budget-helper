@@ -40,7 +40,7 @@ async function trashIfResolved(deps: TrashDeps, messageId: string, resolved: Sug
     logger.warn('email.trash_skipped', { messageId, reason: 'email_not_stored' });
     return;
   }
-  if (email.trashedAt !== undefined || email.disposition !== 'suggested') return;
+  if (email.resolved !== undefined || email.disposition !== 'suggested') return;
   const statuses: Suggestion['status'][] = [];
   for (const id of email.suggestionIds) {
     const s = id === resolved.id ? resolved : await suggestions.get(id);
@@ -65,13 +65,14 @@ async function trashIfResolved(deps: TrashDeps, messageId: string, resolved: Sug
   await markTrashed(emails, email, clock.now().toISOString());
 }
 
-/** Set `trashedAt`, re-reading once if sync or a dismiss updated the email meanwhile. */
+/** Set `resolved`, re-reading once if sync or a dismiss updated the email meanwhile. */
 async function markTrashed(emails: EmailsRepo, email: SourceEmail, at: string): Promise<void> {
+  const resolved = { at, action: 'trash' as const };
   try {
-    await emails.update({ ...email, trashedAt: at }, email.version);
+    await emails.update({ ...email, resolved }, email.version);
   } catch (e) {
     if (!(e instanceof VersionConflictError)) throw e;
     const fresh = await emails.get(email.messageId);
-    if (fresh && fresh.trashedAt === undefined) await emails.update({ ...fresh, trashedAt: at }, fresh.version);
+    if (fresh && fresh.resolved === undefined) await emails.update({ ...fresh, resolved }, fresh.version);
   }
 }

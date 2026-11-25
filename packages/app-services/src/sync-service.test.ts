@@ -536,9 +536,9 @@ describe('SyncService.run', () => {
     expect(summary).toMatchObject({ ignored: 1, unparsed: 1, trashed: 0, wouldTrash: 0 });
     expect(mail.trashed).toEqual([]);
     expect(emails.items.get('r')).toMatchObject({ disposition: 'ignored' });
-    expect(emails.items.get('r')?.trashedAt).toBeUndefined();
+    expect(emails.items.get('r')?.resolved).toBeUndefined();
     expect(emails.items.get('u')).toMatchObject({ disposition: 'unparsed' });
-    expect(emails.items.get('u')?.trashedAt).toBeUndefined();
+    expect(emails.items.get('u')?.resolved).toBeUndefined();
   });
 
   it('makes a calcio suggestion flagged for review', async () => {

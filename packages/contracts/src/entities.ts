@@ -33,6 +33,24 @@ export type User = z.infer<typeof User>;
 export const EmailDisposition = z.enum(['suggested', 'ignored', 'unparsed']);
 export type EmailDisposition = z.infer<typeof EmailDisposition>;
 
+/**
+ * What resolving an email does in Gmail (`GMAIL_RESOLVE_ACTION`, DESIGN §11, ADR-0023): `none` makes no request (local
+ * dev, live tests), `label` adds the `processed` label and marks it read, `trash` moves it to Trash.
+ */
+export const ResolveAction = z.enum(['none', 'label', 'trash']);
+export type ResolveAction = z.infer<typeof ResolveAction>;
+
+/** The action that actually ran on an email: `none` never does anything, so it is never stored. */
+export const AppliedResolveAction = z.enum(['label', 'trash']);
+export type AppliedResolveAction = z.infer<typeof AppliedResolveAction>;
+
+/**
+ * When an email was resolved in Gmail and how. Present means "done": it is never acted on again, whatever
+ * `GMAIL_RESOLVE_ACTION` says later (owner decision B: a `label`ed email is never trashed after a switch to `trash`).
+ */
+export const EmailResolution = z.strictObject({ at: IsoDateTime, action: AppliedResolveAction });
+export type EmailResolution = z.infer<typeof EmailResolution>;
+
 /** One ingested Gmail message (DESIGN §5). The raw content is in the blob store under `blobKey*`. */
 export const SourceEmail = z.strictObject({
   messageId: z.string().min(1),
@@ -50,9 +68,13 @@ export const SourceEmail = z.strictObject({
   parserId: z.string().min(1).optional(),
   disposition: EmailDisposition,
   suggestionIds: z.array(Ulid),
-  /** Optimistic-concurrency version: sync, dismiss and trash may all update one email. Starts at 0. */
+  /** Optimistic-concurrency version: sync, dismiss and resolving may all update one email. Starts at 0. */
   version: z.number().int().min(0),
-  trashedAt: IsoDateTime.optional(),
+  /**
+   * Set once the email was labeled or trashed in Gmail (schema version 2; version 1 had `trashedAt`, rewritten to
+   * `{ at, action: 'trash' }` by migration 0001). Absent: nothing was done in Gmail yet (or only under `none`).
+   */
+  resolved: EmailResolution.optional(),
   dismissedAt: IsoDateTime.optional(),
   /**
    * Who dismissed it (Stage 6b). The audit record for a dismissal: an email without a suggestion has no Interaction.

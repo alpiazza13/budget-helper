@@ -103,7 +103,7 @@ export function EmailPane({ messageId, onDismissed }: { messageId: string; onDis
         <p className="rounded-md border p-3 text-sm">
           <Badge variant="secondary">Dismissed</Badge> {timeAgo(e.dismissedAt, now)}
           {e.dismissedBy === undefined ? '' : ` by ${e.dismissedBy}`}
-          {e.trashedAt === undefined ? '' : ' · moved to Trash'}
+          {e.resolved === undefined ? '' : e.resolved.action === 'trash' ? ' · moved to Trash' : ' · labeled processed'}
         </p>
       )}
 

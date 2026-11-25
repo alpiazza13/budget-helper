@@ -73,10 +73,12 @@ describe.skipIf(!available)('DynamoDB repositories (DynamoDB Local)', () => {
       const dismissed = await repos.emails.update({ ...e1, dismissedAt: '2026-11-22T10:00:00.000Z' }, 0);
       expect(dismissed.version).toBe(1);
       expect(await repos.emails.get(e1.messageId)).toEqual(dismissed);
-      // A writer that read version 0 (e.g. trash racing dismiss) loses instead of overwriting dismissedAt.
-      await expect(repos.emails.update({ ...e1, trashedAt: '2026-11-22T10:00:01.000Z' }, 0)).rejects.toBeInstanceOf(
-        VersionConflictError,
-      );
+      // A writer that read version 0 (e.g. resolving racing dismiss) loses instead of overwriting dismissedAt.
+      const resolved = { at: '2026-11-22T10:00:01.000Z', action: 'label' as const };
+      await expect(repos.emails.update({ ...e1, resolved }, 0)).rejects.toBeInstanceOf(VersionConflictError);
+      // The nested `resolved` record round-trips (schema version 2).
+      const labeled = await repos.emails.update({ ...dismissed, resolved }, 1);
+      expect(await repos.emails.get(e1.messageId)).toEqual(labeled);
       await expect(repos.emails.update(makeEmail(), 0)).rejects.toBeInstanceOf(NotFoundError);
 
       const first = await repos.emails.listByDisposition('unparsed', { limit: 2 });
@@ -129,6 +131,18 @@ describe.skipIf(!available)('DynamoDB repositories (DynamoDB Local)', () => {
       const done = await repos.emails.listByDisposition('ignored', { limit: 10 }, { dismissed: true });
       expect(dates(done)).toEqual([9, 8, 7, 5]);
       expect(dates(await repos.emails.listByDisposition('ignored', { limit: 10 }))).toHaveLength(9);
+    });
+
+    it('refuses a version-1 email (trashedAt) until pnpm migrate has run', async () => {
+      const e = makeEmail();
+      const { ctx } = tables();
+      await ctx.doc.send(
+        new PutCommand({
+          TableName: ctx.tables.emails,
+          Item: { ...e, trashedAt: '2026-11-22T10:00:00.000Z', schemaVersion: 1 },
+        }),
+      );
+      await expect(repos.emails.get(e.messageId)).rejects.toBeInstanceOf(SchemaVersionError);
     });
   });
 
