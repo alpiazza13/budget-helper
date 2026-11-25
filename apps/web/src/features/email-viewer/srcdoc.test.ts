@@ -57,6 +57,45 @@ describe('emailSrcdoc', () => {
     expect(doc.body.textContent).toBe('Body');
   });
 
+  it('removes <template> (declarative shadow roots) and <link> (preconnect / dns-prefetch)', () => {
+    const doc = parse(
+      '<link rel="preconnect" href="https://id1.tracker.example"><link rel="dns-prefetch" href="//t.example">' +
+        '<div><template shadowrootmode="open"><a href="https://evil.example" target="_self">Sign in</a></template></div>',
+    );
+    expect(doc.querySelectorAll('template, link')).toHaveLength(0);
+    expect(emailSrcdoc('<div><template shadowrootmode="open"><a href="x">y</a></template></div>')).not.toMatch(
+      /shadowrootmode|evil|href=/,
+    );
+  });
+
+  it('drops namespaced SVG hrefs and removes SVG animation that could set one', () => {
+    const out = emailSrcdoc(
+      '<svg><use xlink:href="https://t.example/s.svg#a"></use><image xlink:href="https://t.example/i.png"></image>' +
+        '<a><set attributeName="href" to="https://evil.example"></set><animate attributeName="href"></animate>' +
+        '<animateMotion></animateMotion><text>x</text></a></svg>',
+    );
+    expect(out).not.toMatch(/href=|evil|<set|<animate/i);
+    const doc = new DOMParser().parseFromString(out, 'text/html');
+    expect(doc.querySelector('use')?.getAttribute('title')).toBe('https://t.example/s.svg#a');
+  });
+
+  it('drops form and ping attributes on any element', () => {
+    const out = emailSrcdoc(
+      '<form action="https://x.example"><button formaction="https://y.example">Go</button></form>',
+    );
+    expect(out).not.toMatch(/action=|x\.example|y\.example/);
+  });
+
+  it('is stable: rewriting its own output finds nothing more to remove', () => {
+    const tricky =
+      '<math><mtext><table><mglyph><style><img src=x title="</style><a href=https://evil.example>x</a>">' +
+      '</style></mglyph></table></mtext></math><form><math><mtext></form><form><mglyph><a href="https://e.example">e';
+    const once = emailSrcdoc(tricky);
+    const doc = new DOMParser().parseFromString(once, 'text/html');
+    expect(Array.from(doc.querySelectorAll('*')).some((el) => el.hasAttribute('href'))).toBe(false);
+    expect(emailSrcdoc(once)).toBe(once);
+  });
+
   it('keeps inline styles and images (the CSP decides whether they load)', () => {
     const doc = parse('<style>p{color:red}</style><p style="font-weight:bold"><img src="https://t.example/p.gif"></p>');
     expect(doc.querySelector('style')?.textContent).toBe('p{color:red}');
