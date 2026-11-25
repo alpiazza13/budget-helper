@@ -37,6 +37,7 @@ import {
   normalizeMerchant,
   publishProblems,
   rowMatchesAppend,
+  withStoredRowRefs,
   type AdjustCheck,
 } from '@budget-helper/domain';
 import { trashResolvedEmails } from './email-trash.js';
@@ -113,7 +114,14 @@ export class PublishService {
   async approve(id: string, version: number, user: User, edited?: readonly Operation[]): Promise<Suggestion> {
     const s = await this.load(id, version);
     if (s.status !== 'pending') throw invalidState(s.status, 'approved');
-    const operations = edited === undefined ? s.operations : edited.map((op) => Operation.parse(op));
+    // An adjust's row comes only from pick-row (the sheet), never from the edit (owner decision D2).
+    const operations =
+      edited === undefined
+        ? s.operations
+        : withStoredRowRefs(
+            s.operations,
+            edited.map((op) => Operation.parse(op)),
+          );
     assertPublishable(operations);
     const locks = await this.takeLocks(s.id, operations);
     try {
@@ -407,7 +415,8 @@ export class PublishService {
    * Refuse to adjust a row while another suggestion's adjust of it stopped mid-write (`writing`, outcome unknown).
    * Otherwise two reimbursements of the same amount on one row (two friends each paying $20 of a $60 dinner) could
    * lose one: B writes 40, then A's retry sees 40, its own target price, and takes it as already applied. That one
-   * must be retried (or rejected) first.
+   * must be retried (or rejected) first. Reads the `byStatus` index, which can lag a write by a moment: an A that
+   * failed within that moment of B's approve could be missed (two people clicking within a second on one row).
    */
   private async assertNoAdjustInFlight(id: string, operations: readonly Operation[]): Promise<void> {
     // An adjust is identified by its row number and, since rows move, by its snapshot too.

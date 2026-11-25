@@ -1,6 +1,6 @@
 import type { AdjustOperation, Operation, RowRef, SheetSpendingRow } from '@budget-helper/contracts';
 import { describe, expect, it } from 'vitest';
-import { checkAdjust, pickRow, publishProblems, rowMatchesAppend } from './publish.js';
+import { checkAdjust, pickRow, publishProblems, rowMatchesAppend, withStoredRowRefs } from './publish.js';
 
 const rowRef: RowRef = { rowNumber: 40, expected: { date: '2026-11-14', description: 'Dinner', priceCents: 7289 } };
 const adjust = (r?: RowRef): AdjustOperation => ({
@@ -69,6 +69,20 @@ describe('checkAdjust', () => {
     expect(checkAdjust(op, sheetRow({ priceCents: 5000 }))).toEqual({ state: 'different' });
     expect(checkAdjust(op, sheetRow({ date: '2026-11-15' }))).toEqual({ state: 'different' });
     expect(checkAdjust(op, sheetRow({ description: 'Lunch' }))).toEqual({ state: 'different' });
+  });
+});
+
+describe('withStoredRowRefs', () => {
+  it('keeps the picked row and ignores one sent with the edit', () => {
+    const forged: RowRef = { rowNumber: 99, expected: { date: '2026-11-01', description: 'X', priceCents: 1 } };
+    expect(withStoredRowRefs([adjust(rowRef), append], [adjust(forged), append])).toEqual([adjust(rowRef), append]);
+    expect(withStoredRowRefs([adjust()], [adjust(forged)])).toEqual([adjust()]);
+  });
+  it('an adjust moved to another tab or index has no row until picked', () => {
+    expect(withStoredRowRefs([adjust(rowRef)], [{ ...adjust(rowRef), tabKey: 'partner_spending' }])).toEqual([
+      { type: 'adjust', tabKey: 'partner_spending', deltaCents: -3645 },
+    ]);
+    expect(withStoredRowRefs([append, adjust(rowRef)], [adjust(rowRef)])).toEqual([adjust()]);
   });
 });
 

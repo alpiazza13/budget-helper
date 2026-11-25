@@ -24,7 +24,9 @@ import {
   TABS,
   VENMO_METHOD,
   pickRow,
+  publishProblems,
   rankCandidates,
+  withStoredRowRefs,
   type CardRoutes,
   type RankedCandidate,
 } from '@budget-helper/domain';
@@ -119,7 +121,12 @@ export class ReviewService {
   async edit(id: string, version: number, operations: readonly Operation[], user: User): Promise<Suggestion> {
     const s = await this.load(id, version);
     if (s.status !== 'pending') throw invalidState(s.status, 'edited');
-    const next = { ...s, operations: operations.map((op) => Operation.parse(op)), updatedAt: this.now() };
+    // An adjust's row comes only from pick-row (the sheet), never from the edit (D2).
+    const edited = withStoredRowRefs(
+      s.operations,
+      operations.map((op) => Operation.parse(op)),
+    );
+    const next = { ...s, operations: edited, updatedAt: this.now() };
     const stored = await this.update(next, s.version);
     await this.audit('edit', s, stored, user);
     return stored;
@@ -142,6 +149,12 @@ export class ReviewService {
     if (read?.rowNumber !== rowNumber || !read.result.ok) throw validation('row_empty_or_unreadable');
     const result = pickRow(s, opIndex, rowNumber, read.result.row);
     if (!result.ok) throw validation(result.code);
+    // Say so now rather than at approve: the row's price is smaller than the reimbursement.
+    const picked = result.operations[opIndex];
+    if (picked && publishProblems([picked]).some((p) => p.code === 'adjust_below_zero'))
+      throw validation('adjust_below_zero');
+    // A `writing` append (the payer's provisional row) keeps its provisional content, so a retry can recognise what it
+    // may have written; if that write didn't land, the retry writes the provisional row, not the copied original.
     // Operations already written (`done`) or maybe written (`writing`) stay exactly as they are: a retry skips the
     // first and must recognise the second's row by its content.
     const started = new Set(s.opStatus.filter((o) => o.state === 'done' || o.state === 'writing').map((o) => o.index));
@@ -233,6 +246,8 @@ export class ReviewService {
     }
     if (email.dismissedAt !== undefined) throw new ServiceError('invalid_state', 'This email is already dismissed.');
     const now = this.now();
+    // Trash first, then the versioned update: if sync changed the email meanwhile (version_conflict), it is trashed
+    // but not yet marked dismissed; dismissing again with the fresh version finishes it (trashing is idempotent).
     let trashedAt = email.trashedAt;
     if (trashedAt === undefined) {
       const result = await this.deps.mail.trash(messageId);
@@ -315,7 +330,9 @@ export class ReviewService {
   /**
    * "Sync now": refused (`rate_limited`, with the seconds to wait) if the last run or request started less than
    * 5 minutes ago, so clicks can't stack runs or burn Gmail/Sheets quota (AI is already capped per day). The request
-   * is recorded atomically before the run is started. A run already in progress just finds `lock#sync` held.
+   * is recorded atomically before the run is started. A run still in progress isn't visible here (`lastRunAt` is
+   * written when a run ends): the triggered run then finds `lock#sync` held and does nothing, which is harmless since
+   * the running one does the work, but the click still starts the cooldown.
    */
   async requestSync(): Promise<string> {
     const { meta, clock, syncTrigger, logger } = this.deps;
@@ -338,7 +355,13 @@ export class ReviewService {
       new Date(now - SYNC_COOLDOWN_MS).toISOString(),
     );
     if (!taken) throw rateLimited(SYNC_COOLDOWN_MS);
-    await syncTrigger.start(runId);
+    try {
+      await syncTrigger.start(runId);
+    } catch (e) {
+      // The cooldown is used up with nothing running; the next scheduled run still happens.
+      logger.error('sync.trigger_failed', { runId, error: describeError(e) });
+      throw e;
+    }
     logger.info('sync.requested', { runId });
     return runId;
   }

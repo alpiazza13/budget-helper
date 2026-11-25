@@ -200,6 +200,37 @@ describe('candidates and pick-row', () => {
     expect(interactions.items[0]).toMatchObject({ action: 'edit', note: 'picked row 3 for operation 0' });
   });
 
+  it('an edit can’t set an adjust’s row: the picked one is kept (D2)', async () => {
+    await suggestions.create(reimbursement(1));
+    const picked = await service().pickRow(sid(1), 0, 0, 3, USER);
+    const forged = {
+      ...picked.operations[0],
+      rowRef: { rowNumber: 2, expected: { date: '2026-11-19', description: 'Groceries', priceCents: 5000 } },
+    } as Operation;
+    const out = await service().edit(sid(1), 1, [forged, picked.operations[1] as Operation], USER);
+    expect(out.operations[0]).toEqual(picked.operations[0]);
+  });
+
+  it('pick-row refuses a done adjust, and a row cheaper than the reimbursement', async () => {
+    await suggestions.create({
+      ...reimbursement(1),
+      status: 'publish_failed',
+      opStatus: [{ index: 0, state: 'done', rowNumber: 3 }],
+    });
+    expect(await codeOf(service().pickRow(sid(1), 0, 0, 3, USER))).toBe('validation_failed');
+    sheets.type('spending', 5, spendingRow({ date: '2026-11-18', description: 'Coffee', priceCents: 400 }));
+    await suggestions.create(reimbursement(2));
+    const e = await service()
+      .pickRow(sid(2), 0, 0, 5, USER)
+      .catch((err: unknown) => err);
+    expect((e as ServiceError).details).toEqual({ code: 'adjust_below_zero' });
+  });
+
+  it('candidates: an adjust without a Venmo event gets an empty list', async () => {
+    await suggestions.create({ ...reimbursement(1), parsedEvent: undefined });
+    expect(await service().candidates(sid(1))).toEqual([{ opIndex: 0, tabKey: 'spending', candidates: [] }]);
+  });
+
   it('pick-row refuses an empty row, a non-adjust and a stale version', async () => {
     await suggestions.create(reimbursement(1));
     expect(await codeOf(service().pickRow(sid(1), 0, 0, 40, USER))).toBe('validation_failed');
@@ -318,6 +349,19 @@ describe('sync now', () => {
     clock.advance(180_000);
     expect(await codeOf(service().requestSync())).toBe('resolved');
     expect(trigger.started).toHaveLength(2);
+  });
+
+  it('losing the race for the request record → rate_limited; a trigger that fails is logged and rethrown', async () => {
+    meta.syncRequest = { requestedAt: new Date(clock.ms + 1000).toISOString(), runId: '01JRVW0000000000000000000Z' };
+    meta.getSyncRequest = () => Promise.resolve(undefined); // the check saw nothing; the conditional write loses
+    expect(await codeOf(service().requestSync())).toBe('rate_limited');
+
+    const fresh = new FakeMeta();
+    fresh.cursor = { historyId: '5' };
+    meta = fresh;
+    trigger.fail = new TypeError('boom');
+    expect(await codeOf(service().requestSync())).toBe('TypeError: boom');
+    expect(logger.lines.at(-1)).toMatchObject({ event: 'sync.trigger_failed', fields: { error: 'TypeError' } });
   });
 
   it('refused before sync:init', async () => {

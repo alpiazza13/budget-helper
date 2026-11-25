@@ -70,6 +70,22 @@ export function checkAdjust(op: AdjustOperation & { rowRef: RowRef }, read: Shee
   return { state: 'different' };
 }
 
+/**
+ * Edited operations with each adjust's `rowRef` taken from the stored operation at the same index (same tab), never
+ * from the edit: only pick-row sets a row, from the sheet (owner decision D2). An adjust whose stored counterpart
+ * isn't an adjust on the same tab gets no row (it must be picked).
+ */
+export function withStoredRowRefs(stored: readonly Operation[], edited: readonly Operation[]): Operation[] {
+  return edited.map((op, i) => {
+    if (op.type !== 'adjust') return op;
+    const rest: AdjustOperation = { type: 'adjust', tabKey: op.tabKey, deltaCents: op.deltaCents };
+    const prev = stored[i];
+    return prev?.type === 'adjust' && prev.tabKey === op.tabKey && prev.rowRef
+      ? { ...rest, rowRef: prev.rowRef }
+      : rest;
+  });
+}
+
 export type PickResult =
   { ok: true; operations: Operation[] } | { ok: false; code: 'not_an_adjust' | 'description_blank' };
 
