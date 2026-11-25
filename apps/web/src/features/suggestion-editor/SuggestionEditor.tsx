@@ -225,7 +225,7 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
         </div>
       ) : null}
 
-      <UnsavedChangesGuard dirty={dirty} allowLeaving={allowLeaving} />
+      <UnsavedChangesGuard dirty={dirty} writing={busy} allowLeaving={allowLeaving} />
       <RejectDialog
         open={rejecting}
         onOpenChange={setRejecting}

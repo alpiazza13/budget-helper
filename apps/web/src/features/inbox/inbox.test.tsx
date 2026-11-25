@@ -356,6 +356,41 @@ describe('unsaved changes', () => {
     expect(screen.queryByRole('dialog', { name: 'Discard your changes?' })).not.toBeInTheDocument();
   });
 
+  it('doesn’t ask while Approve with changes is in flight (the edits are already on their way)', async () => {
+    serve([suggestion(), suggestion({ id: ID2 })]);
+    server.use(http.post('*/api/suggestions/:id/approve', () => new Promise<never>(() => undefined)));
+    const { user, router } = renderApp(`/suggestions/${ID1}`);
+    await editPrice(user);
+    await user.click(screen.getByRole('button', { name: 'Approve with changes' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Publishing…' })).toBeDisabled();
+    });
+    const list = screen.getByRole('region', { name: 'Pending suggestions' });
+    await user.click(within(list).getByRole('link', { name: /Corner Grocer/ }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/suggestions/${ID2}`);
+    });
+    expect(screen.queryByRole('dialog', { name: 'Discard your changes?' })).not.toBeInTheDocument();
+  });
+
+  it('doesn’t ask when Reject moves on', async () => {
+    serve([suggestion(), suggestion({ id: ID2 })]);
+    server.use(
+      http.post('*/api/suggestions/:id/reject', () =>
+        HttpResponse.json({ ...suggestion(), status: 'rejected', version: 1 }),
+      ),
+    );
+    const { user, router } = renderApp(`/suggestions/${ID1}`);
+    await editPrice(user);
+    await user.click(screen.getByRole('button', { name: 'Reject' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reject this suggestion?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Reject' }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/suggestions/${ID2}`);
+    });
+    expect(screen.queryByRole('dialog', { name: 'Discard your changes?' })).not.toBeInTheDocument();
+  });
+
   it('has the browser ask before a reload or close, only while there are unsaved edits', async () => {
     serve([suggestion()]);
     const { user } = renderApp(`/suggestions/${ID1}`);

@@ -18,16 +18,28 @@ import {
   DialogTitle,
 } from '../../components/ui/dialog';
 
-export function UnsavedChangesGuard({ dirty, allowLeaving }: { dirty: boolean; allowLeaving: RefObject<boolean> }) {
+export function UnsavedChangesGuard({
+  dirty,
+  writing,
+  allowLeaving,
+}: {
+  dirty: boolean;
+  /** A write is in flight: the edits are already on their way (an Approve with changes can't be "discarded"). */
+  writing: boolean;
+  allowLeaving: RefObject<boolean>;
+}) {
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
-      dirty && !allowLeaving.current && currentLocation.pathname !== nextLocation.pathname,
+      dirty && !writing && !allowLeaving.current && currentLocation.pathname !== nextLocation.pathname,
   );
 
   useEffect(() => {
     if (!dirty) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
+      // Older Chromium and Safari show the prompt only when returnValue is set too.
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
+      e.returnValue = '';
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
