@@ -1,9 +1,17 @@
 /** Fakes and helpers for the API tests (synthetic values only). */
-import type { Clock, LogFields, Logger, UsersRepo } from '@budget-helper/app-services';
+import {
+  PublishService,
+  ReviewService,
+  testing,
+  type Clock,
+  type LogFields,
+  type Logger,
+  type UsersRepo,
+} from '@budget-helper/app-services';
 import type { Permission, User } from '@budget-helper/contracts';
 import { createApp, type App } from './app.js';
 import type { LoginProvider, SignInClaims } from './auth/google-login.js';
-import type { AppDeps } from './env.js';
+import type { AppDeps, Services } from './env.js';
 import { CSRF_HEADER, CSRF_VALUE } from './middleware/csrf.js';
 
 export const TEST_SECRET = Buffer.alloc(48, 9).toString('base64');
@@ -84,12 +92,31 @@ export class FakeLogin implements LoginProvider {
   }
 }
 
+/** The in-memory stores behind the review/publish services (app-services' fakes). */
+export function makeStores(clock: Clock) {
+  return {
+    suggestions: new testing.FakeSuggestions(),
+    emails: new testing.FakeEmails(),
+    interactions: new testing.FakeInteractions(),
+    memory: new testing.FakeMemory(),
+    rules: new testing.FakeRulesRepo(),
+    meta: new testing.FakeMeta(),
+    blobs: new testing.FakeBlobs(),
+    sheets: new testing.FakeSheetBook(),
+    mail: new testing.FakeMail(),
+    lock: new testing.FakeLock(clock),
+    trigger: new testing.FakeSyncTrigger(),
+  };
+}
+export type Stores = ReturnType<typeof makeStores>;
+
 export interface TestApp {
   app: App;
   users: MemoryUsers;
   clock: MutableClock;
   logger: CapturingLogger;
   login: FakeLogin;
+  stores: Stores;
 }
 
 export function makeTestApp(config: Partial<AppDeps['config']> = {}): TestApp {
@@ -97,6 +124,18 @@ export function makeTestApp(config: Partial<AppDeps['config']> = {}): TestApp {
   const clock = new MutableClock();
   const logger = new CapturingLogger();
   const login = new FakeLogin();
+  const stores = makeStores(clock);
+  const newId = testing.testIds('01JAP');
+  const services = (): Services => ({
+    publish: new PublishService({ ...stores, clock, logger, newId }),
+    review: new ReviewService(
+      { ...stores, syncTrigger: stores.trigger, clock, logger, newId },
+      {
+        partnerNames: ['Partner Name'],
+        cardRoutes: { 'wellsfargo:1111': { tab: 'spending', method: 'Autograph Card' } },
+      },
+    ),
+  });
   const app = createApp({
     config: {
       NODE_ENV: 'test',
@@ -110,8 +149,9 @@ export function makeTestApp(config: Partial<AppDeps['config']> = {}): TestApp {
     clock,
     logger,
     login,
+    services,
   });
-  return { app, users, clock, logger, login };
+  return { app, users, clock, logger, login, stores };
 }
 
 /** `name=value` pairs from a response's Set-Cookie headers (attributes dropped). */

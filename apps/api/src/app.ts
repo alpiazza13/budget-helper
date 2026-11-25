@@ -9,6 +9,7 @@ import { notFound, onError, validationHook } from './middleware/errors.js';
 import { requestContext } from './middleware/request.js';
 import { makeRequirePerm } from './middleware/session.js';
 import { registerAuthRoutes, registerTestLogin } from './routes/auth.js';
+import { registerReviewRoutes } from './routes/review.js';
 import { registerSystemRoutes } from './routes/system.js';
 
 export const OPENAPI_INFO = { title: 'Budget Helper API', version: '0.1.0' };
@@ -41,6 +42,7 @@ export function createApp(deps: AppDeps): App {
 
   registerSystemRoutes(app, requirePerm);
   registerAuthRoutes(app, deps, tokens);
+  registerReviewRoutes(app, deps, requirePerm);
   if (NODE_ENV === 'test') registerTestLogin(app, deps, tokens);
 
   // The spec itself (read permission) and, in development only, Swagger UI.

@@ -127,6 +127,10 @@ const fields = {
   /** AWS profile for Bedrock calls only (a role the budget kill switch can deny; SETUP §4). Defaults to AWS_PROFILE. */
   BEDROCK_AWS_PROFILE: nonEmpty.optional(),
 
+  // Sync now
+  /** The sync Lambda that "Sync now" invokes (AWS, Stage 9a). Unset locally: the API runs sync in-process. */
+  SYNC_FUNCTION_NAME: nonEmpty.optional(),
+
   // Testing
   LIVE_TESTS: z.enum(['0', '1']).transform((v) => v === '1'),
 } as const;
@@ -415,17 +419,18 @@ export function loadSyncConfig(env: RawEnv): SyncConfig {
 }
 
 /**
- * What the API needs in Stage 6a: data (the Users table), the runtime keys and the login keys. Not Gmail, Sheets or
- * the suggester yet, so the API starts before those are set up (Stage 6b adds what its endpoints need).
+ * What the API needs: everything sync needs (Stage 6b: it trashes mail, writes the sheet, reads candidates and runs
+ * "Sync now" in-process locally), plus the runtime keys, the login keys and the sync Lambda's name (AWS only).
  */
 export const API_CONFIG_KEYS = [
-  ...DATA_CONFIG_KEYS,
+  ...SYNC_CONFIG_KEYS,
   'NODE_ENV',
   'APP_BASE_URL',
   'API_PORT',
   'LOGIN_OAUTH_CLIENT_ID',
   'LOGIN_OAUTH_CLIENT_SECRET',
   'SESSION_JWT_SECRET',
+  'SYNC_FUNCTION_NAME',
 ] as const satisfies readonly ConfigKey[];
 export const ApiConfigSchema = subsetSchema(API_CONFIG_KEYS);
 export type ApiConfig = z.infer<typeof ApiConfigSchema>;

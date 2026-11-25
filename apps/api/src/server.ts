@@ -1,9 +1,9 @@
 /**
- * Local API server: `pnpm dev:api [--env <file>]` (default `.env`), on 127.0.0.1:`API_PORT`. Validates only the API's
- * config keys (`loadApiConfig`), so it runs before Gmail, Sheets or Bedrock are set up.
+ * Local API server: `pnpm dev:api [--env <file>]` (default `.env`), on 127.0.0.1:`API_PORT`. Validates the API's
+ * config keys (`loadApiConfig`: what sync needs plus the login keys). "Sync now" runs sync in this process.
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { parseArgs, parseEnv } from 'node:util';
 import { serve } from '@hono/node-server';
 import { ConfigError, loadApiConfig } from '@budget-helper/adapters';
@@ -31,7 +31,8 @@ try {
   throw e;
 }
 
-const { app, close } = wireApp(config);
+// Relative paths in the env file (service-account key, blob dir) resolve against its directory, as for the CLIs.
+const { app, close } = wireApp(config, { baseDir: dirname(envPath) });
 
 // Until the web app exists (Stage 7a), the sign-in callback redirects to this placeholder. Local server only.
 if (config.NODE_ENV === 'development') {
@@ -53,7 +54,10 @@ if (config.NODE_ENV === 'development') {
 
 const port = config.API_PORT;
 const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' }, (info) => {
-  console.log(`API on http://localhost:${info.port} (NODE_ENV=${config.NODE_ENV}, tables ${config.TABLE_PREFIX}*)`);
+  console.log(
+    `API on http://localhost:${info.port} (NODE_ENV=${config.NODE_ENV}, tables ${config.TABLE_PREFIX}*, ` +
+      `trash ${config.GMAIL_TRASH_ENABLED ? 'ENABLED' : 'disabled'}, suggester ${config.SUGGESTER})`,
+  );
 });
 server.on('error', (e: NodeJS.ErrnoException) => {
   console.error(

@@ -152,6 +152,348 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/emails": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List emails by disposition
+         * @description Default `unparsed` ("Needs attention"), newest first.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    cursor?: string;
+                    disposition?: "suggested" | "ignored" | "unparsed";
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description A page of emails */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["EmailPage"];
+                    };
+                };
+                /** @description Invalid request (`validation_failed`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/emails/{messageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An email with its suggestions */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    messageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The email */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["EmailDetail"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No such suggestion or email (`not_found`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/emails/{messageId}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss an unparsed or ignored email
+         * @description Trashes it (with `GMAIL_TRASH_ENABLED=false` only logs it) and marks it dismissed.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    messageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        version: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description The dismissed email */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SourceEmail"];
+                    };
+                };
+                /** @description Invalid request (`validation_failed`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No such suggestion or email (`not_found`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/emails/{messageId}/raw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Raw content of an email
+         * @description `html`, `text` or `headers` (JSON text), as a JSON string. Never served as `text/html`: the web app renders HTML in a sandboxed iframe via `srcdoc` (DESIGN §13).
+         */
+        get: {
+            parameters: {
+                query?: {
+                    format?: "html" | "text" | "headers";
+                };
+                header?: never;
+                path: {
+                    messageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The content */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RawEmail"];
+                    };
+                };
+                /** @description Invalid request (`validation_failed`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No such suggestion or email (`not_found`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -248,6 +590,1151 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/meta/tabs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tab schemas with category and method vocabularies */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Tabs */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TabsMeta"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The active parsing rules */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The active version, or `null` */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RulesResponse"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        /**
+         * Save a new rules version
+         * @description Permission: `admin`. The new version becomes the only active one.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        text: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The new version */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ParsingRules"];
+                    };
+                };
+                /** @description Invalid request (`validation_failed`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List suggestions
+         * @description By status (default `pending`), newest `createdAt` first. Pass `cursor` back for the next page.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    cursor?: string;
+                    limit?: number;
+                    status?: "pending" | "publishing" | "published" | "publish_failed" | "rejected";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description A page of suggestions */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SuggestionPage"];
+                    };
+                };
+                /** @description Invalid request (`validation_failed`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/suggestions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A suggestion with its source emails and history */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The suggestion */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SuggestionDetail"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No such suggestion or email (`not_found`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit a pending suggestion’s operations */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        operations: (({
+                            row: {
+                                category: string;
+                                date: string;
+                                description: string;
+                                method: string;
+                                period?: string;
+                                priceCents: number;
+                            };
+                            /** @enum {string} */
+                            tabKey: "spending" | "partner_spending";
+                            /** @enum {string} */
+                            type: "append";
+                        } | {
+                            row: {
+                                date: string;
+                                durationMinutes: number;
+                                location: string;
+                                notes: string;
+                                period?: string;
+                                priceCents: number;
+                            };
+                            /** @enum {string} */
+                            tabKey: "calcio";
+                            /** @enum {string} */
+                            type: "append";
+                        }) | {
+                            deltaCents: number;
+                            rowRef?: {
+                                expected: {
+                                    date: string;
+                                    description: string;
+                                    priceCents: number;
+                                };
+                                rowNumber: number;
+                            };
+                            /** @enum {string} */
+                            tabKey: "spending" | "partner_spending";
+                            /** @enum {string} */
+                            type: "adjust";
+                        })[];
+                        version: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description The updated suggestion */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Suggestion"];
+                    };
+                };
+                /** @description Invalid request (`validation_failed`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No such suggestion or email (`not_found`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/suggestions/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve and publish
+         * @description Optionally with edited `operations` (or a completed fallback draft). Publishes inside the request and answers with the suggestion `published` or `publish_failed` (`publishError` says why). `409 sheet_busy` changes nothing.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        operations?: (({
+                            row: {
+                                category: string;
+                                date: string;
+                                description: string;
+                                method: string;
+                                period?: string;
+                                priceCents: number;
+                            };
+                            /** @enum {string} */
+                            tabKey: "spending" | "partner_spending";
+                            /** @enum {string} */
+                            type: "append";
+                        } | {
+                            row: {
+                                date: string;
+                                durationMinutes: number;
+                                location: string;
+                                notes: string;
+                                period?: string;
+                                priceCents: number;
+                            };
+                            /** @enum {string} */
+                            tabKey: "calcio";
+                            /** @enum {string} */
+                            type: "append";
+                        }) | {
+                            deltaCents: number;
+                            rowRef?: {
+                                expected: {
+                                    date: string;
+                                    description: string;
+                                    priceCents: number;
+                                };
+                                rowNumber: number;
+                            };
+                            /** @enum {string} */
+                            tabKey: "spending" | "partner_spending";
+                            /** @enum {string} */
+                            type: "adjust";
+                        })[];
+                        version: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description The suggestion after publishing */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Suggestion"];
+                    };
+                };
+                /** @description Invalid request (`validation_failed`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No such suggestion or email (`not_found`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/suggestions/{id}/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reimbursement candidate rows
+         * @description For each adjust: the best rows of its tab (last 200 rows, 21-day window), computed live.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Candidates per adjust */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CandidatesResponse"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No such suggestion or email (`not_found`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/suggestions/{id}/pick-row": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Point an adjust at a sheet row
+         * @description The server reads the row and stores its snapshot; for a self↔partner reimbursement the payer’s row takes the original’s date, description, category and period. Allowed on `pending`, and on `publish_failed` (after `row_moved`) for an adjust not yet written.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        opIndex: number;
+                        rowNumber: number;
+                        version: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description The updated suggestion */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Suggestion"];
+                    };
+                };
+                /** @description Invalid request (`validation_failed`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No such suggestion or email (`not_found`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/suggestions/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        note?: string;
+                        version: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description The rejected suggestion */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Suggestion"];
+                    };
+                };
+                /** @description Invalid request (`validation_failed`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No such suggestion or email (`not_found`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/suggestions/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry publishing
+         * @description For `publish_failed`, or `publishing` left by a crash once its 2-minute lock has expired.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        version: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description The suggestion after publishing */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Suggestion"];
+                    };
+                };
+                /** @description Invalid request (`validation_failed`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No such suggestion or email (`not_found`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync now
+         * @description Starts a run in the background → `202 {runId}`. Refused with `429 rate_limited` (`Retry-After`, `details.retryAfterSeconds`) within 5 minutes of the last run or request; `409 invalid_state` before `pnpm sync:init`.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Started */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SyncStarted"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Too soon after the last run (`rate_limited`) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Last run, last success, last error, pending count */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sync status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SyncStatus"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -255,10 +1742,244 @@ export interface components {
         ApiError: {
             error: {
                 /** @enum {string} */
-                code: "unauthorized" | "forbidden" | "not_found" | "validation_failed" | "version_conflict" | "schema_mismatch" | "row_moved" | "internal";
+                code: "unauthorized" | "forbidden" | "not_found" | "validation_failed" | "version_conflict" | "invalid_state" | "schema_mismatch" | "row_moved" | "sheet_busy" | "rate_limited" | "internal";
                 details?: unknown;
                 message: string;
             };
+        };
+        CandidatesResponse: {
+            adjusts: {
+                candidates: {
+                    row: {
+                        category: string;
+                        date: string;
+                        description: string;
+                        method: string;
+                        period?: string;
+                        priceCents: number;
+                    };
+                    rowNumber: number;
+                    score: number;
+                }[];
+                opIndex: number;
+                /** @enum {string} */
+                tabKey: "spending" | "partner_spending";
+            }[];
+        };
+        EmailDetail: {
+            email: {
+                blobKeyHeaders?: string;
+                blobKeyHtml?: string;
+                blobKeyText?: string;
+                /** Format: date-time */
+                dismissedAt?: string;
+                /** Format: email */
+                dismissedBy?: string;
+                /** @enum {string} */
+                disposition: "suggested" | "ignored" | "unparsed";
+                from: string;
+                historyId?: string;
+                /** Format: date-time */
+                ingestedAt: string;
+                internalDate: number;
+                messageId: string;
+                parserId?: string;
+                subject: string;
+                suggestionIds: string[];
+                threadId: string;
+                to?: string;
+                /** Format: date-time */
+                trashedAt?: string;
+                version: number;
+            };
+            suggestions: {
+                aiOperations: (({
+                    row: {
+                        category: string;
+                        date: string;
+                        description: string;
+                        method: string;
+                        period?: string;
+                        priceCents: number;
+                    };
+                    /** @enum {string} */
+                    tabKey: "spending" | "partner_spending";
+                    /** @enum {string} */
+                    type: "append";
+                } | {
+                    row: {
+                        date: string;
+                        durationMinutes: number;
+                        location: string;
+                        notes: string;
+                        period?: string;
+                        priceCents: number;
+                    };
+                    /** @enum {string} */
+                    tabKey: "calcio";
+                    /** @enum {string} */
+                    type: "append";
+                }) | {
+                    deltaCents: number;
+                    rowRef?: {
+                        expected: {
+                            date: string;
+                            description: string;
+                            priceCents: number;
+                        };
+                        rowNumber: number;
+                    };
+                    /** @enum {string} */
+                    tabKey: "spending" | "partner_spending";
+                    /** @enum {string} */
+                    type: "adjust";
+                })[];
+                confidence: number;
+                /** Format: date-time */
+                createdAt: string;
+                dedupeKey?: string;
+                draft?: {
+                    category?: string;
+                    date?: string;
+                    description: string;
+                    method?: string;
+                    period?: string;
+                    priceCents?: number;
+                    /** @enum {string} */
+                    tabKey?: "spending" | "partner_spending";
+                };
+                id: string;
+                /** @enum {string} */
+                kind: "purchase" | "venmo_payment" | "reimbursement" | "calcio" | "fallback";
+                modelId: string;
+                operations: (({
+                    row: {
+                        category: string;
+                        date: string;
+                        description: string;
+                        method: string;
+                        period?: string;
+                        priceCents: number;
+                    };
+                    /** @enum {string} */
+                    tabKey: "spending" | "partner_spending";
+                    /** @enum {string} */
+                    type: "append";
+                } | {
+                    row: {
+                        date: string;
+                        durationMinutes: number;
+                        location: string;
+                        notes: string;
+                        period?: string;
+                        priceCents: number;
+                    };
+                    /** @enum {string} */
+                    tabKey: "calcio";
+                    /** @enum {string} */
+                    type: "append";
+                }) | {
+                    deltaCents: number;
+                    rowRef?: {
+                        expected: {
+                            date: string;
+                            description: string;
+                            priceCents: number;
+                        };
+                        rowNumber: number;
+                    };
+                    /** @enum {string} */
+                    tabKey: "spending" | "partner_spending";
+                    /** @enum {string} */
+                    type: "adjust";
+                })[];
+                opStatus: {
+                    error?: string;
+                    index: number;
+                    rowNumber?: number;
+                    /** @enum {string} */
+                    state: "todo" | "writing" | "done" | "failed";
+                }[];
+                parsedEvent?: {
+                    amountCents: number;
+                    date: string;
+                    /** @enum {string} */
+                    issuer: "wellsfargo" | "bofa" | "target";
+                    last4?: string;
+                    merchantRaw: string;
+                    /** @enum {string} */
+                    type: "card_purchase";
+                } | {
+                    amountCents: number;
+                    counterpartyName: string;
+                    date: string;
+                    /** @enum {string} */
+                    direction: "paid" | "received";
+                    envelope: {
+                        /** @enum {string} */
+                        kind: "direct";
+                        to: string[];
+                    } | {
+                        by: string;
+                        /** @enum {string} */
+                        kind: "forwarded";
+                    };
+                    note: string;
+                    /** @enum {string} */
+                    type: "venmo_payment";
+                } | {
+                    /** Format: date-time */
+                    sentAt: string;
+                    sentDate: string;
+                    text: string;
+                    /** @enum {string} */
+                    type: "calcio_log";
+                };
+                /** Format: date-time */
+                publishedAt?: string;
+                publishError?: string;
+                rulesVersion: number;
+                sourceMessageIds: string[];
+                /** @enum {string} */
+                status: "pending" | "publishing" | "published" | "publish_failed" | "rejected";
+                /** Format: date-time */
+                updatedAt: string;
+                version: number;
+                warnings: {
+                    /** @enum {string} */
+                    code: "possible_duplicate" | "needs_review" | "new_category" | "no_candidate_row" | "processing_error";
+                    message?: string;
+                    opIndex?: number;
+                }[];
+            }[];
+        };
+        EmailPage: {
+            cursor?: string;
+            items: {
+                blobKeyHeaders?: string;
+                blobKeyHtml?: string;
+                blobKeyText?: string;
+                /** Format: date-time */
+                dismissedAt?: string;
+                /** Format: email */
+                dismissedBy?: string;
+                /** @enum {string} */
+                disposition: "suggested" | "ignored" | "unparsed";
+                from: string;
+                historyId?: string;
+                /** Format: date-time */
+                ingestedAt: string;
+                internalDate: number;
+                messageId: string;
+                parserId?: string;
+                subject: string;
+                suggestionIds: string[];
+                threadId: string;
+                to?: string;
+                /** Format: date-time */
+                trashedAt?: string;
+                version: number;
+            }[];
         };
         Health: {
             /** @enum {string} */
@@ -271,6 +1992,593 @@ export interface components {
              */
             email: string;
             permissions: ("read" | "write" | "admin")[];
+        };
+        ParsingRules: {
+            active: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            createdBy: string;
+            /** @enum {string} */
+            ruleset: "default";
+            text: string;
+            version: number;
+        };
+        RawEmail: {
+            content: string;
+            /** @enum {string} */
+            format: "html" | "text" | "headers";
+        };
+        RulesResponse: {
+            rules: {
+                active: boolean;
+                /** Format: date-time */
+                createdAt: string;
+                createdBy: string;
+                /** @enum {string} */
+                ruleset: "default";
+                text: string;
+                version: number;
+            } | null;
+        };
+        SourceEmail: {
+            blobKeyHeaders?: string;
+            blobKeyHtml?: string;
+            blobKeyText?: string;
+            /** Format: date-time */
+            dismissedAt?: string;
+            /** Format: email */
+            dismissedBy?: string;
+            /** @enum {string} */
+            disposition: "suggested" | "ignored" | "unparsed";
+            from: string;
+            historyId?: string;
+            /** Format: date-time */
+            ingestedAt: string;
+            internalDate: number;
+            messageId: string;
+            parserId?: string;
+            subject: string;
+            suggestionIds: string[];
+            threadId: string;
+            to?: string;
+            /** Format: date-time */
+            trashedAt?: string;
+            version: number;
+        };
+        Suggestion: {
+            aiOperations: (({
+                row: {
+                    category: string;
+                    date: string;
+                    description: string;
+                    method: string;
+                    period?: string;
+                    priceCents: number;
+                };
+                /** @enum {string} */
+                tabKey: "spending" | "partner_spending";
+                /** @enum {string} */
+                type: "append";
+            } | {
+                row: {
+                    date: string;
+                    durationMinutes: number;
+                    location: string;
+                    notes: string;
+                    period?: string;
+                    priceCents: number;
+                };
+                /** @enum {string} */
+                tabKey: "calcio";
+                /** @enum {string} */
+                type: "append";
+            }) | {
+                deltaCents: number;
+                rowRef?: {
+                    expected: {
+                        date: string;
+                        description: string;
+                        priceCents: number;
+                    };
+                    rowNumber: number;
+                };
+                /** @enum {string} */
+                tabKey: "spending" | "partner_spending";
+                /** @enum {string} */
+                type: "adjust";
+            })[];
+            confidence: number;
+            /** Format: date-time */
+            createdAt: string;
+            dedupeKey?: string;
+            draft?: {
+                category?: string;
+                date?: string;
+                description: string;
+                method?: string;
+                period?: string;
+                priceCents?: number;
+                /** @enum {string} */
+                tabKey?: "spending" | "partner_spending";
+            };
+            id: string;
+            /** @enum {string} */
+            kind: "purchase" | "venmo_payment" | "reimbursement" | "calcio" | "fallback";
+            modelId: string;
+            operations: (({
+                row: {
+                    category: string;
+                    date: string;
+                    description: string;
+                    method: string;
+                    period?: string;
+                    priceCents: number;
+                };
+                /** @enum {string} */
+                tabKey: "spending" | "partner_spending";
+                /** @enum {string} */
+                type: "append";
+            } | {
+                row: {
+                    date: string;
+                    durationMinutes: number;
+                    location: string;
+                    notes: string;
+                    period?: string;
+                    priceCents: number;
+                };
+                /** @enum {string} */
+                tabKey: "calcio";
+                /** @enum {string} */
+                type: "append";
+            }) | {
+                deltaCents: number;
+                rowRef?: {
+                    expected: {
+                        date: string;
+                        description: string;
+                        priceCents: number;
+                    };
+                    rowNumber: number;
+                };
+                /** @enum {string} */
+                tabKey: "spending" | "partner_spending";
+                /** @enum {string} */
+                type: "adjust";
+            })[];
+            opStatus: {
+                error?: string;
+                index: number;
+                rowNumber?: number;
+                /** @enum {string} */
+                state: "todo" | "writing" | "done" | "failed";
+            }[];
+            parsedEvent?: {
+                amountCents: number;
+                date: string;
+                /** @enum {string} */
+                issuer: "wellsfargo" | "bofa" | "target";
+                last4?: string;
+                merchantRaw: string;
+                /** @enum {string} */
+                type: "card_purchase";
+            } | {
+                amountCents: number;
+                counterpartyName: string;
+                date: string;
+                /** @enum {string} */
+                direction: "paid" | "received";
+                envelope: {
+                    /** @enum {string} */
+                    kind: "direct";
+                    to: string[];
+                } | {
+                    by: string;
+                    /** @enum {string} */
+                    kind: "forwarded";
+                };
+                note: string;
+                /** @enum {string} */
+                type: "venmo_payment";
+            } | {
+                /** Format: date-time */
+                sentAt: string;
+                sentDate: string;
+                text: string;
+                /** @enum {string} */
+                type: "calcio_log";
+            };
+            /** Format: date-time */
+            publishedAt?: string;
+            publishError?: string;
+            rulesVersion: number;
+            sourceMessageIds: string[];
+            /** @enum {string} */
+            status: "pending" | "publishing" | "published" | "publish_failed" | "rejected";
+            /** Format: date-time */
+            updatedAt: string;
+            version: number;
+            warnings: {
+                /** @enum {string} */
+                code: "possible_duplicate" | "needs_review" | "new_category" | "no_candidate_row" | "processing_error";
+                message?: string;
+                opIndex?: number;
+            }[];
+        };
+        SuggestionDetail: {
+            emails: {
+                /** Format: date-time */
+                dismissedAt?: string;
+                /** @enum {string} */
+                disposition: "suggested" | "ignored" | "unparsed";
+                from: string;
+                internalDate: number;
+                messageId: string;
+                subject: string;
+                /** Format: date-time */
+                trashedAt?: string;
+            }[];
+            interactions: {
+                /** @enum {string} */
+                action: "edit" | "approve" | "reject" | "retry" | "dismiss";
+                after?: unknown;
+                /** Format: date-time */
+                at: string;
+                before?: unknown;
+                id: string;
+                note?: string;
+                suggestionId: string;
+                /** Format: email */
+                userEmail: string;
+            }[];
+            missingMessageIds: string[];
+            suggestion: {
+                aiOperations: (({
+                    row: {
+                        category: string;
+                        date: string;
+                        description: string;
+                        method: string;
+                        period?: string;
+                        priceCents: number;
+                    };
+                    /** @enum {string} */
+                    tabKey: "spending" | "partner_spending";
+                    /** @enum {string} */
+                    type: "append";
+                } | {
+                    row: {
+                        date: string;
+                        durationMinutes: number;
+                        location: string;
+                        notes: string;
+                        period?: string;
+                        priceCents: number;
+                    };
+                    /** @enum {string} */
+                    tabKey: "calcio";
+                    /** @enum {string} */
+                    type: "append";
+                }) | {
+                    deltaCents: number;
+                    rowRef?: {
+                        expected: {
+                            date: string;
+                            description: string;
+                            priceCents: number;
+                        };
+                        rowNumber: number;
+                    };
+                    /** @enum {string} */
+                    tabKey: "spending" | "partner_spending";
+                    /** @enum {string} */
+                    type: "adjust";
+                })[];
+                confidence: number;
+                /** Format: date-time */
+                createdAt: string;
+                dedupeKey?: string;
+                draft?: {
+                    category?: string;
+                    date?: string;
+                    description: string;
+                    method?: string;
+                    period?: string;
+                    priceCents?: number;
+                    /** @enum {string} */
+                    tabKey?: "spending" | "partner_spending";
+                };
+                id: string;
+                /** @enum {string} */
+                kind: "purchase" | "venmo_payment" | "reimbursement" | "calcio" | "fallback";
+                modelId: string;
+                operations: (({
+                    row: {
+                        category: string;
+                        date: string;
+                        description: string;
+                        method: string;
+                        period?: string;
+                        priceCents: number;
+                    };
+                    /** @enum {string} */
+                    tabKey: "spending" | "partner_spending";
+                    /** @enum {string} */
+                    type: "append";
+                } | {
+                    row: {
+                        date: string;
+                        durationMinutes: number;
+                        location: string;
+                        notes: string;
+                        period?: string;
+                        priceCents: number;
+                    };
+                    /** @enum {string} */
+                    tabKey: "calcio";
+                    /** @enum {string} */
+                    type: "append";
+                }) | {
+                    deltaCents: number;
+                    rowRef?: {
+                        expected: {
+                            date: string;
+                            description: string;
+                            priceCents: number;
+                        };
+                        rowNumber: number;
+                    };
+                    /** @enum {string} */
+                    tabKey: "spending" | "partner_spending";
+                    /** @enum {string} */
+                    type: "adjust";
+                })[];
+                opStatus: {
+                    error?: string;
+                    index: number;
+                    rowNumber?: number;
+                    /** @enum {string} */
+                    state: "todo" | "writing" | "done" | "failed";
+                }[];
+                parsedEvent?: {
+                    amountCents: number;
+                    date: string;
+                    /** @enum {string} */
+                    issuer: "wellsfargo" | "bofa" | "target";
+                    last4?: string;
+                    merchantRaw: string;
+                    /** @enum {string} */
+                    type: "card_purchase";
+                } | {
+                    amountCents: number;
+                    counterpartyName: string;
+                    date: string;
+                    /** @enum {string} */
+                    direction: "paid" | "received";
+                    envelope: {
+                        /** @enum {string} */
+                        kind: "direct";
+                        to: string[];
+                    } | {
+                        by: string;
+                        /** @enum {string} */
+                        kind: "forwarded";
+                    };
+                    note: string;
+                    /** @enum {string} */
+                    type: "venmo_payment";
+                } | {
+                    /** Format: date-time */
+                    sentAt: string;
+                    sentDate: string;
+                    text: string;
+                    /** @enum {string} */
+                    type: "calcio_log";
+                };
+                /** Format: date-time */
+                publishedAt?: string;
+                publishError?: string;
+                rulesVersion: number;
+                sourceMessageIds: string[];
+                /** @enum {string} */
+                status: "pending" | "publishing" | "published" | "publish_failed" | "rejected";
+                /** Format: date-time */
+                updatedAt: string;
+                version: number;
+                warnings: {
+                    /** @enum {string} */
+                    code: "possible_duplicate" | "needs_review" | "new_category" | "no_candidate_row" | "processing_error";
+                    message?: string;
+                    opIndex?: number;
+                }[];
+            };
+        };
+        SuggestionPage: {
+            cursor?: string;
+            items: {
+                aiOperations: (({
+                    row: {
+                        category: string;
+                        date: string;
+                        description: string;
+                        method: string;
+                        period?: string;
+                        priceCents: number;
+                    };
+                    /** @enum {string} */
+                    tabKey: "spending" | "partner_spending";
+                    /** @enum {string} */
+                    type: "append";
+                } | {
+                    row: {
+                        date: string;
+                        durationMinutes: number;
+                        location: string;
+                        notes: string;
+                        period?: string;
+                        priceCents: number;
+                    };
+                    /** @enum {string} */
+                    tabKey: "calcio";
+                    /** @enum {string} */
+                    type: "append";
+                }) | {
+                    deltaCents: number;
+                    rowRef?: {
+                        expected: {
+                            date: string;
+                            description: string;
+                            priceCents: number;
+                        };
+                        rowNumber: number;
+                    };
+                    /** @enum {string} */
+                    tabKey: "spending" | "partner_spending";
+                    /** @enum {string} */
+                    type: "adjust";
+                })[];
+                confidence: number;
+                /** Format: date-time */
+                createdAt: string;
+                dedupeKey?: string;
+                draft?: {
+                    category?: string;
+                    date?: string;
+                    description: string;
+                    method?: string;
+                    period?: string;
+                    priceCents?: number;
+                    /** @enum {string} */
+                    tabKey?: "spending" | "partner_spending";
+                };
+                id: string;
+                /** @enum {string} */
+                kind: "purchase" | "venmo_payment" | "reimbursement" | "calcio" | "fallback";
+                modelId: string;
+                operations: (({
+                    row: {
+                        category: string;
+                        date: string;
+                        description: string;
+                        method: string;
+                        period?: string;
+                        priceCents: number;
+                    };
+                    /** @enum {string} */
+                    tabKey: "spending" | "partner_spending";
+                    /** @enum {string} */
+                    type: "append";
+                } | {
+                    row: {
+                        date: string;
+                        durationMinutes: number;
+                        location: string;
+                        notes: string;
+                        period?: string;
+                        priceCents: number;
+                    };
+                    /** @enum {string} */
+                    tabKey: "calcio";
+                    /** @enum {string} */
+                    type: "append";
+                }) | {
+                    deltaCents: number;
+                    rowRef?: {
+                        expected: {
+                            date: string;
+                            description: string;
+                            priceCents: number;
+                        };
+                        rowNumber: number;
+                    };
+                    /** @enum {string} */
+                    tabKey: "spending" | "partner_spending";
+                    /** @enum {string} */
+                    type: "adjust";
+                })[];
+                opStatus: {
+                    error?: string;
+                    index: number;
+                    rowNumber?: number;
+                    /** @enum {string} */
+                    state: "todo" | "writing" | "done" | "failed";
+                }[];
+                parsedEvent?: {
+                    amountCents: number;
+                    date: string;
+                    /** @enum {string} */
+                    issuer: "wellsfargo" | "bofa" | "target";
+                    last4?: string;
+                    merchantRaw: string;
+                    /** @enum {string} */
+                    type: "card_purchase";
+                } | {
+                    amountCents: number;
+                    counterpartyName: string;
+                    date: string;
+                    /** @enum {string} */
+                    direction: "paid" | "received";
+                    envelope: {
+                        /** @enum {string} */
+                        kind: "direct";
+                        to: string[];
+                    } | {
+                        by: string;
+                        /** @enum {string} */
+                        kind: "forwarded";
+                    };
+                    note: string;
+                    /** @enum {string} */
+                    type: "venmo_payment";
+                } | {
+                    /** Format: date-time */
+                    sentAt: string;
+                    sentDate: string;
+                    text: string;
+                    /** @enum {string} */
+                    type: "calcio_log";
+                };
+                /** Format: date-time */
+                publishedAt?: string;
+                publishError?: string;
+                rulesVersion: number;
+                sourceMessageIds: string[];
+                /** @enum {string} */
+                status: "pending" | "publishing" | "published" | "publish_failed" | "rejected";
+                /** Format: date-time */
+                updatedAt: string;
+                version: number;
+                warnings: {
+                    /** @enum {string} */
+                    code: "possible_duplicate" | "needs_review" | "new_category" | "no_candidate_row" | "processing_error";
+                    message?: string;
+                    opIndex?: number;
+                }[];
+            }[];
+        };
+        SyncStarted: {
+            runId: string;
+        };
+        SyncStatus: {
+            initialized: boolean;
+            lastError?: string;
+            /** Format: date-time */
+            lastRequestedAt?: string;
+            /** Format: date-time */
+            lastRunAt?: string;
+            /** Format: date-time */
+            lastSuccessAt?: string;
+            pendingCount: number;
+        };
+        TabsMeta: {
+            tabs: {
+                categories: string[];
+                dateFormat: string;
+                headers: string[];
+                methods: string[];
+                /** @enum {string} */
+                tabKey: "spending" | "partner_spending" | "calcio";
+            }[];
         };
     };
     responses: never;

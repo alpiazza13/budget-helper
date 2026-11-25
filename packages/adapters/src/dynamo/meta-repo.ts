@@ -1,4 +1,13 @@
-import { AiUsage, AppliedMigration, LocalDate, SyncCursor, TabKey, VocabCache } from '@budget-helper/contracts';
+import {
+  AiUsage,
+  AppliedMigration,
+  IsoDateTime,
+  LocalDate,
+  SyncCursor,
+  SyncRequest,
+  TabKey,
+  VocabCache,
+} from '@budget-helper/contracts';
 import { AlreadyExistsError, type MetaRepo } from '@budget-helper/app-services';
 import { GetCommand, PutCommand, ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoContext } from './context.js';
@@ -11,6 +20,7 @@ import { fromItem, isConditionFailure, toItem, type Item } from './item.js';
  *   migration#<id>    applied data migrations
  *   lock#<name>       leases (lease-lock.ts)
  *   ai-usage#<date>   AI calls made on a New York day (the daily spending limit); one small item per day
+ *   sync-request      the last "Sync now" (POST /sync cooldown)
  * Each kind has its own schema and its own schemaVersion, so changing one kind's shape never makes the others
  * unreadable. In particular, the applied-migration record must stay readable by every future `pnpm migrate`: its
  * shape is frozen (ADR-0015), and APPLIED_MIGRATION_SCHEMA_VERSION must never change.
@@ -19,8 +29,10 @@ export const SYNC_CURSOR_SCHEMA_VERSION = 1;
 export const VOCAB_SCHEMA_VERSION = 1;
 export const APPLIED_MIGRATION_SCHEMA_VERSION = 1;
 export const AI_USAGE_SCHEMA_VERSION = 1;
+export const SYNC_REQUEST_SCHEMA_VERSION = 1;
 
 const SYNC_PK = 'sync#gmail';
+const SYNC_REQUEST_PK = 'sync-request';
 const AI_USAGE_PREFIX = 'ai-usage#';
 const MIGRATION_PREFIX = 'migration#';
 
@@ -84,6 +96,33 @@ export class DynamoMetaRepo implements MetaRepo {
   async getAiUsage(date: string): Promise<AiUsage | undefined> {
     const item = await this.getItem(`${AI_USAGE_PREFIX}${LocalDate.parse(date)}`);
     return item ? fromItem('Meta', AiUsage, AI_USAGE_SCHEMA_VERSION, item, ['pk']) : undefined;
+  }
+
+  /**
+   * A conditional put: only if there is no request yet or the stored one is not newer than `notAfter`. Timestamps
+   * are fixed-precision ISO strings, so DynamoDB's string comparison is time order.
+   */
+  async takeSyncRequest(request: SyncRequest, notAfter: string): Promise<boolean> {
+    const item = toItem('Meta', SyncRequest, SYNC_REQUEST_SCHEMA_VERSION, request, { pk: SYNC_REQUEST_PK });
+    try {
+      await this.ctx.doc.send(
+        new PutCommand({
+          TableName: this.table,
+          Item: item,
+          ConditionExpression: 'attribute_not_exists(pk) OR requestedAt <= :notAfter',
+          ExpressionAttributeValues: { ':notAfter': IsoDateTime.parse(notAfter) },
+        }),
+      );
+      return true;
+    } catch (e) {
+      if (isConditionFailure(e)) return false;
+      throw e;
+    }
+  }
+
+  async getSyncRequest(): Promise<SyncRequest | undefined> {
+    const item = await this.getItem(SYNC_REQUEST_PK);
+    return item ? fromItem('Meta', SyncRequest, SYNC_REQUEST_SCHEMA_VERSION, item, ['pk']) : undefined;
   }
 
   /** Sorted by id. Meta is a handful of items, so a filtered scan is fine. */

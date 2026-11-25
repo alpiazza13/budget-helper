@@ -3,13 +3,17 @@
  * with the contracts' schemas like the real ones, and copy on read/write so tests can't share mutable state.
  */
 import {
+  Interaction,
+  MemoryEntry,
   SourceEmail,
   Suggestion,
   SyncCursor,
+  type CalcioRow,
+  type SpendingRow,
+  type SyncRequest,
   type CalcioExtraction,
   type DecodedMessage,
   type FallbackExtraction,
-  type MemoryEntry,
   type ParsingRules,
   type PurchaseEnrichment,
   type SpendingTabKey,
@@ -17,13 +21,27 @@ import {
   type TabKey,
   type VocabCache,
 } from '@budget-helper/contracts';
-import type {
-  CalcioExtractionRequest,
-  FallbackRequest,
-  PurchaseEnrichmentRequest,
-  SheetRowResult,
+import {
+  TABS,
+  headersMatch,
+  type CalcioExtractionRequest,
+  type FallbackRequest,
+  type PurchaseEnrichmentRequest,
+  type RowFor,
+  type SheetRowResult,
 } from '@budget-helper/domain';
-import type { FetchedMessage, MailPort, NewMessageIds, SheetPort, SheetRowRead, TrashResult } from '../ports/google.js';
+import {
+  RowNotEmptyError,
+  SchemaMismatchError,
+  type FetchedMessage,
+  type MailPort,
+  type NewMessageIds,
+  type SheetColumn,
+  type SheetPort,
+  type SheetRowRead,
+  type TrashResult,
+} from '../ports/google.js';
+import type { SyncTrigger } from '../ports/sync-trigger.js';
 import type { LogFields, Logger } from '../ports/logger.js';
 import {
   AlreadyExistsError,
@@ -32,6 +50,7 @@ import {
   type BlobPort,
   type Clock,
   type EmailsRepo,
+  type InteractionsRepo,
   type Lease,
   type LockPort,
   type MemoryRepo,
@@ -152,6 +171,15 @@ export class FakeMeta implements MetaRepo {
     const calls = this.aiUsage.get(date);
     return Promise.resolve(calls === undefined ? undefined : { date, calls });
   }
+  syncRequest: SyncRequest | undefined;
+  takeSyncRequest(request: SyncRequest, notAfter: string) {
+    if (this.syncRequest && this.syncRequest.requestedAt > notAfter) return Promise.resolve(false);
+    this.syncRequest = copy(request);
+    return Promise.resolve(true);
+  }
+  getSyncRequest() {
+    return Promise.resolve(copy(this.syncRequest));
+  }
   readonly vocab = new Map<TabKey, VocabCache>();
   getVocab(tabKey: TabKey) {
     return Promise.resolve(copy(this.vocab.get(tabKey)));
@@ -168,13 +196,156 @@ export class FakeMeta implements MetaRepo {
   }
 }
 
-export class FakeMemory implements Pick<MemoryRepo, 'latest'> {
+export class FakeMemory implements MemoryRepo {
   readonly entries = new Map<string, MemoryEntry[]>();
   readonly keys: string[] = [];
   latest(key: string, limit = 5) {
     this.keys.push(key);
     return Promise.resolve(copy((this.entries.get(key) ?? []).slice(0, limit)));
   }
+  put(entry: MemoryEntry) {
+    const list = this.entries.get(entry.key) ?? [];
+    this.entries.set(entry.key, [MemoryEntry.parse(copy(entry)), ...list]);
+    return Promise.resolve();
+  }
+}
+
+export class FakeInteractions implements InteractionsRepo {
+  readonly items: Interaction[] = [];
+  append(i: Interaction) {
+    this.items.push(Interaction.parse(copy(i)));
+    return Promise.resolve();
+  }
+  listForSuggestion(id: string) {
+    return Promise.resolve(this.items.filter((i) => i.suggestionId === id).map(copy));
+  }
+}
+
+export class FakeRulesRepo implements RulesRepo {
+  readonly versions: ParsingRules[] = [];
+  getActive() {
+    return Promise.resolve(copy(this.versions.find((r) => r.active)));
+  }
+  getVersion(version: number) {
+    return Promise.resolve(copy(this.versions.find((r) => r.version === version)));
+  }
+  list() {
+    return Promise.resolve([...this.versions].reverse().map(copy));
+  }
+  createVersion(input: { text: string; createdBy: string; createdAt: string }) {
+    for (const r of this.versions) r.active = false;
+    const next: ParsingRules = { ruleset: 'default', version: this.versions.length + 1, active: true, ...input };
+    this.versions.push(next);
+    return Promise.resolve(copy(next));
+  }
+}
+
+type AnyRow = SpendingRow | CalcioRow;
+
+/**
+ * A spreadsheet in memory with the full `SheetPort`: rows start at row 2 (`undefined` = empty row), headers default to
+ * the tab registry's. `writeCell` supports the price column (E) of spending tabs, the only cell publishing writes.
+ * Hooks simulate failures: `beforeWrite` throws before anything is written, `afterWrite` after the write landed (a
+ * lost response).
+ */
+export class FakeSheetBook implements SheetPort {
+  readonly tabs = new Map<TabKey, (AnyRow | undefined)[]>();
+  readonly headers = new Map<TabKey, string[]>();
+  readonly writes: { tabKey: TabKey; rowNumber: number; kind: 'row' | 'cell' }[] = [];
+  beforeWrite: ((tabKey: TabKey, rowNumber: number) => Error | undefined) | undefined;
+  afterWrite: ((tabKey: TabKey, rowNumber: number) => Error | undefined) | undefined;
+  failReads: Error | undefined;
+
+  rowsOf(tabKey: TabKey): (AnyRow | undefined)[] {
+    let rows = this.tabs.get(tabKey);
+    if (!rows) {
+      rows = [];
+      this.tabs.set(tabKey, rows);
+    }
+    return rows;
+  }
+  /** Put a row at `rowNumber` directly, as someone typing into the sheet. */
+  type(tabKey: TabKey, rowNumber: number, row: AnyRow | undefined): void {
+    this.rowsOf(tabKey)[rowNumber - 2] = copy(row);
+  }
+  row(tabKey: TabKey, rowNumber: number): AnyRow | undefined {
+    return copy(this.rowsOf(tabKey)[rowNumber - 2]);
+  }
+  /** Non-empty rows. */
+  count(tabKey: TabKey): number {
+    return this.rowsOf(tabKey).filter((r) => r !== undefined).length;
+  }
+
+  readHeader(tabKey: TabKey) {
+    if (this.failReads) return Promise.reject(this.failReads);
+    return Promise.resolve([...(this.headers.get(tabKey) ?? TABS[tabKey].headers)]);
+  }
+  readRows<K extends TabKey>(tabKey: K, range: { fromRow: number; toRow: number }): Promise<SheetRowRead<K>[]> {
+    if (this.failReads) return Promise.reject(this.failReads);
+    const out: SheetRowRead<K>[] = [];
+    for (let n = range.fromRow; n <= range.toRow; n++) {
+      const r = this.rowsOf(tabKey)[n - 2];
+      if (r) out.push({ rowNumber: n, result: { ok: true, row: copy(r) } as unknown as SheetRowResult<K> });
+    }
+    return Promise.resolve(out);
+  }
+  findNextEmptyRow(tabKey: TabKey) {
+    if (this.failReads) return Promise.reject(this.failReads);
+    const rows = this.rowsOf(tabKey);
+    let last = rows.length;
+    while (last > 0 && rows[last - 1] === undefined) last--;
+    return Promise.resolve(last + 2);
+  }
+  private async guard(tabKey: TabKey, rowNumber: number): Promise<void> {
+    const header = await this.readHeader(tabKey);
+    if (!headersMatch(tabKey, header)) throw new SchemaMismatchError(tabKey);
+    const err = this.beforeWrite?.(tabKey, rowNumber);
+    if (err) throw err;
+  }
+  async writeRow<K extends TabKey>(tabKey: K, rowNumber: number, row: RowFor<K>): Promise<void> {
+    await this.guard(tabKey, rowNumber);
+    if (this.rowsOf(tabKey)[rowNumber - 2] !== undefined) throw new RowNotEmptyError(tabKey, rowNumber);
+    this.type(tabKey, rowNumber, TABS[tabKey].rowSchema.parse(row));
+    this.writes.push({ tabKey, rowNumber, kind: 'row' });
+    const err = this.afterWrite?.(tabKey, rowNumber);
+    if (err) throw err;
+  }
+  async writeCell(tabKey: TabKey, rowNumber: number, column: SheetColumn, value: number | string): Promise<void> {
+    await this.guard(tabKey, rowNumber);
+    const cur = this.rowsOf(tabKey)[rowNumber - 2];
+    if (tabKey === 'calcio' || column !== 'E' || typeof value !== 'number' || !cur) {
+      throw new Error('FakeSheetBook.writeCell only supports the price of an existing spending row');
+    }
+    this.type(tabKey, rowNumber, { ...cur, priceCents: Math.round(value * 100) });
+    this.writes.push({ tabKey, rowNumber, kind: 'cell' });
+    const err = this.afterWrite?.(tabKey, rowNumber);
+    if (err) throw err;
+  }
+  readCategoryVocab(tabKey: SpendingTabKey) {
+    if (this.failReads) return Promise.reject(this.failReads);
+    const counts = new Map<string, number>();
+    for (const r of this.rowsOf(tabKey)) {
+      if (r && 'category' in r && r.category !== '') counts.set(r.category, (counts.get(r.category) ?? 0) + 1);
+    }
+    return Promise.resolve([...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c));
+  }
+}
+
+/** Records the run IDs it was asked to start. */
+export class FakeSyncTrigger implements SyncTrigger {
+  readonly started: string[] = [];
+  fail: Error | undefined;
+  start(runId: string) {
+    if (this.fail) return Promise.reject(this.fail);
+    this.started.push(runId);
+    return Promise.resolve();
+  }
+}
+
+/** Sequential ULID-shaped IDs for tests. */
+export function testIds(prefix = '01J'): () => string {
+  let n = 0;
+  return () => `${prefix}${String(++n).padStart(26 - prefix.length, '0')}`;
 }
 
 export class FakeRules implements Pick<RulesRepo, 'getActive'> {
@@ -192,6 +363,8 @@ export class FakeLock implements LockPort {
   constructor(private readonly clock: Clock) {}
 
   acquire(name: string, ttlMs: number) {
+    // The same rule as DynamoLeaseLock's LockName, so a name the real lock refuses fails in tests too.
+    if (!/^[a-z0-9][a-z0-9:_-]{0,99}$/.test(name)) return Promise.reject(new Error(`invalid lock name: ${name}`));
     const cur = this.held.get(name);
     if (cur && cur.expiresAt > this.clock.now().getTime()) return Promise.resolve(undefined);
     const lease = { name, owner: `o${++this.n}`, expiresAt: this.clock.now().getTime() + ttlMs };

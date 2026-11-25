@@ -67,8 +67,11 @@
                   "not_found",
                   "validation_failed",
                   "version_conflict",
+                  "invalid_state",
                   "schema_mismatch",
                   "row_moved",
+                  "sheet_busy",
+                  "rate_limited",
                   "internal"
                 ]
               },
@@ -86,6 +89,3723 @@
         },
         "required": [
           "error"
+        ],
+        "additionalProperties": false
+      },
+      "SuggestionPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "purchase",
+                    "venmo_payment",
+                    "reimbursement",
+                    "calcio",
+                    "fallback"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "publishing",
+                    "published",
+                    "publish_failed",
+                    "rejected"
+                  ]
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "sourceMessageIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1
+                },
+                "dedupeKey": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "aiOperations": {
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "append"
+                                ]
+                              },
+                              "tabKey": {
+                                "type": "string",
+                                "enum": [
+                                  "spending",
+                                  "partner_spending"
+                                ]
+                              },
+                              "row": {
+                                "type": "object",
+                                "properties": {
+                                  "date": {
+                                    "type": "string"
+                                  },
+                                  "description": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "category": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "method": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "priceCents": {
+                                    "type": "integer"
+                                  },
+                                  "period": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "date",
+                                  "description",
+                                  "category",
+                                  "method",
+                                  "priceCents"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "tabKey",
+                              "row"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "append"
+                                ]
+                              },
+                              "tabKey": {
+                                "type": "string",
+                                "enum": [
+                                  "calcio"
+                                ]
+                              },
+                              "row": {
+                                "type": "object",
+                                "properties": {
+                                  "date": {
+                                    "type": "string"
+                                  },
+                                  "durationMinutes": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 1440
+                                  },
+                                  "location": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "priceCents": {
+                                    "type": "integer"
+                                  },
+                                  "notes": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  },
+                                  "period": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "date",
+                                  "durationMinutes",
+                                  "location",
+                                  "priceCents",
+                                  "notes"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "tabKey",
+                              "row"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "adjust"
+                            ]
+                          },
+                          "tabKey": {
+                            "type": "string",
+                            "enum": [
+                              "spending",
+                              "partner_spending"
+                            ]
+                          },
+                          "rowRef": {
+                            "type": "object",
+                            "properties": {
+                              "rowNumber": {
+                                "type": "integer",
+                                "minimum": 2
+                              },
+                              "expected": {
+                                "type": "object",
+                                "properties": {
+                                  "date": {
+                                    "type": "string"
+                                  },
+                                  "description": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "priceCents": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "date",
+                                  "description",
+                                  "priceCents"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "rowNumber",
+                              "expected"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "deltaCents": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "tabKey",
+                          "deltaCents"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "operations": {
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "append"
+                                ]
+                              },
+                              "tabKey": {
+                                "type": "string",
+                                "enum": [
+                                  "spending",
+                                  "partner_spending"
+                                ]
+                              },
+                              "row": {
+                                "type": "object",
+                                "properties": {
+                                  "date": {
+                                    "type": "string"
+                                  },
+                                  "description": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "category": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "method": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "priceCents": {
+                                    "type": "integer"
+                                  },
+                                  "period": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "date",
+                                  "description",
+                                  "category",
+                                  "method",
+                                  "priceCents"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "tabKey",
+                              "row"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "append"
+                                ]
+                              },
+                              "tabKey": {
+                                "type": "string",
+                                "enum": [
+                                  "calcio"
+                                ]
+                              },
+                              "row": {
+                                "type": "object",
+                                "properties": {
+                                  "date": {
+                                    "type": "string"
+                                  },
+                                  "durationMinutes": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 1440
+                                  },
+                                  "location": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "priceCents": {
+                                    "type": "integer"
+                                  },
+                                  "notes": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  },
+                                  "period": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "date",
+                                  "durationMinutes",
+                                  "location",
+                                  "priceCents",
+                                  "notes"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "tabKey",
+                              "row"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "adjust"
+                            ]
+                          },
+                          "tabKey": {
+                            "type": "string",
+                            "enum": [
+                              "spending",
+                              "partner_spending"
+                            ]
+                          },
+                          "rowRef": {
+                            "type": "object",
+                            "properties": {
+                              "rowNumber": {
+                                "type": "integer",
+                                "minimum": 2
+                              },
+                              "expected": {
+                                "type": "object",
+                                "properties": {
+                                  "date": {
+                                    "type": "string"
+                                  },
+                                  "description": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "priceCents": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "date",
+                                  "description",
+                                  "priceCents"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "rowNumber",
+                              "expected"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "deltaCents": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "tabKey",
+                          "deltaCents"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "draft": {
+                  "type": "object",
+                  "properties": {
+                    "tabKey": {
+                      "type": "string",
+                      "enum": [
+                        "spending",
+                        "partner_spending"
+                      ]
+                    },
+                    "date": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "category": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "method": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "priceCents": {
+                      "type": "integer"
+                    },
+                    "period": {
+                      "type": "string",
+                      "maxLength": 500
+                    }
+                  },
+                  "required": [
+                    "description"
+                  ],
+                  "additionalProperties": false
+                },
+                "opStatus": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "index": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "todo",
+                          "writing",
+                          "done",
+                          "failed"
+                        ]
+                      },
+                      "rowNumber": {
+                        "type": "integer",
+                        "minimum": 2
+                      },
+                      "error": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "index",
+                      "state"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "warnings": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "type": "string",
+                        "enum": [
+                          "possible_duplicate",
+                          "needs_review",
+                          "new_category",
+                          "no_candidate_row",
+                          "processing_error"
+                        ]
+                      },
+                      "message": {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      "opIndex": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "code"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "confidence": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "rulesVersion": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "modelId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "parsedEvent": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "card_purchase"
+                          ]
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "enum": [
+                            "wellsfargo",
+                            "bofa",
+                            "target"
+                          ]
+                        },
+                        "last4": {
+                          "type": "string",
+                          "pattern": "^\\d{4}$"
+                        },
+                        "amountCents": {
+                          "type": "integer"
+                        },
+                        "merchantRaw": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "date": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "issuer",
+                        "amountCents",
+                        "merchantRaw",
+                        "date"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "venmo_payment"
+                          ]
+                        },
+                        "direction": {
+                          "type": "string",
+                          "enum": [
+                            "paid",
+                            "received"
+                          ]
+                        },
+                        "counterpartyName": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "amountCents": {
+                          "type": "integer"
+                        },
+                        "note": {
+                          "type": "string"
+                        },
+                        "date": {
+                          "type": "string"
+                        },
+                        "envelope": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "direct"
+                                  ]
+                                },
+                                "to": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 3
+                                  }
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "to"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "forwarded"
+                                  ]
+                                },
+                                "by": {
+                                  "type": "string",
+                                  "minLength": 3
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "by"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "direction",
+                        "counterpartyName",
+                        "amountCents",
+                        "note",
+                        "date",
+                        "envelope"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "calcio_log"
+                          ]
+                        },
+                        "text": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "sentAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "sentDate": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "text",
+                        "sentAt",
+                        "sentDate"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updatedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "publishedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "publishError": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "status",
+                "version",
+                "sourceMessageIds",
+                "aiOperations",
+                "operations",
+                "opStatus",
+                "warnings",
+                "confidence",
+                "rulesVersion",
+                "modelId",
+                "createdAt",
+                "updatedAt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "SuggestionDetail": {
+        "type": "object",
+        "properties": {
+          "suggestion": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "purchase",
+                  "venmo_payment",
+                  "reimbursement",
+                  "calcio",
+                  "fallback"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "publishing",
+                  "published",
+                  "publish_failed",
+                  "rejected"
+                ]
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sourceMessageIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              },
+              "dedupeKey": {
+                "type": "string",
+                "minLength": 1
+              },
+              "aiOperations": {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "append"
+                              ]
+                            },
+                            "tabKey": {
+                              "type": "string",
+                              "enum": [
+                                "spending",
+                                "partner_spending"
+                              ]
+                            },
+                            "row": {
+                              "type": "object",
+                              "properties": {
+                                "date": {
+                                  "type": "string"
+                                },
+                                "description": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                },
+                                "category": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                },
+                                "method": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                },
+                                "priceCents": {
+                                  "type": "integer"
+                                },
+                                "period": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                }
+                              },
+                              "required": [
+                                "date",
+                                "description",
+                                "category",
+                                "method",
+                                "priceCents"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "tabKey",
+                            "row"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "append"
+                              ]
+                            },
+                            "tabKey": {
+                              "type": "string",
+                              "enum": [
+                                "calcio"
+                              ]
+                            },
+                            "row": {
+                              "type": "object",
+                              "properties": {
+                                "date": {
+                                  "type": "string"
+                                },
+                                "durationMinutes": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 1440
+                                },
+                                "location": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                },
+                                "priceCents": {
+                                  "type": "integer"
+                                },
+                                "notes": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                },
+                                "period": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                }
+                              },
+                              "required": [
+                                "date",
+                                "durationMinutes",
+                                "location",
+                                "priceCents",
+                                "notes"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "tabKey",
+                            "row"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "adjust"
+                          ]
+                        },
+                        "tabKey": {
+                          "type": "string",
+                          "enum": [
+                            "spending",
+                            "partner_spending"
+                          ]
+                        },
+                        "rowRef": {
+                          "type": "object",
+                          "properties": {
+                            "rowNumber": {
+                              "type": "integer",
+                              "minimum": 2
+                            },
+                            "expected": {
+                              "type": "object",
+                              "properties": {
+                                "date": {
+                                  "type": "string"
+                                },
+                                "description": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "priceCents": {
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "date",
+                                "description",
+                                "priceCents"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "rowNumber",
+                            "expected"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "deltaCents": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "tabKey",
+                        "deltaCents"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "operations": {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "append"
+                              ]
+                            },
+                            "tabKey": {
+                              "type": "string",
+                              "enum": [
+                                "spending",
+                                "partner_spending"
+                              ]
+                            },
+                            "row": {
+                              "type": "object",
+                              "properties": {
+                                "date": {
+                                  "type": "string"
+                                },
+                                "description": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                },
+                                "category": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                },
+                                "method": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                },
+                                "priceCents": {
+                                  "type": "integer"
+                                },
+                                "period": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                }
+                              },
+                              "required": [
+                                "date",
+                                "description",
+                                "category",
+                                "method",
+                                "priceCents"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "tabKey",
+                            "row"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "append"
+                              ]
+                            },
+                            "tabKey": {
+                              "type": "string",
+                              "enum": [
+                                "calcio"
+                              ]
+                            },
+                            "row": {
+                              "type": "object",
+                              "properties": {
+                                "date": {
+                                  "type": "string"
+                                },
+                                "durationMinutes": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 1440
+                                },
+                                "location": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                },
+                                "priceCents": {
+                                  "type": "integer"
+                                },
+                                "notes": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                },
+                                "period": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                }
+                              },
+                              "required": [
+                                "date",
+                                "durationMinutes",
+                                "location",
+                                "priceCents",
+                                "notes"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "tabKey",
+                            "row"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "adjust"
+                          ]
+                        },
+                        "tabKey": {
+                          "type": "string",
+                          "enum": [
+                            "spending",
+                            "partner_spending"
+                          ]
+                        },
+                        "rowRef": {
+                          "type": "object",
+                          "properties": {
+                            "rowNumber": {
+                              "type": "integer",
+                              "minimum": 2
+                            },
+                            "expected": {
+                              "type": "object",
+                              "properties": {
+                                "date": {
+                                  "type": "string"
+                                },
+                                "description": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "priceCents": {
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "date",
+                                "description",
+                                "priceCents"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "rowNumber",
+                            "expected"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "deltaCents": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "tabKey",
+                        "deltaCents"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "draft": {
+                "type": "object",
+                "properties": {
+                  "tabKey": {
+                    "type": "string",
+                    "enum": [
+                      "spending",
+                      "partner_spending"
+                    ]
+                  },
+                  "date": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "category": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "method": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "priceCents": {
+                    "type": "integer"
+                  },
+                  "period": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "description"
+                ],
+                "additionalProperties": false
+              },
+              "opStatus": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "index": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "todo",
+                        "writing",
+                        "done",
+                        "failed"
+                      ]
+                    },
+                    "rowNumber": {
+                      "type": "integer",
+                      "minimum": 2
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "index",
+                    "state"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "possible_duplicate",
+                        "needs_review",
+                        "new_category",
+                        "no_candidate_row",
+                        "processing_error"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "maxLength": 500
+                    },
+                    "opIndex": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "code"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "rulesVersion": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "modelId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "parsedEvent": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "card_purchase"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "enum": [
+                          "wellsfargo",
+                          "bofa",
+                          "target"
+                        ]
+                      },
+                      "last4": {
+                        "type": "string",
+                        "pattern": "^\\d{4}$"
+                      },
+                      "amountCents": {
+                        "type": "integer"
+                      },
+                      "merchantRaw": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "date": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "issuer",
+                      "amountCents",
+                      "merchantRaw",
+                      "date"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "venmo_payment"
+                        ]
+                      },
+                      "direction": {
+                        "type": "string",
+                        "enum": [
+                          "paid",
+                          "received"
+                        ]
+                      },
+                      "counterpartyName": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "amountCents": {
+                        "type": "integer"
+                      },
+                      "note": {
+                        "type": "string"
+                      },
+                      "date": {
+                        "type": "string"
+                      },
+                      "envelope": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "direct"
+                                ]
+                              },
+                              "to": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 3
+                                }
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "to"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "forwarded"
+                                ]
+                              },
+                              "by": {
+                                "type": "string",
+                                "minLength": 3
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "by"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "direction",
+                      "counterpartyName",
+                      "amountCents",
+                      "note",
+                      "date",
+                      "envelope"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "calcio_log"
+                        ]
+                      },
+                      "text": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "sentAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "sentDate": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "text",
+                      "sentAt",
+                      "sentDate"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "updatedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "publishedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "publishError": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "status",
+              "version",
+              "sourceMessageIds",
+              "aiOperations",
+              "operations",
+              "opStatus",
+              "warnings",
+              "confidence",
+              "rulesVersion",
+              "modelId",
+              "createdAt",
+              "updatedAt"
+            ],
+            "additionalProperties": false
+          },
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "messageId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "from": {
+                  "type": "string"
+                },
+                "subject": {
+                  "type": "string"
+                },
+                "internalDate": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "disposition": {
+                  "type": "string",
+                  "enum": [
+                    "suggested",
+                    "ignored",
+                    "unparsed"
+                  ]
+                },
+                "trashedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "dismissedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "messageId",
+                "from",
+                "subject",
+                "internalDate",
+                "disposition"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "missingMessageIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "interactions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "suggestionId": {
+                  "type": "string",
+                  "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+                },
+                "id": {
+                  "type": "string",
+                  "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "edit",
+                    "approve",
+                    "reject",
+                    "retry",
+                    "dismiss"
+                  ]
+                },
+                "userEmail": {
+                  "type": "string",
+                  "format": "email"
+                },
+                "before": {},
+                "after": {},
+                "note": {
+                  "type": "string",
+                  "maxLength": 2000
+                }
+              },
+              "required": [
+                "suggestionId",
+                "id",
+                "at",
+                "action",
+                "userEmail"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "suggestion",
+          "emails",
+          "missingMessageIds",
+          "interactions"
+        ],
+        "additionalProperties": false
+      },
+      "CandidatesResponse": {
+        "type": "object",
+        "properties": {
+          "adjusts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "opIndex": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "tabKey": {
+                  "type": "string",
+                  "enum": [
+                    "spending",
+                    "partner_spending"
+                  ]
+                },
+                "candidates": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "rowNumber": {
+                        "type": "integer",
+                        "minimum": 2
+                      },
+                      "row": {
+                        "type": "object",
+                        "properties": {
+                          "date": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "category": {
+                            "type": "string"
+                          },
+                          "method": {
+                            "type": "string"
+                          },
+                          "priceCents": {
+                            "type": "integer"
+                          },
+                          "period": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "date",
+                          "description",
+                          "category",
+                          "method",
+                          "priceCents"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "score": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "rowNumber",
+                      "row",
+                      "score"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "opIndex",
+                "tabKey",
+                "candidates"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "adjusts"
+        ],
+        "additionalProperties": false
+      },
+      "Suggestion": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "purchase",
+              "venmo_payment",
+              "reimbursement",
+              "calcio",
+              "fallback"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "publishing",
+              "published",
+              "publish_failed",
+              "rejected"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sourceMessageIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          },
+          "dedupeKey": {
+            "type": "string",
+            "minLength": 1
+          },
+          "aiOperations": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "append"
+                          ]
+                        },
+                        "tabKey": {
+                          "type": "string",
+                          "enum": [
+                            "spending",
+                            "partner_spending"
+                          ]
+                        },
+                        "row": {
+                          "type": "object",
+                          "properties": {
+                            "date": {
+                              "type": "string"
+                            },
+                            "description": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "category": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "method": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "priceCents": {
+                              "type": "integer"
+                            },
+                            "period": {
+                              "type": "string",
+                              "maxLength": 500
+                            }
+                          },
+                          "required": [
+                            "date",
+                            "description",
+                            "category",
+                            "method",
+                            "priceCents"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "tabKey",
+                        "row"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "append"
+                          ]
+                        },
+                        "tabKey": {
+                          "type": "string",
+                          "enum": [
+                            "calcio"
+                          ]
+                        },
+                        "row": {
+                          "type": "object",
+                          "properties": {
+                            "date": {
+                              "type": "string"
+                            },
+                            "durationMinutes": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 1440
+                            },
+                            "location": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "priceCents": {
+                              "type": "integer"
+                            },
+                            "notes": {
+                              "type": "string",
+                              "maxLength": 500
+                            },
+                            "period": {
+                              "type": "string",
+                              "maxLength": 500
+                            }
+                          },
+                          "required": [
+                            "date",
+                            "durationMinutes",
+                            "location",
+                            "priceCents",
+                            "notes"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "tabKey",
+                        "row"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "adjust"
+                      ]
+                    },
+                    "tabKey": {
+                      "type": "string",
+                      "enum": [
+                        "spending",
+                        "partner_spending"
+                      ]
+                    },
+                    "rowRef": {
+                      "type": "object",
+                      "properties": {
+                        "rowNumber": {
+                          "type": "integer",
+                          "minimum": 2
+                        },
+                        "expected": {
+                          "type": "object",
+                          "properties": {
+                            "date": {
+                              "type": "string"
+                            },
+                            "description": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "priceCents": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "date",
+                            "description",
+                            "priceCents"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "rowNumber",
+                        "expected"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "deltaCents": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "tabKey",
+                    "deltaCents"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "append"
+                          ]
+                        },
+                        "tabKey": {
+                          "type": "string",
+                          "enum": [
+                            "spending",
+                            "partner_spending"
+                          ]
+                        },
+                        "row": {
+                          "type": "object",
+                          "properties": {
+                            "date": {
+                              "type": "string"
+                            },
+                            "description": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "category": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "method": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "priceCents": {
+                              "type": "integer"
+                            },
+                            "period": {
+                              "type": "string",
+                              "maxLength": 500
+                            }
+                          },
+                          "required": [
+                            "date",
+                            "description",
+                            "category",
+                            "method",
+                            "priceCents"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "tabKey",
+                        "row"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "append"
+                          ]
+                        },
+                        "tabKey": {
+                          "type": "string",
+                          "enum": [
+                            "calcio"
+                          ]
+                        },
+                        "row": {
+                          "type": "object",
+                          "properties": {
+                            "date": {
+                              "type": "string"
+                            },
+                            "durationMinutes": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 1440
+                            },
+                            "location": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "priceCents": {
+                              "type": "integer"
+                            },
+                            "notes": {
+                              "type": "string",
+                              "maxLength": 500
+                            },
+                            "period": {
+                              "type": "string",
+                              "maxLength": 500
+                            }
+                          },
+                          "required": [
+                            "date",
+                            "durationMinutes",
+                            "location",
+                            "priceCents",
+                            "notes"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "tabKey",
+                        "row"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "adjust"
+                      ]
+                    },
+                    "tabKey": {
+                      "type": "string",
+                      "enum": [
+                        "spending",
+                        "partner_spending"
+                      ]
+                    },
+                    "rowRef": {
+                      "type": "object",
+                      "properties": {
+                        "rowNumber": {
+                          "type": "integer",
+                          "minimum": 2
+                        },
+                        "expected": {
+                          "type": "object",
+                          "properties": {
+                            "date": {
+                              "type": "string"
+                            },
+                            "description": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "priceCents": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "date",
+                            "description",
+                            "priceCents"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "rowNumber",
+                        "expected"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "deltaCents": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "tabKey",
+                    "deltaCents"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "draft": {
+            "type": "object",
+            "properties": {
+              "tabKey": {
+                "type": "string",
+                "enum": [
+                  "spending",
+                  "partner_spending"
+                ]
+              },
+              "date": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "category": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "method": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "priceCents": {
+                "type": "integer"
+              },
+              "period": {
+                "type": "string",
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "description"
+            ],
+            "additionalProperties": false
+          },
+          "opStatus": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "todo",
+                    "writing",
+                    "done",
+                    "failed"
+                  ]
+                },
+                "rowNumber": {
+                  "type": "integer",
+                  "minimum": 2
+                },
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "index",
+                "state"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "possible_duplicate",
+                    "needs_review",
+                    "new_category",
+                    "no_candidate_row",
+                    "processing_error"
+                  ]
+                },
+                "message": {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                "opIndex": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "code"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "rulesVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "modelId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parsedEvent": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "card_purchase"
+                    ]
+                  },
+                  "issuer": {
+                    "type": "string",
+                    "enum": [
+                      "wellsfargo",
+                      "bofa",
+                      "target"
+                    ]
+                  },
+                  "last4": {
+                    "type": "string",
+                    "pattern": "^\\d{4}$"
+                  },
+                  "amountCents": {
+                    "type": "integer"
+                  },
+                  "merchantRaw": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "date": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "issuer",
+                  "amountCents",
+                  "merchantRaw",
+                  "date"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "venmo_payment"
+                    ]
+                  },
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "paid",
+                      "received"
+                    ]
+                  },
+                  "counterpartyName": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "amountCents": {
+                    "type": "integer"
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "date": {
+                    "type": "string"
+                  },
+                  "envelope": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "direct"
+                            ]
+                          },
+                          "to": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 3
+                            }
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "to"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "forwarded"
+                            ]
+                          },
+                          "by": {
+                            "type": "string",
+                            "minLength": 3
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "by"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "type",
+                  "direction",
+                  "counterpartyName",
+                  "amountCents",
+                  "note",
+                  "date",
+                  "envelope"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "calcio_log"
+                    ]
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sentAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "sentDate": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "text",
+                  "sentAt",
+                  "sentDate"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "publishedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "publishError": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "version",
+          "sourceMessageIds",
+          "aiOperations",
+          "operations",
+          "opStatus",
+          "warnings",
+          "confidence",
+          "rulesVersion",
+          "modelId",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "EmailPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "messageId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "threadId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "subject": {
+                  "type": "string"
+                },
+                "internalDate": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "historyId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "blobKeyHtml": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "blobKeyText": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "blobKeyHeaders": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "parserId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "disposition": {
+                  "type": "string",
+                  "enum": [
+                    "suggested",
+                    "ignored",
+                    "unparsed"
+                  ]
+                },
+                "suggestionIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+                  }
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "trashedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "dismissedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "dismissedBy": {
+                  "type": "string",
+                  "format": "email"
+                },
+                "ingestedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "messageId",
+                "threadId",
+                "from",
+                "subject",
+                "internalDate",
+                "disposition",
+                "suggestionIds",
+                "version",
+                "ingestedAt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "EmailDetail": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "object",
+            "properties": {
+              "messageId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "threadId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string"
+              },
+              "internalDate": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "historyId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "blobKeyHtml": {
+                "type": "string",
+                "minLength": 1
+              },
+              "blobKeyText": {
+                "type": "string",
+                "minLength": 1
+              },
+              "blobKeyHeaders": {
+                "type": "string",
+                "minLength": 1
+              },
+              "parserId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "disposition": {
+                "type": "string",
+                "enum": [
+                  "suggested",
+                  "ignored",
+                  "unparsed"
+                ]
+              },
+              "suggestionIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+                }
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "trashedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "dismissedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "dismissedBy": {
+                "type": "string",
+                "format": "email"
+              },
+              "ingestedAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "messageId",
+              "threadId",
+              "from",
+              "subject",
+              "internalDate",
+              "disposition",
+              "suggestionIds",
+              "version",
+              "ingestedAt"
+            ],
+            "additionalProperties": false
+          },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "purchase",
+                    "venmo_payment",
+                    "reimbursement",
+                    "calcio",
+                    "fallback"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "publishing",
+                    "published",
+                    "publish_failed",
+                    "rejected"
+                  ]
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "sourceMessageIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1
+                },
+                "dedupeKey": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "aiOperations": {
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "append"
+                                ]
+                              },
+                              "tabKey": {
+                                "type": "string",
+                                "enum": [
+                                  "spending",
+                                  "partner_spending"
+                                ]
+                              },
+                              "row": {
+                                "type": "object",
+                                "properties": {
+                                  "date": {
+                                    "type": "string"
+                                  },
+                                  "description": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "category": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "method": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "priceCents": {
+                                    "type": "integer"
+                                  },
+                                  "period": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "date",
+                                  "description",
+                                  "category",
+                                  "method",
+                                  "priceCents"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "tabKey",
+                              "row"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "append"
+                                ]
+                              },
+                              "tabKey": {
+                                "type": "string",
+                                "enum": [
+                                  "calcio"
+                                ]
+                              },
+                              "row": {
+                                "type": "object",
+                                "properties": {
+                                  "date": {
+                                    "type": "string"
+                                  },
+                                  "durationMinutes": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 1440
+                                  },
+                                  "location": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "priceCents": {
+                                    "type": "integer"
+                                  },
+                                  "notes": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  },
+                                  "period": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "date",
+                                  "durationMinutes",
+                                  "location",
+                                  "priceCents",
+                                  "notes"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "tabKey",
+                              "row"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "adjust"
+                            ]
+                          },
+                          "tabKey": {
+                            "type": "string",
+                            "enum": [
+                              "spending",
+                              "partner_spending"
+                            ]
+                          },
+                          "rowRef": {
+                            "type": "object",
+                            "properties": {
+                              "rowNumber": {
+                                "type": "integer",
+                                "minimum": 2
+                              },
+                              "expected": {
+                                "type": "object",
+                                "properties": {
+                                  "date": {
+                                    "type": "string"
+                                  },
+                                  "description": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "priceCents": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "date",
+                                  "description",
+                                  "priceCents"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "rowNumber",
+                              "expected"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "deltaCents": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "tabKey",
+                          "deltaCents"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "operations": {
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "append"
+                                ]
+                              },
+                              "tabKey": {
+                                "type": "string",
+                                "enum": [
+                                  "spending",
+                                  "partner_spending"
+                                ]
+                              },
+                              "row": {
+                                "type": "object",
+                                "properties": {
+                                  "date": {
+                                    "type": "string"
+                                  },
+                                  "description": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "category": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "method": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "priceCents": {
+                                    "type": "integer"
+                                  },
+                                  "period": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "date",
+                                  "description",
+                                  "category",
+                                  "method",
+                                  "priceCents"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "tabKey",
+                              "row"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "append"
+                                ]
+                              },
+                              "tabKey": {
+                                "type": "string",
+                                "enum": [
+                                  "calcio"
+                                ]
+                              },
+                              "row": {
+                                "type": "object",
+                                "properties": {
+                                  "date": {
+                                    "type": "string"
+                                  },
+                                  "durationMinutes": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 1440
+                                  },
+                                  "location": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "priceCents": {
+                                    "type": "integer"
+                                  },
+                                  "notes": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  },
+                                  "period": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "date",
+                                  "durationMinutes",
+                                  "location",
+                                  "priceCents",
+                                  "notes"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "tabKey",
+                              "row"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "adjust"
+                            ]
+                          },
+                          "tabKey": {
+                            "type": "string",
+                            "enum": [
+                              "spending",
+                              "partner_spending"
+                            ]
+                          },
+                          "rowRef": {
+                            "type": "object",
+                            "properties": {
+                              "rowNumber": {
+                                "type": "integer",
+                                "minimum": 2
+                              },
+                              "expected": {
+                                "type": "object",
+                                "properties": {
+                                  "date": {
+                                    "type": "string"
+                                  },
+                                  "description": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "priceCents": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "date",
+                                  "description",
+                                  "priceCents"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "rowNumber",
+                              "expected"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "deltaCents": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "tabKey",
+                          "deltaCents"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "draft": {
+                  "type": "object",
+                  "properties": {
+                    "tabKey": {
+                      "type": "string",
+                      "enum": [
+                        "spending",
+                        "partner_spending"
+                      ]
+                    },
+                    "date": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "category": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "method": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "priceCents": {
+                      "type": "integer"
+                    },
+                    "period": {
+                      "type": "string",
+                      "maxLength": 500
+                    }
+                  },
+                  "required": [
+                    "description"
+                  ],
+                  "additionalProperties": false
+                },
+                "opStatus": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "index": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "todo",
+                          "writing",
+                          "done",
+                          "failed"
+                        ]
+                      },
+                      "rowNumber": {
+                        "type": "integer",
+                        "minimum": 2
+                      },
+                      "error": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "index",
+                      "state"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "warnings": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "type": "string",
+                        "enum": [
+                          "possible_duplicate",
+                          "needs_review",
+                          "new_category",
+                          "no_candidate_row",
+                          "processing_error"
+                        ]
+                      },
+                      "message": {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      "opIndex": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "code"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "confidence": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "rulesVersion": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "modelId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "parsedEvent": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "card_purchase"
+                          ]
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "enum": [
+                            "wellsfargo",
+                            "bofa",
+                            "target"
+                          ]
+                        },
+                        "last4": {
+                          "type": "string",
+                          "pattern": "^\\d{4}$"
+                        },
+                        "amountCents": {
+                          "type": "integer"
+                        },
+                        "merchantRaw": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "date": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "issuer",
+                        "amountCents",
+                        "merchantRaw",
+                        "date"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "venmo_payment"
+                          ]
+                        },
+                        "direction": {
+                          "type": "string",
+                          "enum": [
+                            "paid",
+                            "received"
+                          ]
+                        },
+                        "counterpartyName": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "amountCents": {
+                          "type": "integer"
+                        },
+                        "note": {
+                          "type": "string"
+                        },
+                        "date": {
+                          "type": "string"
+                        },
+                        "envelope": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "direct"
+                                  ]
+                                },
+                                "to": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 3
+                                  }
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "to"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "forwarded"
+                                  ]
+                                },
+                                "by": {
+                                  "type": "string",
+                                  "minLength": 3
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "by"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "direction",
+                        "counterpartyName",
+                        "amountCents",
+                        "note",
+                        "date",
+                        "envelope"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "calcio_log"
+                          ]
+                        },
+                        "text": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "sentAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "sentDate": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "text",
+                        "sentAt",
+                        "sentDate"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updatedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "publishedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "publishError": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "status",
+                "version",
+                "sourceMessageIds",
+                "aiOperations",
+                "operations",
+                "opStatus",
+                "warnings",
+                "confidence",
+                "rulesVersion",
+                "modelId",
+                "createdAt",
+                "updatedAt"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "email",
+          "suggestions"
+        ],
+        "additionalProperties": false
+      },
+      "RawEmail": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "html",
+              "text",
+              "headers"
+            ]
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "content"
+        ],
+        "additionalProperties": false
+      },
+      "SourceEmail": {
+        "type": "object",
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "threadId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "internalDate": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "historyId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "blobKeyHtml": {
+            "type": "string",
+            "minLength": 1
+          },
+          "blobKeyText": {
+            "type": "string",
+            "minLength": 1
+          },
+          "blobKeyHeaders": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parserId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "disposition": {
+            "type": "string",
+            "enum": [
+              "suggested",
+              "ignored",
+              "unparsed"
+            ]
+          },
+          "suggestionIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "trashedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "dismissedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "dismissedBy": {
+            "type": "string",
+            "format": "email"
+          },
+          "ingestedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "messageId",
+          "threadId",
+          "from",
+          "subject",
+          "internalDate",
+          "disposition",
+          "suggestionIds",
+          "version",
+          "ingestedAt"
+        ],
+        "additionalProperties": false
+      },
+      "SyncStarted": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+          }
+        },
+        "required": [
+          "runId"
+        ],
+        "additionalProperties": false
+      },
+      "SyncStatus": {
+        "type": "object",
+        "properties": {
+          "initialized": {
+            "type": "boolean"
+          },
+          "lastRunAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastSuccessAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastError": {
+            "type": "string"
+          },
+          "lastRequestedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pendingCount": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "initialized",
+          "pendingCount"
+        ],
+        "additionalProperties": false
+      },
+      "TabsMeta": {
+        "type": "object",
+        "properties": {
+          "tabs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "tabKey": {
+                  "type": "string",
+                  "enum": [
+                    "spending",
+                    "partner_spending",
+                    "calcio"
+                  ]
+                },
+                "headers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "dateFormat": {
+                  "type": "string"
+                },
+                "categories": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "methods": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "tabKey",
+                "headers",
+                "dateFormat",
+                "categories",
+                "methods"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "tabs"
+        ],
+        "additionalProperties": false
+      },
+      "RulesResponse": {
+        "type": "object",
+        "properties": {
+          "rules": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "ruleset": {
+                "type": "string",
+                "enum": [
+                  "default"
+                ]
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "text": {
+                "type": "string"
+              },
+              "createdBy": {
+                "type": "string",
+                "minLength": 1
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "active": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "ruleset",
+              "version",
+              "text",
+              "createdBy",
+              "createdAt",
+              "active"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "rules"
+        ],
+        "additionalProperties": false
+      },
+      "ParsingRules": {
+        "type": "object",
+        "properties": {
+          "ruleset": {
+            "type": "string",
+            "enum": [
+              "default"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "text": {
+            "type": "string"
+          },
+          "createdBy": {
+            "type": "string",
+            "minLength": 1
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "active": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ruleset",
+          "version",
+          "text",
+          "createdBy",
+          "createdAt",
+          "active"
         ],
         "additionalProperties": false
       }
@@ -287,6 +4007,1989 @@
           },
           "403": {
             "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/suggestions": {
+      "get": {
+        "tags": [
+          "suggestions"
+        ],
+        "summary": "List suggestions",
+        "description": "By status (default `pending`), newest `createdAt` first. Pass `cursor` back for the next page.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "publishing",
+                "published",
+                "publish_failed",
+                "rejected"
+              ],
+              "default": "pending"
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of suggestions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (`validation_failed`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/suggestions/{id}": {
+      "get": {
+        "tags": [
+          "suggestions"
+        ],
+        "summary": "A suggestion with its source emails and history",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The suggestion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such suggestion or email (`not_found`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "suggestions"
+        ],
+        "summary": "Edit a pending suggestion’s operations",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "operations": {
+                    "type": "array",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "append"
+                                  ]
+                                },
+                                "tabKey": {
+                                  "type": "string",
+                                  "enum": [
+                                    "spending",
+                                    "partner_spending"
+                                  ]
+                                },
+                                "row": {
+                                  "type": "object",
+                                  "properties": {
+                                    "date": {
+                                      "type": "string"
+                                    },
+                                    "description": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 500
+                                    },
+                                    "category": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 500
+                                    },
+                                    "method": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 500
+                                    },
+                                    "priceCents": {
+                                      "type": "integer"
+                                    },
+                                    "period": {
+                                      "type": "string",
+                                      "maxLength": 500
+                                    }
+                                  },
+                                  "required": [
+                                    "date",
+                                    "description",
+                                    "category",
+                                    "method",
+                                    "priceCents"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "tabKey",
+                                "row"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "append"
+                                  ]
+                                },
+                                "tabKey": {
+                                  "type": "string",
+                                  "enum": [
+                                    "calcio"
+                                  ]
+                                },
+                                "row": {
+                                  "type": "object",
+                                  "properties": {
+                                    "date": {
+                                      "type": "string"
+                                    },
+                                    "durationMinutes": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1440
+                                    },
+                                    "location": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 500
+                                    },
+                                    "priceCents": {
+                                      "type": "integer"
+                                    },
+                                    "notes": {
+                                      "type": "string",
+                                      "maxLength": 500
+                                    },
+                                    "period": {
+                                      "type": "string",
+                                      "maxLength": 500
+                                    }
+                                  },
+                                  "required": [
+                                    "date",
+                                    "durationMinutes",
+                                    "location",
+                                    "priceCents",
+                                    "notes"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "tabKey",
+                                "row"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "adjust"
+                              ]
+                            },
+                            "tabKey": {
+                              "type": "string",
+                              "enum": [
+                                "spending",
+                                "partner_spending"
+                              ]
+                            },
+                            "rowRef": {
+                              "type": "object",
+                              "properties": {
+                                "rowNumber": {
+                                  "type": "integer",
+                                  "minimum": 2
+                                },
+                                "expected": {
+                                  "type": "object",
+                                  "properties": {
+                                    "date": {
+                                      "type": "string"
+                                    },
+                                    "description": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "priceCents": {
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "date",
+                                    "description",
+                                    "priceCents"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "rowNumber",
+                                "expected"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "deltaCents": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "tabKey",
+                            "deltaCents"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "version",
+                  "operations"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated suggestion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestion"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (`validation_failed`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such suggestion or email (`not_found`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/suggestions/{id}/candidates": {
+      "get": {
+        "tags": [
+          "suggestions"
+        ],
+        "summary": "Reimbursement candidate rows",
+        "description": "For each adjust: the best rows of its tab (last 200 rows, 21-day window), computed live.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidates per adjust",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidatesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such suggestion or email (`not_found`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/suggestions/{id}/pick-row": {
+      "post": {
+        "tags": [
+          "suggestions"
+        ],
+        "summary": "Point an adjust at a sheet row",
+        "description": "The server reads the row and stores its snapshot; for a self↔partner reimbursement the payer’s row takes the original’s date, description, category and period. Allowed on `pending`, and on `publish_failed` (after `row_moved`) for an adjust not yet written.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "opIndex": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "rowNumber": {
+                    "type": "integer",
+                    "minimum": 2
+                  }
+                },
+                "required": [
+                  "version",
+                  "opIndex",
+                  "rowNumber"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated suggestion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestion"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (`validation_failed`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such suggestion or email (`not_found`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/suggestions/{id}/approve": {
+      "post": {
+        "tags": [
+          "suggestions"
+        ],
+        "summary": "Approve and publish",
+        "description": "Optionally with edited `operations` (or a completed fallback draft). Publishes inside the request and answers with the suggestion `published` or `publish_failed` (`publishError` says why). `409 sheet_busy` changes nothing.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "operations": {
+                    "type": "array",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "append"
+                                  ]
+                                },
+                                "tabKey": {
+                                  "type": "string",
+                                  "enum": [
+                                    "spending",
+                                    "partner_spending"
+                                  ]
+                                },
+                                "row": {
+                                  "type": "object",
+                                  "properties": {
+                                    "date": {
+                                      "type": "string"
+                                    },
+                                    "description": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 500
+                                    },
+                                    "category": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 500
+                                    },
+                                    "method": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 500
+                                    },
+                                    "priceCents": {
+                                      "type": "integer"
+                                    },
+                                    "period": {
+                                      "type": "string",
+                                      "maxLength": 500
+                                    }
+                                  },
+                                  "required": [
+                                    "date",
+                                    "description",
+                                    "category",
+                                    "method",
+                                    "priceCents"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "tabKey",
+                                "row"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "append"
+                                  ]
+                                },
+                                "tabKey": {
+                                  "type": "string",
+                                  "enum": [
+                                    "calcio"
+                                  ]
+                                },
+                                "row": {
+                                  "type": "object",
+                                  "properties": {
+                                    "date": {
+                                      "type": "string"
+                                    },
+                                    "durationMinutes": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1440
+                                    },
+                                    "location": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 500
+                                    },
+                                    "priceCents": {
+                                      "type": "integer"
+                                    },
+                                    "notes": {
+                                      "type": "string",
+                                      "maxLength": 500
+                                    },
+                                    "period": {
+                                      "type": "string",
+                                      "maxLength": 500
+                                    }
+                                  },
+                                  "required": [
+                                    "date",
+                                    "durationMinutes",
+                                    "location",
+                                    "priceCents",
+                                    "notes"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "tabKey",
+                                "row"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "adjust"
+                              ]
+                            },
+                            "tabKey": {
+                              "type": "string",
+                              "enum": [
+                                "spending",
+                                "partner_spending"
+                              ]
+                            },
+                            "rowRef": {
+                              "type": "object",
+                              "properties": {
+                                "rowNumber": {
+                                  "type": "integer",
+                                  "minimum": 2
+                                },
+                                "expected": {
+                                  "type": "object",
+                                  "properties": {
+                                    "date": {
+                                      "type": "string"
+                                    },
+                                    "description": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "priceCents": {
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "date",
+                                    "description",
+                                    "priceCents"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "rowNumber",
+                                "expected"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "deltaCents": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "tabKey",
+                            "deltaCents"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The suggestion after publishing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestion"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (`validation_failed`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such suggestion or email (`not_found`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/suggestions/{id}/reject": {
+      "post": {
+        "tags": [
+          "suggestions"
+        ],
+        "summary": "Reject",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 2000
+                  }
+                },
+                "required": [
+                  "version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The rejected suggestion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestion"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (`validation_failed`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such suggestion or email (`not_found`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/suggestions/{id}/retry": {
+      "post": {
+        "tags": [
+          "suggestions"
+        ],
+        "summary": "Retry publishing",
+        "description": "For `publish_failed`, or `publishing` left by a crash once its 2-minute lock has expired.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The suggestion after publishing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestion"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (`validation_failed`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such suggestion or email (`not_found`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/emails": {
+      "get": {
+        "tags": [
+          "emails"
+        ],
+        "summary": "List emails by disposition",
+        "description": "Default `unparsed` (\"Needs attention\"), newest first.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "suggested",
+                "ignored",
+                "unparsed"
+              ],
+              "default": "unparsed"
+            },
+            "required": false,
+            "name": "disposition",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of emails",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (`validation_failed`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/emails/{messageId}": {
+      "get": {
+        "tags": [
+          "emails"
+        ],
+        "summary": "An email with its suggestions",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "required": true,
+            "name": "messageId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such suggestion or email (`not_found`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/emails/{messageId}/raw": {
+      "get": {
+        "tags": [
+          "emails"
+        ],
+        "summary": "Raw content of an email",
+        "description": "`html`, `text` or `headers` (JSON text), as a JSON string. Never served as `text/html`: the web app renders HTML in a sandboxed iframe via `srcdoc` (DESIGN §13).",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "required": true,
+            "name": "messageId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "html",
+                "text",
+                "headers"
+              ],
+              "default": "text"
+            },
+            "required": false,
+            "name": "format",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RawEmail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (`validation_failed`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such suggestion or email (`not_found`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/emails/{messageId}/dismiss": {
+      "post": {
+        "tags": [
+          "emails"
+        ],
+        "summary": "Dismiss an unparsed or ignored email",
+        "description": "Trashes it (with `GMAIL_TRASH_ENABLED=false` only logs it) and marks it dismissed.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "required": true,
+            "name": "messageId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The dismissed email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceEmail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (`validation_failed`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such suggestion or email (`not_found`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sync": {
+      "post": {
+        "tags": [
+          "sync"
+        ],
+        "summary": "Sync now",
+        "description": "Starts a run in the background → `202 {runId}`. Refused with `429 rate_limited` (`Retry-After`, `details.retryAfterSeconds`) within 5 minutes of the last run or request; `409 invalid_state` before `pnpm sync:init`.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too soon after the last run (`rate_limited`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sync/status": {
+      "get": {
+        "tags": [
+          "sync"
+        ],
+        "summary": "Last run, last success, last error, pending count",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sync status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/meta/tabs": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "summary": "Tab schemas with category and method vocabularies",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tabs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TabsMeta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rules": {
+      "get": {
+        "tags": [
+          "rules"
+        ],
+        "summary": "The active parsing rules",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The active version, or `null`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "rules"
+        ],
+        "summary": "Save a new rules version",
+        "description": "Permission: `admin`. The new version becomes the only active one.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The new version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParsingRules"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (`validation_failed`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
             "content": {
               "application/json": {
                 "schema": {

@@ -1,0 +1,407 @@
+import type { Operation, ParsedEvent, Suggestion } from '@budget-helper/contracts';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { emailBlobKeys } from './blob-keys.js';
+import { ReviewService, SYNC_COOLDOWN_MS } from './review-service.js';
+import { ServiceError } from './service-error.js';
+import { USER, appendOp, email, sid, spendingRow, suggestion, T0 } from './testing/builders.js';
+import {
+  CapturingLogger,
+  FakeBlobs,
+  FakeClock,
+  FakeEmails,
+  FakeInteractions,
+  FakeMail,
+  FakeMeta,
+  FakeRulesRepo,
+  FakeSheetBook,
+  FakeSuggestions,
+  FakeSyncTrigger,
+  testIds,
+} from './testing/fakes.js';
+
+let clock: FakeClock;
+let suggestions: FakeSuggestions;
+let emails: FakeEmails;
+let interactions: FakeInteractions;
+let rules: FakeRulesRepo;
+let meta: FakeMeta;
+let blobs: FakeBlobs;
+let sheets: FakeSheetBook;
+let mail: FakeMail;
+let trigger: FakeSyncTrigger;
+let logger: CapturingLogger;
+
+const service = () =>
+  new ReviewService(
+    {
+      suggestions,
+      emails,
+      interactions,
+      rules,
+      meta,
+      blobs,
+      sheets,
+      mail,
+      syncTrigger: trigger,
+      clock,
+      logger,
+      newId: testIds('01JRVW'),
+    },
+    {
+      partnerNames: ['Partner Name'],
+      cardRoutes: {
+        'wellsfargo:1111': { tab: 'spending', method: 'Autograph Card' },
+        'bofa:*': { tab: 'partner_spending', method: 'Credit Card' },
+      },
+    },
+  );
+
+beforeEach(() => {
+  clock = new FakeClock(Date.parse(T0));
+  suggestions = new FakeSuggestions();
+  emails = new FakeEmails();
+  interactions = new FakeInteractions();
+  rules = new FakeRulesRepo();
+  meta = new FakeMeta();
+  blobs = new FakeBlobs();
+  sheets = new FakeSheetBook();
+  mail = new FakeMail();
+  trigger = new FakeSyncTrigger();
+  logger = new CapturingLogger();
+});
+
+const codeOf = async (p: Promise<unknown>) => {
+  try {
+    await p;
+    return 'resolved';
+  } catch (e) {
+    return e instanceof ServiceError ? e.code : String(e);
+  }
+};
+
+const venmo: ParsedEvent = {
+  type: 'venmo_payment',
+  direction: 'received',
+  counterpartyName: 'Partner Name',
+  amountCents: 3645,
+  note: 'pizza dinner',
+  date: '2026-11-20',
+  envelope: { kind: 'forwarded', by: 'you@example.com' },
+};
+
+/** Partner paid the owner back: adjust the owner's row and append the partner's provisional row. */
+const reimbursement = (n: number): Suggestion => {
+  const operations: Operation[] = [
+    { type: 'adjust', tabKey: 'spending', deltaCents: -3645 },
+    appendOp(
+      { description: 'pizza dinner', category: 'Uncategorized', method: 'Venmo', priceCents: 3645 },
+      'partner_spending',
+    ),
+  ];
+  return suggestion(n, { kind: 'reimbursement', operations, aiOperations: operations, parsedEvent: venmo });
+};
+
+describe('edit', () => {
+  it('replaces the operations of a pending suggestion and records before/after', async () => {
+    await suggestions.create(suggestion(1));
+    const ops = [appendOp({ description: 'Lunch' })];
+    const out = await service().edit(sid(1), 0, ops, USER);
+    expect(out.operations).toEqual(ops);
+    expect(out.version).toBe(1);
+    expect(interactions.items[0]).toMatchObject({ action: 'edit', userEmail: USER.email });
+  });
+
+  it('a stale version → version_conflict; a rejected suggestion → invalid_state', async () => {
+    await suggestions.create(suggestion(1));
+    await service().edit(sid(1), 0, [appendOp({ description: 'A' })], USER);
+    expect(await codeOf(service().edit(sid(1), 0, [appendOp({ description: 'B' })], USER))).toBe('version_conflict');
+    expect((await suggestions.get(sid(1)))?.operations[0]).toMatchObject({ row: { description: 'A' } });
+    await suggestions.create(suggestion(2, { status: 'rejected' }));
+    expect(await codeOf(service().edit(sid(2), 0, [], USER))).toBe('invalid_state');
+  });
+
+  it('a concurrent write between read and update → version_conflict', async () => {
+    await suggestions.create(suggestion(1));
+    suggestions.beforeUpdate = () => {
+      suggestions.beforeUpdate = undefined;
+      suggestions.setStatus(sid(1), 'pending'); // someone else's edit bumps the version
+      return undefined;
+    };
+    expect(await codeOf(service().edit(sid(1), 0, [appendOp()], USER))).toBe('version_conflict');
+  });
+});
+
+describe('reject', () => {
+  it('rejects with a note and trashes the email once everything is resolved', async () => {
+    mail.trashEnabled = true;
+    await suggestions.create(suggestion(1));
+    await emails.create(email('m1', { suggestionIds: [sid(1)] }));
+    const out = await service().reject(sid(1), 0, USER, 'did it by hand');
+    expect(out.status).toBe('rejected');
+    expect(interactions.items[0]).toMatchObject({ action: 'reject', note: 'did it by hand' });
+    expect(mail.trashed).toEqual(['m1']);
+  });
+
+  it('only pending and publish_failed can be rejected; a stale version is refused', async () => {
+    await suggestions.create(suggestion(1, { status: 'published' }));
+    expect(await codeOf(service().reject(sid(1), 0, USER))).toBe('invalid_state');
+    await suggestions.create(suggestion(2, { status: 'publish_failed' }));
+    expect((await service().reject(sid(2), 0, USER)).status).toBe('rejected');
+    await suggestions.create(suggestion(3));
+    expect(await codeOf(service().reject(sid(3), 1, USER))).toBe('version_conflict');
+  });
+
+  it('a missing source email does not fail the reject', async () => {
+    await suggestions.create(suggestion(1));
+    expect((await service().reject(sid(1), 0, USER)).status).toBe('rejected');
+  });
+});
+
+describe('candidates and pick-row', () => {
+  beforeEach(() => {
+    sheets.type('spending', 2, spendingRow({ date: '2026-11-19', description: 'Groceries', priceCents: 5000 }));
+    sheets.type(
+      'spending',
+      3,
+      spendingRow({ date: '2026-11-14', description: 'Pizza dinner', priceCents: 7289, period: 'Nov' }),
+    );
+    sheets.type('spending', 4, spendingRow({ date: '2026-09-01', description: 'Old pizza', priceCents: 7289 }));
+  });
+
+  it('ranks the tab’s rows for each adjust: the split pizza dinner first, out-of-window rows left out', async () => {
+    await suggestions.create(reimbursement(1));
+    const [first, ...rest] = await service().candidates(sid(1));
+    expect(rest).toEqual([]);
+    expect(first?.opIndex).toBe(0);
+    expect(first?.tabKey).toBe('spending');
+    expect(first?.candidates.map((c) => c.rowNumber)).toEqual([3, 2]);
+  });
+
+  it('pick-row snapshots the sheet row and copies it into the partner’s provisional append', async () => {
+    await suggestions.create(reimbursement(1));
+    const out = await service().pickRow(sid(1), 0, 0, 3, USER);
+    expect(out.operations[0]).toEqual({
+      type: 'adjust',
+      tabKey: 'spending',
+      deltaCents: -3645,
+      rowRef: { rowNumber: 3, expected: { date: '2026-11-14', description: 'Pizza dinner', priceCents: 7289 } },
+    });
+    expect(out.operations[1]).toMatchObject({
+      tabKey: 'partner_spending',
+      row: {
+        date: '2026-11-14',
+        description: 'Pizza dinner',
+        category: 'Food',
+        method: 'Venmo',
+        priceCents: 3645,
+        period: 'Nov',
+      },
+    });
+    expect(interactions.items[0]).toMatchObject({ action: 'edit', note: 'picked row 3 for operation 0' });
+  });
+
+  it('an edit can’t set an adjust’s row: the picked one is kept (D2)', async () => {
+    await suggestions.create(reimbursement(1));
+    const picked = await service().pickRow(sid(1), 0, 0, 3, USER);
+    const forged = {
+      ...picked.operations[0],
+      rowRef: { rowNumber: 2, expected: { date: '2026-11-19', description: 'Groceries', priceCents: 5000 } },
+    } as Operation;
+    const out = await service().edit(sid(1), 1, [forged, picked.operations[1] as Operation], USER);
+    expect(out.operations[0]).toEqual(picked.operations[0]);
+  });
+
+  it('pick-row refuses a done adjust, and a row cheaper than the reimbursement', async () => {
+    await suggestions.create({
+      ...reimbursement(1),
+      status: 'publish_failed',
+      opStatus: [{ index: 0, state: 'done', rowNumber: 3 }],
+    });
+    expect(await codeOf(service().pickRow(sid(1), 0, 0, 3, USER))).toBe('validation_failed');
+    sheets.type('spending', 5, spendingRow({ date: '2026-11-18', description: 'Coffee', priceCents: 400 }));
+    await suggestions.create(reimbursement(2));
+    const e = await service()
+      .pickRow(sid(2), 0, 0, 5, USER)
+      .catch((err: unknown) => err);
+    expect((e as ServiceError).details).toEqual({ code: 'adjust_below_zero' });
+  });
+
+  it('candidates: an adjust without a Venmo event gets an empty list', async () => {
+    await suggestions.create({ ...reimbursement(1), parsedEvent: undefined });
+    expect(await service().candidates(sid(1))).toEqual([{ opIndex: 0, tabKey: 'spending', candidates: [] }]);
+  });
+
+  it('pick-row refuses an empty row, a non-adjust and a stale version', async () => {
+    await suggestions.create(reimbursement(1));
+    expect(await codeOf(service().pickRow(sid(1), 0, 0, 40, USER))).toBe('validation_failed');
+    expect(await codeOf(service().pickRow(sid(1), 0, 1, 3, USER))).toBe('validation_failed');
+    expect(await codeOf(service().pickRow(sid(1), 5, 0, 3, USER))).toBe('version_conflict');
+  });
+
+  it('after row_moved (publish_failed) a new row can be picked; operations already done are kept', async () => {
+    const s = reimbursement(1);
+    await suggestions.create({
+      ...s,
+      status: 'publish_failed',
+      opStatus: [
+        { index: 0, state: 'failed', error: 'row_moved' },
+        { index: 1, state: 'done', rowNumber: 9 },
+      ],
+    });
+    const out = await service().pickRow(sid(1), 0, 0, 3, USER);
+    expect(out.operations[0]).toMatchObject({ rowRef: { rowNumber: 3 } });
+    expect(out.operations[1]).toEqual(s.operations[1]);
+  });
+
+  it('refuses to re-pick an adjust that stopped mid-write (retry it instead), and keeps a `writing` append as is', async () => {
+    const s = reimbursement(1);
+    await suggestions.create({
+      ...s,
+      status: 'publish_failed',
+      opStatus: [{ index: 0, state: 'writing', rowNumber: 3 }],
+    });
+    expect(await codeOf(service().pickRow(sid(1), 0, 0, 3, USER))).toBe('validation_failed');
+
+    await suggestions.create({
+      ...reimbursement(2),
+      status: 'publish_failed',
+      opStatus: [
+        { index: 0, state: 'failed', error: 'row_moved' },
+        { index: 1, state: 'writing', rowNumber: 7 },
+      ],
+    });
+    const out = await service().pickRow(sid(2), 0, 0, 3, USER);
+    expect(out.operations[1]).toEqual(reimbursement(2).operations[1]);
+  });
+});
+
+describe('emails', () => {
+  it('raw parts come from the blob store; a part that isn’t stored is not_found', async () => {
+    const keys = emailBlobKeys('m1');
+    await emails.create(email('m1', { blobKeyText: keys.text, disposition: 'unparsed' }));
+    await blobs.put(keys.text, 'hello');
+    // app-services has no DOM/Node types (no TextDecoder): compare the bytes.
+    expect(Array.from(await service().rawEmail('m1', 'text'))).toEqual([104, 101, 108, 108, 111]); // "hello"
+    expect(await codeOf(service().rawEmail('m1', 'html'))).toBe('not_found');
+    expect(await codeOf(service().rawEmail('nope', 'text'))).toBe('not_found');
+  });
+
+  it('refuses a stored blob key that isn’t the email’s own', async () => {
+    await emails.create(email('m1', { blobKeyText: 'emails/other/body.txt' }));
+    await blobs.put('emails/other/body.txt', 'x');
+    expect(await codeOf(service().rawEmail('m1', 'text'))).toBe('not_found');
+  });
+
+  it('dismiss: trash disabled → logged as would-trash, marked dismissed by the user', async () => {
+    await emails.create(email('m1', { disposition: 'unparsed' }));
+    const out = await service().dismiss('m1', 0, USER);
+    expect(out).toMatchObject({ dismissedAt: T0, dismissedBy: USER.email, version: 1 });
+    expect(out.trashedAt).toBeUndefined();
+    expect(logger.lines.some((l) => l.event === 'email.would_trash')).toBe(true);
+  });
+
+  it('dismiss: trash enabled → trashed; suggested emails, a second dismiss and stale versions are refused', async () => {
+    mail.trashEnabled = true;
+    await emails.create(email('m1', { disposition: 'ignored' }));
+    expect((await service().dismiss('m1', 0, USER)).trashedAt).toBe(T0);
+    expect(mail.trashed).toEqual(['m1']);
+    expect(await codeOf(service().dismiss('m1', 1, USER))).toBe('invalid_state');
+    await emails.create(email('m2'));
+    expect(await codeOf(service().dismiss('m2', 0, USER))).toBe('invalid_state');
+    await emails.create(email('m3', { disposition: 'unparsed' }));
+    expect(await codeOf(service().dismiss('m3', 2, USER))).toBe('version_conflict');
+  });
+
+  it('view: an email with its suggestions; a suggestion with missing source emails lists them', async () => {
+    await suggestions.create(suggestion(1, { sourceMessageIds: ['m1', 'gone'] }));
+    await emails.create(email('m1', { suggestionIds: [sid(1)] }));
+    expect((await service().viewEmail('m1')).suggestions.map((s) => s.id)).toEqual([sid(1)]);
+    const view = await service().viewSuggestion(sid(1));
+    expect(view.emails.map((e) => e.messageId)).toEqual(['m1']);
+    expect(view.missingMessageIds).toEqual(['gone']);
+  });
+});
+
+describe('sync now', () => {
+  beforeEach(() => {
+    meta.cursor = { historyId: '5' };
+  });
+
+  it('starts a run and records the request', async () => {
+    const runId = await service().requestSync();
+    expect(trigger.started).toEqual([runId]);
+    expect(meta.syncRequest).toEqual({ requestedAt: T0, runId });
+  });
+
+  it('is refused within 5 minutes of the last request or run start, with the seconds to wait', async () => {
+    await service().requestSync();
+    clock.advance(60_000);
+    const e = await service()
+      .requestSync()
+      .catch((err: unknown) => err);
+    expect(e).toBeInstanceOf(ServiceError);
+    expect((e as ServiceError).code).toBe('rate_limited');
+    expect((e as ServiceError).details).toEqual({ retryAfterSeconds: 240 });
+
+    clock.advance(SYNC_COOLDOWN_MS);
+    meta.cursor = { historyId: '5', lastRunAt: new Date(clock.ms - 120_000).toISOString() };
+    expect(await codeOf(service().requestSync())).toBe('rate_limited');
+    clock.advance(180_000);
+    expect(await codeOf(service().requestSync())).toBe('resolved');
+    expect(trigger.started).toHaveLength(2);
+  });
+
+  it('losing the race for the request record → rate_limited; a trigger that fails is logged and rethrown', async () => {
+    meta.syncRequest = { requestedAt: new Date(clock.ms + 1000).toISOString(), runId: '01JRVW0000000000000000000Z' };
+    meta.getSyncRequest = () => Promise.resolve(undefined); // the check saw nothing; the conditional write loses
+    expect(await codeOf(service().requestSync())).toBe('rate_limited');
+
+    const fresh = new FakeMeta();
+    fresh.cursor = { historyId: '5' };
+    meta = fresh;
+    trigger.fail = new TypeError('boom');
+    expect(await codeOf(service().requestSync())).toBe('TypeError: boom');
+    expect(logger.lines.at(-1)).toMatchObject({ event: 'sync.trigger_failed', fields: { error: 'TypeError' } });
+  });
+
+  it('refused before sync:init', async () => {
+    meta.cursor = undefined;
+    expect(await codeOf(service().requestSync())).toBe('invalid_state');
+    expect(trigger.started).toEqual([]);
+  });
+
+  it('status: cursor fields, last request and pending count', async () => {
+    await suggestions.create(suggestion(1));
+    await suggestions.create(suggestion(2, { status: 'published' }));
+    meta.cursor = { historyId: '5', lastRunAt: T0, lastSuccessAt: T0, lastError: 'GoogleApiError: x' };
+    expect(await service().syncStatus()).toEqual({
+      initialized: true,
+      lastRunAt: T0,
+      lastSuccessAt: T0,
+      lastError: 'GoogleApiError: x',
+      pendingCount: 1,
+    });
+  });
+});
+
+describe('tabs and rules', () => {
+  it('tab metadata: headers, categories (cached 6 h) and methods per tab', async () => {
+    sheets.type('spending', 2, spendingRow({ category: 'Food' }));
+    const tabs = await service().tabs();
+    expect(tabs.map((t) => t.tabKey)).toEqual(['spending', 'partner_spending', 'calcio']);
+    expect(tabs[0]).toMatchObject({ categories: ['Food'], methods: ['Autograph Card', 'Venmo'] });
+    expect(tabs[1]).toMatchObject({ methods: ['Credit Card', 'Venmo'] });
+    expect(tabs[2]).toMatchObject({ categories: [], methods: [], dateFormat: 'M/D/YY' });
+    // A sheet failure afterwards still serves the cached vocabulary.
+    sheets.failReads = new Error('down');
+    expect((await service().tabs())[0]?.categories).toEqual(['Food']);
+  });
+
+  it('rules: a new version becomes the active one, created by the user', async () => {
+    expect(await service().activeRules()).toBeUndefined();
+    await service().putRules('v1', USER);
+    const v2 = await service().putRules('v2', USER);
+    expect(v2).toMatchObject({ version: 2, createdBy: USER.email, active: true });
+    expect((await service().activeRules())?.text).toBe('v2');
+  });
+});

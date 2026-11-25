@@ -14,17 +14,21 @@ export const MeSchema = z
 
 export const HealthSchema = z.object({ status: z.literal('ok') }).meta({ id: 'Health' });
 
-const json = (description: string) => ({
+/** A JSON response with `schema`, for a route's OpenAPI entry. */
+export const json = <T>(description: string, schema: T) => ({
   description,
-  content: { 'application/json': { schema: ApiErrorSchema } },
+  content: { 'application/json': { schema } },
 });
+
+/** An error response (`{ error: { code, message, details? } }`). */
+export const jsonError = (description: string) => json(description, ApiErrorSchema);
 
 /** The error responses a route can give, for its OpenAPI entry. */
 export const errorResponses = {
-  400: json('Invalid request (`validation_failed`)'),
-  401: json('No valid session (`unauthorized`)'),
-  403: json('Missing permission, or the CSRF header is missing (`forbidden`)'),
-  500: json('Unexpected error (`internal`)'),
+  400: jsonError('Invalid request (`validation_failed`)'),
+  401: jsonError('No valid session (`unauthorized`)'),
+  403: jsonError('Missing permission, or the CSRF header is missing (`forbidden`)'),
+  500: jsonError('Unexpected error (`internal`)'),
 } as const;
 
 export const html = (description: string) => ({

@@ -256,6 +256,20 @@ describe.skipIf(!available)('DynamoDB repositories (DynamoDB Local)', () => {
       await expect(repos.meta.takeAiCall('11/25/2026', 3)).rejects.toThrow();
     });
 
+    it('records a Sync-now request only outside the cooldown; concurrent requests: exactly one wins', async () => {
+      expect(await repos.meta.getSyncRequest()).toBeUndefined();
+      const at = (m: number) => new Date(Date.UTC(2026, 10, 24, 12, m)).toISOString();
+      const req = (m: number, n: number) => ({ requestedAt: at(m), runId: `01JRVN${String(n).padStart(20, '0')}` });
+      const first = await Promise.all(
+        Array.from({ length: 5 }, (_, n) => repos.meta.takeSyncRequest(req(0, n), at(-5))),
+      );
+      expect(first.filter(Boolean)).toHaveLength(1);
+      // 3 minutes later, the cooldown (notAfter = now − 5 min) refuses; 6 minutes later it is taken.
+      expect(await repos.meta.takeSyncRequest(req(3, 9), at(-2))).toBe(false);
+      expect(await repos.meta.takeSyncRequest(req(6, 9), at(1))).toBe(true);
+      expect(await repos.meta.getSyncRequest()).toEqual(req(6, 9));
+    });
+
     it('versions each Meta kind separately: a newer sync cursor never blocks reading migration records', async () => {
       const { ctx } = tables();
       await ctx.doc.send(

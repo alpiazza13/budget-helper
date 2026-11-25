@@ -4,6 +4,18 @@ import { HTTPException } from 'hono/http-exception';
 import type { AppEnv } from '../env.js';
 import { HttpError, errorBody } from '../errors.js';
 import type { ErrorCode } from '@budget-helper/contracts';
+import { ServiceError, type ServiceErrorCode } from '@budget-helper/app-services';
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
+
+/** HTTP status for each refusal the services give (messages and details are value-free by construction). */
+const SERVICE_STATUS: Record<ServiceErrorCode, ContentfulStatusCode> = {
+  not_found: 404,
+  version_conflict: 409,
+  invalid_state: 409,
+  sheet_busy: 409,
+  validation_failed: 400,
+  rate_limited: 429,
+};
 
 /** Codes for Hono's own `HTTPException`s; any other client error is `validation_failed`. */
 const HTTP_EXCEPTION_CODES: Partial<Record<number, ErrorCode>> = {
@@ -18,6 +30,11 @@ const HTTP_EXCEPTION_CODES: Partial<Record<number, ErrorCode>> = {
  */
 export const onError: ErrorHandler<AppEnv> = (err, c) => {
   if (err instanceof HttpError) return c.json(errorBody(err.code, err.message, err.details), err.status);
+  if (err instanceof ServiceError) {
+    const seconds = err.details?.retryAfterSeconds;
+    if (err.code === 'rate_limited' && typeof seconds === 'number') c.header('Retry-After', String(seconds));
+    return c.json(errorBody(err.code, err.message, err.details), SERVICE_STATUS[err.code]);
+  }
   if (err instanceof HTTPException && err.status < 500) {
     // Hono's own client errors, e.g. a malformed JSON body.
     const code = HTTP_EXCEPTION_CODES[err.status] ?? 'validation_failed';

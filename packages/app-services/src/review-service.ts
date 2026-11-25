@@ -1,0 +1,457 @@
+/**
+ * ReviewService: everything the review screens do besides publishing (ARCHITECTURE §5): list and view suggestions
+ * and emails, edit, pick a reimbursement's row, reject, dismiss, the candidate rows, tab metadata, rules, and
+ * "Sync now". Every change is a versioned update (DESIGN §10) and writes an Interaction; refusals are
+ * `ServiceError`s with fixed messages.
+ */
+import {
+  Operation,
+  type EmailDisposition,
+  type Interaction,
+  type ParsingRules,
+  type RawFormat,
+  type SourceEmail,
+  type SpendingTabKey,
+  type Suggestion,
+  type SuggestionStatus,
+  type SyncStatus,
+  type TabKey,
+  type TabMeta,
+  type User,
+} from '@budget-helper/contracts';
+import {
+  CANDIDATE_SCAN_ROWS,
+  TABS,
+  VENMO_METHOD,
+  pickRow,
+  publishProblems,
+  rankCandidates,
+  withStoredRowRefs,
+  type CardRoutes,
+  type RankedCandidate,
+} from '@budget-helper/domain';
+import { trashResolvedEmails } from './email-trash.js';
+import { emailBlobKeys } from './blob-keys.js';
+import type { MailPort, SheetPort } from './ports/google.js';
+import type { Logger } from './ports/logger.js';
+import {
+  NotFoundError,
+  VersionConflictError,
+  type BlobPort,
+  type Clock,
+  type EmailsRepo,
+  type InteractionsRepo,
+  type MetaRepo,
+  type Page,
+  type PageRequest,
+  type RulesRepo,
+  type SuggestionsRepo,
+} from './ports/persistence.js';
+import type { SyncTrigger } from './ports/sync-trigger.js';
+import { ServiceError, notFound, versionConflict } from './service-error.js';
+import { VOCAB_TTL_MS, describeError } from './sync-service.js';
+
+/** "Sync now" is refused if a run or request started less than this long ago (owner decision, Stage 5b). */
+export const SYNC_COOLDOWN_MS = 5 * 60_000;
+/** Pending suggestions counted for the sync status (a count past this shows as this). */
+export const MAX_PENDING_COUNT = 1000;
+
+export interface ReviewDeps {
+  suggestions: SuggestionsRepo;
+  emails: EmailsRepo;
+  interactions: InteractionsRepo;
+  rules: RulesRepo;
+  meta: MetaRepo;
+  blobs: BlobPort;
+  /** One adapter per request (header cache). Read-only here. */
+  sheets: Pick<SheetPort, 'readRows' | 'findNextEmptyRow' | 'readCategoryVocab'>;
+  mail: Pick<MailPort, 'trash'>;
+  syncTrigger: SyncTrigger;
+  clock: Clock;
+  logger: Logger;
+  newId: () => string;
+}
+
+export interface ReviewSettings {
+  /** Partner name variants (`PARTNER_NAMES`), for candidate ranking only. Never returned or logged. */
+  partnerNames: readonly string[];
+  cardRoutes: CardRoutes;
+}
+
+export interface SuggestionView {
+  suggestion: Suggestion;
+  emails: SourceEmail[];
+  missingMessageIds: string[];
+  interactions: Interaction[];
+}
+
+export interface AdjustCandidates {
+  opIndex: number;
+  tabKey: SpendingTabKey;
+  candidates: RankedCandidate[];
+}
+
+export class ReviewService {
+  constructor(
+    private readonly deps: ReviewDeps,
+    private readonly settings: ReviewSettings,
+  ) {}
+
+  // ---------- suggestions ----------
+
+  /** Newest `createdAt` first (the `byStatus` index; IDs sort by email time, not creation time). */
+  listSuggestions(status: SuggestionStatus, page: PageRequest): Promise<Page<Suggestion>> {
+    return this.deps.suggestions.listByStatus(status, page);
+  }
+
+  async viewSuggestion(id: string): Promise<SuggestionView> {
+    const suggestion = await this.getSuggestion(id);
+    const emails: SourceEmail[] = [];
+    const missingMessageIds: string[] = [];
+    for (const m of suggestion.sourceMessageIds) {
+      const e = await this.deps.emails.get(m);
+      if (e) emails.push(e);
+      else missingMessageIds.push(m);
+    }
+    const interactions = await this.deps.interactions.listForSuggestion(id);
+    return { suggestion, emails, missingMessageIds, interactions };
+  }
+
+  /** Replace the operations of a pending suggestion. */
+  async edit(id: string, version: number, operations: readonly Operation[], user: User): Promise<Suggestion> {
+    const s = await this.load(id, version);
+    if (s.status !== 'pending') throw invalidState(s.status, 'edited');
+    // An adjust's row comes only from pick-row (the sheet), never from the edit (D2).
+    const edited = withStoredRowRefs(
+      s.operations,
+      operations.map((op) => Operation.parse(op)),
+    );
+    const next = { ...s, operations: edited, updatedAt: this.now() };
+    const stored = await this.update(next, s.version);
+    await this.audit('edit', s, stored, user);
+    return stored;
+  }
+
+  /**
+   * Point an adjust at a sheet row: the row is read here, so the snapshot is the sheet's, not the browser's (owner
+   * decision D2). Also allowed on `publish_failed` (after `row_moved`), for an adjust not yet done; then `retry`.
+   */
+  async pickRow(id: string, version: number, opIndex: number, rowNumber: number, user: User): Promise<Suggestion> {
+    const s = await this.load(id, version);
+    if (s.status !== 'pending' && s.status !== 'publish_failed') throw invalidState(s.status, 'changed');
+    const op = s.operations[opIndex];
+    if (op?.type !== 'adjust') throw validation('not_an_adjust');
+    // Done, or stopped mid-write (the price may already be reduced): re-picking would snapshot the reduced price and
+    // subtract again. Retry resolves a `writing` adjust.
+    const st = s.opStatus.find((o) => o.index === opIndex)?.state;
+    if (st === 'done' || st === 'writing') throw validation(st === 'done' ? 'already_published' : 'write_unfinished');
+    const [read] = await this.deps.sheets.readRows(op.tabKey, { fromRow: rowNumber, toRow: rowNumber });
+    if (read?.rowNumber !== rowNumber || !read.result.ok) throw validation('row_empty_or_unreadable');
+    const result = pickRow(s, opIndex, rowNumber, read.result.row);
+    if (!result.ok) throw validation(result.code);
+    // Say so now rather than at approve: the row's price is smaller than the reimbursement.
+    const picked = result.operations[opIndex];
+    if (picked && publishProblems([picked]).some((p) => p.code === 'adjust_below_zero'))
+      throw validation('adjust_below_zero');
+    // A `writing` append (the payer's provisional row) keeps its provisional content, so a retry can recognise what it
+    // may have written; if that write didn't land, the retry writes the provisional row, not the copied original.
+    // Operations already written (`done`) or maybe written (`writing`) stay exactly as they are: a retry skips the
+    // first and must recognise the second's row by its content.
+    const started = new Set(s.opStatus.filter((o) => o.state === 'done' || o.state === 'writing').map((o) => o.index));
+    const operations = result.operations.map((o, i) => (started.has(i) ? (s.operations[i] ?? o) : o));
+    const stored = await this.update({ ...s, operations, updatedAt: this.now() }, s.version);
+    await this.audit('edit', s, stored, user, `picked row ${rowNumber} for operation ${opIndex}`);
+    return stored;
+  }
+
+  /** Reject a pending or failed suggestion; its emails are trashed once everything from them is resolved. */
+  async reject(id: string, version: number, user: User, note?: string): Promise<Suggestion> {
+    const s = await this.load(id, version);
+    if (s.status !== 'pending' && s.status !== 'publish_failed') throw invalidState(s.status, 'rejected');
+    const stored = await this.update({ ...s, status: 'rejected', updatedAt: this.now() }, s.version);
+    await this.audit('reject', s, stored, user, note);
+    await trashResolvedEmails(this.deps, stored);
+    return stored;
+  }
+
+  /** Ranked rows for each adjust of a reimbursement (DESIGN §8), computed from the tab's last 200 rows. */
+  async candidates(id: string): Promise<AdjustCandidates[]> {
+    const s = await this.getSuggestion(id);
+    const event = s.parsedEvent;
+    const out: AdjustCandidates[] = [];
+    for (const [opIndex, op] of s.operations.entries()) {
+      if (op.type !== 'adjust') continue;
+      if (event?.type !== 'venmo_payment') {
+        out.push({ opIndex, tabKey: op.tabKey, candidates: [] });
+        continue;
+      }
+      const rows = await this.lastRows(op.tabKey);
+      const candidates = rankCandidates(rows, {
+        amountCents: Math.abs(op.deltaCents),
+        paymentDate: event.date,
+        note: event.note,
+        partnerNames: this.settings.partnerNames,
+      });
+      out.push({ opIndex, tabKey: op.tabKey, candidates });
+    }
+    return out;
+  }
+
+  private async lastRows(tab: SpendingTabKey) {
+    const { sheets } = this.deps;
+    const last = (await sheets.findNextEmptyRow(tab)) - 1;
+    if (last < 2) return [];
+    const rows = await sheets.readRows(tab, { fromRow: Math.max(2, last - CANDIDATE_SCAN_ROWS + 1), toRow: last });
+    return rows.flatMap((r) => (r.result.ok ? [{ rowNumber: r.rowNumber, row: r.result.row }] : []));
+  }
+
+  // ---------- emails ----------
+
+  listEmails(disposition: EmailDisposition, page: PageRequest): Promise<Page<SourceEmail>> {
+    return this.deps.emails.listByDisposition(disposition, page);
+  }
+
+  async viewEmail(messageId: string): Promise<{ email: SourceEmail; suggestions: Suggestion[] }> {
+    const email = await this.getEmail(messageId);
+    const suggestions: Suggestion[] = [];
+    for (const id of email.suggestionIds) {
+      const s = await this.deps.suggestions.get(id);
+      if (s) suggestions.push(s);
+    }
+    return { email, suggestions };
+  }
+
+  /** The stored raw part, or `not_found` if the email or that part isn't stored (e.g. a text-only email's HTML). */
+  async rawEmail(messageId: string, format: RawFormat): Promise<Uint8Array> {
+    const email = await this.getEmail(messageId);
+    const key = { html: email.blobKeyHtml, text: email.blobKeyText, headers: email.blobKeyHeaders }[format];
+    // Stored keys are the ones sync wrote (`emailBlobKeys`); anything else is refused rather than read.
+    if (key === undefined || key !== emailBlobKeys(messageId)[format]) throw notFound(`${format} part`);
+    const body = await this.deps.blobs.get(key);
+    if (body === undefined) throw notFound(`${format} part`);
+    return body;
+  }
+
+  /**
+   * Resolve an `unparsed` or `ignored` email by hand ("Dismiss", DESIGN §11): it is trashed (or, with trash
+   * disabled, logged as "would trash") and marked dismissed. A `suggested` email is resolved through its suggestions.
+   */
+  async dismiss(messageId: string, version: number, user: User): Promise<SourceEmail> {
+    const email = await this.getEmail(messageId);
+    if (email.version !== version) throw versionConflict();
+    if (email.disposition === 'suggested') {
+      throw new ServiceError('invalid_state', 'This email has suggestions: approve or reject them instead.', {
+        disposition: email.disposition,
+      });
+    }
+    if (email.dismissedAt !== undefined) throw new ServiceError('invalid_state', 'This email is already dismissed.');
+    const now = this.now();
+    // Trash first, then the versioned update: if sync changed the email meanwhile (version_conflict), it is trashed
+    // but not yet marked dismissed; dismissing again with the fresh version finishes it (trashing is idempotent).
+    let trashedAt = email.trashedAt;
+    if (trashedAt === undefined) {
+      const result = await this.deps.mail.trash(messageId);
+      if (result === 'disabled') this.deps.logger.info('email.would_trash', { messageId });
+      else if (result === 'trashed') trashedAt = now;
+      else this.deps.logger.warn('email.trash_skipped', { messageId, reason: 'gone_from_gmail' });
+    }
+    const next: SourceEmail = {
+      ...email,
+      dismissedAt: now,
+      dismissedBy: user.email,
+      ...(trashedAt === undefined ? {} : { trashedAt }),
+    };
+    try {
+      const stored = await this.deps.emails.update(next, email.version);
+      this.deps.logger.info('email.dismissed', { messageId, trashed: trashedAt !== undefined });
+      return stored;
+    } catch (e) {
+      if (e instanceof VersionConflictError) throw versionConflict();
+      throw e;
+    }
+  }
+
+  // ---------- meta, rules, sync ----------
+
+  /** Tab schemas plus category and method vocabularies, for building the edit form. */
+  async tabs(): Promise<TabMeta[]> {
+    const out: TabMeta[] = [];
+    for (const tabKey of Object.keys(TABS) as TabKey[]) {
+      const def = TABS[tabKey];
+      const spending = tabKey !== 'calcio';
+      out.push({
+        tabKey,
+        headers: [...def.headers],
+        dateFormat: def.dateFormat,
+        categories: spending ? await this.vocab(tabKey) : [],
+        methods: spending ? this.methods(tabKey) : [],
+      });
+    }
+    return out;
+  }
+
+  /** The Meta cache if younger than 6 h, else re-read from the sheet; a failure gives the stale cache or nothing. */
+  private async vocab(tab: SpendingTabKey): Promise<string[]> {
+    const { meta, sheets, clock, logger } = this.deps;
+    const cached = await meta.getVocab(tab).catch(() => undefined);
+    if (cached && clock.now().getTime() - Date.parse(cached.fetchedAt) < VOCAB_TTL_MS) return cached.categories;
+    try {
+      const categories = await sheets.readCategoryVocab(tab);
+      await meta.putVocab({ tabKey: tab, categories, fetchedAt: clock.now().toISOString() }).catch(() => undefined);
+      return categories;
+    } catch (e) {
+      logger.warn('meta.vocab_unavailable', { tabKey: tab, error: describeError(e) });
+      return cached?.categories ?? [];
+    }
+  }
+
+  private methods(tab: SpendingTabKey): string[] {
+    const fromRoutes = Object.values(this.settings.cardRoutes)
+      .filter((r) => r.tab === tab)
+      .map((r) => r.method);
+    return [...new Set([...fromRoutes, VENMO_METHOD])];
+  }
+
+  async activeRules(): Promise<ParsingRules | undefined> {
+    return this.deps.rules.getActive();
+  }
+
+  async putRules(text: string, user: User): Promise<ParsingRules> {
+    try {
+      const created = await this.deps.rules.createVersion({ text, createdBy: user.email, createdAt: this.now() });
+      this.deps.logger.info('rules.updated', { version: created.version });
+      return created;
+    } catch (e) {
+      if (e instanceof VersionConflictError) throw versionConflict();
+      throw e;
+    }
+  }
+
+  /**
+   * "Sync now": refused (`rate_limited`, with the seconds to wait) if the last run or request started less than
+   * 5 minutes ago, so clicks can't stack runs or burn Gmail/Sheets quota (AI is already capped per day). The request
+   * is recorded atomically before the run is started. A run still in progress isn't visible here (`lastRunAt` is
+   * written when a run ends): the triggered run then finds `lock#sync` held and does nothing, which is harmless since
+   * the running one does the work, but the click still starts the cooldown.
+   */
+  async requestSync(): Promise<string> {
+    const { meta, clock, syncTrigger, logger } = this.deps;
+    const cursor = await meta.getSyncCursor();
+    if (!cursor || (cursor.historyId === undefined && cursor.startFrom === undefined)) {
+      throw new ServiceError('invalid_state', 'Sync has no starting point yet: run `pnpm sync:init`.');
+    }
+    const now = clock.now().getTime();
+    const lastRequest = await meta.getSyncRequest();
+    // `lastRunAt` is when the last finished run started (sync writes it at the end of the run).
+    const last = Math.max(
+      cursor.lastRunAt === undefined ? 0 : Date.parse(cursor.lastRunAt),
+      lastRequest === undefined ? 0 : Date.parse(lastRequest.requestedAt),
+    );
+    const wait = last + SYNC_COOLDOWN_MS - now;
+    if (wait > 0) throw rateLimited(wait);
+    const runId = this.deps.newId();
+    const taken = await meta.takeSyncRequest(
+      { requestedAt: new Date(now).toISOString(), runId },
+      new Date(now - SYNC_COOLDOWN_MS).toISOString(),
+    );
+    if (!taken) throw rateLimited(SYNC_COOLDOWN_MS);
+    try {
+      await syncTrigger.start(runId);
+    } catch (e) {
+      // The cooldown is used up with nothing running; the next scheduled run still happens.
+      logger.error('sync.trigger_failed', { runId, error: describeError(e) });
+      throw e;
+    }
+    logger.info('sync.requested', { runId });
+    return runId;
+  }
+
+  async syncStatus(): Promise<SyncStatus> {
+    const { meta, suggestions } = this.deps;
+    const cursor = await meta.getSyncCursor();
+    const request = await meta.getSyncRequest();
+    let pendingCount = 0;
+    let cursorPage: string | undefined;
+    do {
+      const page = await suggestions.listByStatus('pending', { cursor: cursorPage, limit: 100 });
+      pendingCount += page.items.length;
+      cursorPage = page.cursor;
+    } while (cursorPage !== undefined && pendingCount < MAX_PENDING_COUNT);
+    return {
+      initialized: cursor !== undefined && (cursor.historyId !== undefined || cursor.startFrom !== undefined),
+      ...(cursor?.lastRunAt === undefined ? {} : { lastRunAt: cursor.lastRunAt }),
+      ...(cursor?.lastSuccessAt === undefined ? {} : { lastSuccessAt: cursor.lastSuccessAt }),
+      ...(cursor?.lastError === undefined ? {} : { lastError: cursor.lastError }),
+      ...(request === undefined ? {} : { lastRequestedAt: request.requestedAt }),
+      pendingCount: Math.min(pendingCount, MAX_PENDING_COUNT),
+    };
+  }
+
+  // ---------- helpers ----------
+
+  private now(): string {
+    return this.deps.clock.now().toISOString();
+  }
+
+  private async getSuggestion(id: string): Promise<Suggestion> {
+    const s = await this.deps.suggestions.get(id);
+    if (s === undefined) throw notFound('suggestion');
+    return s;
+  }
+
+  private async getEmail(messageId: string): Promise<SourceEmail> {
+    const e = await this.deps.emails.get(messageId);
+    if (e === undefined) throw notFound('email');
+    return e;
+  }
+
+  private async load(id: string, version: number): Promise<Suggestion> {
+    const s = await this.getSuggestion(id);
+    if (s.version !== version) throw versionConflict();
+    return s;
+  }
+
+  private async update(next: Suggestion, expectedVersion: number): Promise<Suggestion> {
+    try {
+      return await this.deps.suggestions.update(next, expectedVersion);
+    } catch (e) {
+      if (e instanceof VersionConflictError) throw versionConflict();
+      if (e instanceof NotFoundError) throw notFound('suggestion');
+      throw e;
+    }
+  }
+
+  private async audit(
+    action: Interaction['action'],
+    before: Suggestion,
+    after: Suggestion,
+    user: User,
+    note?: string,
+  ): Promise<void> {
+    await this.deps.interactions.append({
+      suggestionId: before.id,
+      id: this.deps.newId(),
+      at: this.now(),
+      action,
+      userEmail: user.email,
+      before,
+      after,
+      ...(note === undefined ? {} : { note }),
+    });
+  }
+}
+
+function invalidState(status: string, verb: string): ServiceError {
+  return new ServiceError('invalid_state', `A ${status} suggestion can’t be ${verb}.`, { status });
+}
+
+function validation(code: string): ServiceError {
+  return new ServiceError('validation_failed', 'That row can’t be used for this operation.', { code });
+}
+
+function rateLimited(waitMs: number): ServiceError {
+  const retryAfterSeconds = Math.max(1, Math.ceil(waitMs / 1000));
+  return new ServiceError('rate_limited', 'A sync ran or was requested less than 5 minutes ago.', {
+    retryAfterSeconds,
+  });
+}

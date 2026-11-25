@@ -54,6 +54,11 @@ export const SourceEmail = z.strictObject({
   version: z.number().int().min(0),
   trashedAt: IsoDateTime.optional(),
   dismissedAt: IsoDateTime.optional(),
+  /**
+   * Who dismissed it (Stage 6b). The audit record for a dismissal: an email without a suggestion has no Interaction.
+   * Additive optional field, no schema-version bump (ADR-0015).
+   */
+  dismissedBy: UserEmail.optional(),
   ingestedAt: IsoDateTime,
 });
 export type SourceEmail = z.infer<typeof SourceEmail>;
@@ -150,6 +155,16 @@ export const SyncCursor = z.strictObject({
   floodAllowed: z.literal(true).optional(),
 });
 export type SyncCursor = z.infer<typeof SyncCursor>;
+
+/**
+ * The last "Sync now" request (`Meta` item `sync-request`), written with a conditional update so two clicks can't
+ * both start a run inside the cooldown (Stage 6b).
+ */
+export const SyncRequest = z.strictObject({
+  requestedAt: IsoDateTime,
+  runId: Ulid,
+});
+export type SyncRequest = z.infer<typeof SyncRequest>;
 
 /** Category vocabulary cached per tab (`Meta` item `vocab#<tab>`). */
 export const VocabCache = z.strictObject({

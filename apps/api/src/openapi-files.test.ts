@@ -18,10 +18,27 @@ describe('generated API contract (packages/api-client/src/generated)', () => {
       '/api/auth/google/callback',
       '/api/auth/google/start',
       '/api/auth/logout',
+      '/api/emails',
+      '/api/emails/{messageId}',
+      '/api/emails/{messageId}/dismiss',
+      '/api/emails/{messageId}/raw',
       '/api/health',
       '/api/me',
+      '/api/meta/tabs',
+      '/api/rules',
+      '/api/suggestions',
+      '/api/suggestions/{id}',
+      '/api/suggestions/{id}/approve',
+      '/api/suggestions/{id}/candidates',
+      '/api/suggestions/{id}/pick-row',
+      '/api/suggestions/{id}/reject',
+      '/api/suggestions/{id}/retry',
+      '/api/sync',
+      '/api/sync/status',
     ]);
     expect(doc.components.securitySchemes).toHaveProperty('session');
-    expect(Object.keys(doc.components.schemas)).toEqual(expect.arrayContaining(['ApiError', 'Me', 'Health']));
+    expect(Object.keys(doc.components.schemas)).toEqual(
+      expect.arrayContaining(['ApiError', 'Me', 'Health', 'Suggestion', 'SuggestionPage', 'SourceEmail', 'SyncStatus']),
+    );
   });
 });
