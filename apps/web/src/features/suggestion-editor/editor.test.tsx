@@ -1,0 +1,206 @@
+// Reimbursements (candidate picker), suggestions with no operations, and publish problems (retry).
+import type { Suggestion } from '@budget-helper/contracts';
+import { screen, waitFor, within } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import { describe, expect, it } from 'vitest';
+import { detail, ID1, ID2, reimbursementOp, suggestion } from '../../test/factories';
+import { renderApp } from '../../test/render';
+import { server } from '../../test/server';
+
+const rowRef = { rowNumber: 214, expected: { date: '2026-11-14', description: 'Dinner out', priceCents: 6000 } };
+
+function serveOne(s: Suggestion, lists: Partial<Record<string, Suggestion[]>> = { pending: [s] }) {
+  let current = s;
+  server.use(
+    http.get('*/api/suggestions', ({ request }) =>
+      HttpResponse.json({ items: lists[new URL(request.url).searchParams.get('status') ?? ''] ?? [] }),
+    ),
+    http.get('*/api/suggestions/:id', () => HttpResponse.json(detail(current))),
+  );
+  return {
+    set: (next: Suggestion) => {
+      current = next;
+    },
+  };
+}
+
+describe('reimbursements', () => {
+  const reimbursement = suggestion({ kind: 'reimbursement', operations: [reimbursementOp] });
+
+  it('cannot be approved until the original row is picked; picking sends only the row number', async () => {
+    const store = serveOne(reimbursement);
+    const picks: unknown[] = [];
+    server.use(
+      http.get('*/api/suggestions/:id/candidates', () =>
+        HttpResponse.json({
+          adjusts: [
+            {
+              opIndex: 0,
+              tabKey: 'spending',
+              candidates: [
+                {
+                  rowNumber: 214,
+                  row: {
+                    date: '2026-11-14',
+                    description: 'Dinner out',
+                    category: 'Dining',
+                    method: 'Card A',
+                    priceCents: 6000,
+                  },
+                  score: 3,
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+      http.post('*/api/suggestions/:id/pick-row', async ({ request }) => {
+        picks.push(await request.json());
+        const next = { ...reimbursement, version: 1, operations: [{ ...reimbursementOp, rowRef }] };
+        store.set(next);
+        return HttpResponse.json(next);
+      }),
+    );
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    const approve = await screen.findByRole('button', { name: 'Approve' });
+    await waitFor(() => {
+      expect(approve).toBeDisabled();
+    });
+    expect(screen.getByText('Pick the original row for each reimbursement.')).toBeInTheDocument();
+
+    await user.click(await screen.findByRole('button', { name: 'Use this row' }));
+    expect(await screen.findByText('Row 214 picked.')).toBeInTheDocument();
+    expect(picks).toEqual([{ version: 0, opIndex: 0, rowNumber: 214 }]);
+    expect(await screen.findByTestId('picked-row')).toHaveTextContent('Row 214: 11/14/2026 · Dinner out · $60.00');
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
+    });
+  });
+
+  it('says what to do when no row matches, and accepts a typed row number', async () => {
+    serveOne(reimbursement);
+    const picks: unknown[] = [];
+    server.use(
+      http.get('*/api/suggestions/:id/candidates', () =>
+        HttpResponse.json({ adjusts: [{ opIndex: 0, tabKey: 'spending', candidates: [] }] }),
+      ),
+      http.post('*/api/suggestions/:id/pick-row', async ({ request }) => {
+        picks.push(await request.json());
+        return HttpResponse.json({ ...reimbursement, version: 1, operations: [{ ...reimbursementOp, rowRef }] });
+      }),
+    );
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    expect(await screen.findByText(/approve it first, then refresh/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Row number'), '214');
+    await user.click(screen.getByRole('button', { name: 'Use row' }));
+    await waitFor(() => {
+      expect(picks).toEqual([{ version: 0, opIndex: 0, rowNumber: 214 }]);
+    });
+  });
+
+  it('does not pick a row while the form has unsaved changes', async () => {
+    serveOne(reimbursement);
+    server.use(
+      http.get('*/api/suggestions/:id/candidates', () =>
+        HttpResponse.json({ adjusts: [{ opIndex: 0, tabKey: 'spending', candidates: [] }] }),
+      ),
+    );
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    const change = await screen.findByLabelText('Price change');
+    await user.clear(change);
+    await user.type(change, '-20');
+    expect(screen.getByText('Save or discard your changes before picking a row.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Row number')).toBeDisabled();
+  });
+});
+
+describe('a suggestion with no operations', () => {
+  it('offers a row prefilled from the fallback draft, and approves it with the completed row', async () => {
+    const fallback = suggestion({
+      kind: 'fallback',
+      operations: [],
+      draft: { description: 'Bakery', priceCents: 1500, date: '2026-11-19' },
+    });
+    serveOne(fallback);
+    const approvals: unknown[] = [];
+    server.use(
+      http.post('*/api/suggestions/:id/approve', async ({ request }) => {
+        approvals.push(await request.json());
+        return HttpResponse.json({ ...fallback, status: 'published', version: 2 });
+      }),
+    );
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    await user.click(await screen.findByRole('button', { name: 'Add row' }));
+    expect(screen.getByLabelText('Description')).toHaveValue('Bakery');
+    expect(screen.getByLabelText('Price')).toHaveValue('15.00');
+
+    await user.click(screen.getByRole('combobox', { name: 'Tab' }));
+    await user.click(await screen.findByRole('option', { name: 'spending' }));
+    await user.click(screen.getByRole('combobox', { name: 'Category' }));
+    await user.click(await screen.findByRole('option', { name: 'Groceries' }));
+    await user.click(screen.getByRole('combobox', { name: 'Method' }));
+    await user.click(await screen.findByRole('option', { name: 'Card B' }));
+    await user.click(screen.getByRole('button', { name: 'Approve with changes' }));
+
+    await waitFor(() => {
+      expect(approvals).toEqual([
+        {
+          version: 0,
+          operations: [
+            {
+              type: 'append',
+              tabKey: 'spending',
+              row: {
+                date: '2026-11-19',
+                description: 'Bakery',
+                category: 'Groceries',
+                method: 'Card B',
+                priceCents: 1500,
+              },
+            },
+          ],
+        },
+      ]);
+    });
+  });
+});
+
+describe('publish problems', () => {
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+
+  it('lists a failed publish with its reason and retries it', async () => {
+    const failed = suggestion({ status: 'publish_failed', version: 3, publishError: 'row_moved' });
+    serveOne(failed, { publish_failed: [failed] });
+    const retries: unknown[] = [];
+    server.use(
+      http.post('*/api/suggestions/:id/retry', async ({ request }) => {
+        retries.push(await request.json());
+        return HttpResponse.json({
+          ...failed,
+          status: 'published',
+          version: 5,
+          opStatus: [{ index: 0, state: 'done', rowNumber: 30 }],
+        });
+      }),
+    );
+    const { user } = renderApp();
+    const strip = await screen.findByRole('region', { name: 'Publish problems' });
+    expect(strip).toHaveTextContent('Pick the row again, then retry.');
+    await user.click(within(strip).getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Published: Spending row 30.')).toBeInTheDocument();
+    expect(retries).toEqual([{ version: 3 }]);
+  });
+
+  it('offers Retry on a publishing suggestion only once its 2-minute lock has expired', async () => {
+    const stuck = suggestion({ status: 'publishing', updatedAt: ago(3 * 60_000) });
+    const fresh = suggestion({ id: ID2, status: 'publishing', updatedAt: ago(30_000) });
+    serveOne(stuck, { publishing: [stuck, fresh] });
+    renderApp();
+    const strip = await screen.findByRole('region', { name: 'Publish problems' });
+    const rows = within(strip).getAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent("didn't finish");
+    expect(within(rows[0]!).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(rows[1]).toHaveTextContent('Publishing now');
+    expect(within(rows[1]!).queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
+});
