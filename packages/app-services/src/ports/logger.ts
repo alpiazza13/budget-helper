@@ -1,6 +1,7 @@
 /*
  * Structured logging port. Fields are IDs, counts, codes and amounts only: never email content, descriptions,
- * prompts, completions, addresses or partner identifiers (CLAUDE.md rule 8, DESIGN §13). Event names are short
+ * prompts, completions, addresses or partner identifiers (CLAUDE.md rule 8, DESIGN §13). The one exception is the
+ * API's `auth.login.allowed` / `auth.login.denied`, which carry the verified signed-in email. Event names are short
  * dotted codes (`sync.message.stored`).
  */
 

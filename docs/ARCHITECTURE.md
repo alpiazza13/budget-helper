@@ -48,12 +48,15 @@ Locally, the same code runs as:
 budget-helper/
 ├─ apps/
 │  ├─ api/                 # Hono app, route definitions (zod-openapi), Lambda handlers
-│  │  ├─ src/app.ts        # builds the Hono app (no AWS specifics)
-│  │  ├─ src/server.ts     # local Node server entry
+│  │  ├─ src/app.ts        # createApp(deps): builds the Hono app (no AWS specifics)
+│  │  ├─ src/wiring.ts     # real deps from config (DynamoDB Users, Google sign-in, JSON logger)
+│  │  ├─ src/server.ts     # local Node server entry (pnpm dev:api)
 │  │  ├─ src/lambda/api.ts # API Gateway handler (thin wrapper)
-│  │  ├─ src/lambda/sync.ts# sync worker handler (thin wrapper)
-│  │  ├─ src/routes/       # auth, suggestions, emails, sync, meta, rules
-│  │  └─ src/middleware/   # session, permissions, csrf, error mapping
+│  │  ├─ src/lambda/sync.ts# sync worker handler (thin wrapper; Stage 6b)
+│  │  ├─ src/auth/         # Google sign-in client, session/state tokens, PKCE
+│  │  ├─ src/routes/       # auth, system (health, me); 6b: suggestions, emails, sync, meta, rules
+│  │  ├─ src/middleware/   # request ID + access log, session/permissions, csrf, error mapping
+│  │  └─ src/openapi-files.ts # generates the api-client contract (pnpm gen:openapi)
 │  └─ web/                 # Vite + React + TS SPA
 │     ├─ src/api/          # openapi-fetch client (generated types)
 │     ├─ src/features/     # inbox, suggestion-editor, email-viewer, history, sync
@@ -66,7 +69,7 @@ budget-helper/
 │  ├─ app-services/        # orchestration with ports: SyncService, PublishService, ReviewService
 │  ├─ adapters/            # implementations of ports: gmail, sheets, dynamo repos,
 │  │                       #   blob (fs/s3), bedrock suggester, fake suggester, clock, config
-│  └─ api-client/          # generated OpenAPI types (openapi-typescript) — build artifact
+│  └─ api-client/          # generated OpenAPI spec + types (src/generated/, committed; pnpm gen:openapi)
 ├─ infra/                  # AWS CDK (TypeScript)
 ├─ scripts/                # gmail-authorize, users, create-local-tables, migrations,
 │                          #   fixtures-capture, fixtures-scrub, gen-private-gitleaks, eval
@@ -221,10 +224,17 @@ Base path `/api`. Every endpoint except `auth/*` and `health` requires a session
 | `GET /rules` | read | active parsing rules |
 | `PUT /rules` | admin | new rules version |
 | `GET /openapi.json` | read | the spec (Swagger UI at `/api/docs` in dev only) |
+| `POST /auth/test-login` | — | **test mode only** (`NODE_ENV=test`): `{email}` of an allowlisted user → the real session cookie, for e2e tests. Not in the spec; the Lambda refuses to start with `NODE_ENV=test` |
 
-Errors use one shape: `{ error: { code, message, details? } }`, with codes like `version_conflict`, `schema_mismatch`, `row_moved`, `forbidden`, `validation_failed`.
+Built in Stage 6a: `health`, `auth/*`, `me`, `openapi.json`, `docs`; the rest in 6b.
 
-**Contract pipeline**: routes are defined with `@hono/zod-openapi` → `pnpm gen:openapi` writes `openapi.json` → `openapi-typescript` generates `packages/api-client` → the web app uses `openapi-fetch`. CI fails if the generated files are stale.
+Errors use one shape: `{ error: { code, message, details? } }`, with codes like `version_conflict`, `schema_mismatch`, `row_moved`, `forbidden`, `validation_failed`. Messages are fixed text, never input; `validation_failed` details list the failing paths and zod issue codes, not values. No session (missing, invalid, expired, or the user was removed) → 401 `unauthorized`, and the cookie is cleared; a missing permission or CSRF header → 403 `forbidden`; an unknown route → 404 `not_found`; anything unexpected → 500 `internal` (only the error's class name is logged). The sign-in callback is a browser navigation, so its failures are small HTML pages (strict CSP, no scripts) instead of JSON.
+
+**Request handling** (`apps/api/src/app.ts`, in order): request ID (`X-Request-Id`, on every log line) and one `api.request` log line (method, path without the query string, status, ms); `Cache-Control: no-store` and Hono's secure headers on every response; CSRF on `/api/*` (every method except GET/HEAD/OPTIONS needs `X-Requested-With: budget-helper`); then per route `requirePerm(perm)`, which verifies the session cookie, re-reads the user (consistent read) and checks the permission. Permissions don't imply each other. Routes without a permission (health, auth) never touch the session or the database. The local server binds to 127.0.0.1.
+
+**Config**: the API validates only `API_CONFIG_KEYS` (`loadApiConfig`: the data keys, `NODE_ENV`, `APP_BASE_URL`, `API_PORT` and the login keys), so it runs before Gmail, Sheets or Bedrock are configured; 6b adds what its endpoints need. `APP_BASE_URL` is the origin the browser uses (no path); it must be https in production.
+
+**Contract pipeline**: routes are defined with `@hono/zod-openapi` (component names via zod's `.meta({ id })`, since contracts' schemas predate the OpenAPI extension) → `pnpm gen:openapi` writes `packages/api-client/src/generated/openapi.json` → `openapi-typescript` generates `schema.ts` next to it (both committed) → the web app uses `openapi-fetch` with `paths` from `@budget-helper/api-client`. Stale files fail `pnpm test` (`openapi-files.test.ts`) and a CI step that regenerates and diffs them.
 
 ## 6. Key flows
 
@@ -235,15 +245,20 @@ sequenceDiagram
   participant A as API
   participant G as Google
   B->>A: GET /api/auth/google/start
-  A-->>B: 302 to Google (state, PKCE challenge) + tmp cookie
-  B->>G: consent (openid email profile)
+  A-->>B: 302 to Google (state, nonce, PKCE S256 challenge) + __Host-oauth cookie (10 min)
+  B->>G: consent (openid email profile, account chooser)
   G-->>B: 302 /api/auth/google/callback?code&state
-  B->>A: callback
-  A->>G: exchange code (+ verifier)
-  A->>A: verify id_token (iss, aud, exp, email_verified)
-  A->>A: Users.get(email) → 403 page if absent
+  B->>A: callback (+ __Host-oauth, cleared now)
+  A->>A: verify the state cookie; state from the URL must match
+  A->>G: exchange code (+ verifier, same redirect URI)
+  A->>A: verify id_token (RS256 with Google's keys, iss, aud, exp, nonce); email_verified or 403 page
+  A->>A: Users.get(email) → 403 page if absent; Users.recordLogin (conditional: never re-creates a removed user)
   A-->>B: Set-Cookie __Host-session=JWT(12h); 302 /
 ```
+- **Tokens** (`apps/api/src/auth/tokens.ts`): both cookies hold HS256 JWTs signed with `SESSION_JWT_SECRET`, each with its own audience so one can't stand in for the other. The session holds only the email (`sub`); permissions come from Users on every request. The sign-in state holds `state`, the PKCE verifier and the nonce. The session is stateless: signing out clears the cookie, and removing the user cuts off a copied token at once.
+- **Redirect URI**: `${APP_BASE_URL}/api/auth/google/callback`; it must be listed on the web OAuth client (SETUP §2.6). Until the web app exists (Stage 7a), `APP_BASE_URL` points at the API itself (`http://localhost:8787`) and the local server shows a placeholder page at `/` with links to `/api/me` and `/api/docs`.
+- **Google** (`apps/api/src/auth/google-login.ts`): the only code calling Google's login endpoints (10 s timeout). Its `LoginError` carries a code (`exchange_failed`, `exchange_timeout`, `id_token_invalid`) and an HTTP status, never Google's message, the code or a token.
+- `__Host-` cookies must be Secure; browsers accept Secure cookies on `http://localhost`, so the same attributes work locally.
 
 ### 6.2 Sync
 ```mermaid
@@ -319,7 +334,7 @@ All config is read once by `packages/adapters/src/config.ts`, validated with zod
 
 ## 9. Observability
 
-- pino JSON logs with a `requestId`/`runId` on every line and redaction paths configured centrally.
+- JSON logs with a `requestId`/`runId` on every line (the API's `jsonLogger` since Stage 6a; pino with redaction paths configured centrally in Stage 9).
 - Sync run summary log: counts of messages seen, stored, ignored, suggestions created, errors.
 - CloudWatch alarm (Stage 9): sync Lambda errors ≥ 1 in 1 hour, and `lastSuccessAt` older than 2 hours (custom metric) → email via SNS.
 - UI shows "last successful sync" so staleness is visible.

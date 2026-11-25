@@ -16,7 +16,8 @@ Everything here is done once per environment. Record anything non-obvious you di
    - Found 2026-11-22: with those filled in, publishing with the restricted `gmail.modify` scope showed no blocking notice.
    - Tokens issued while the app was in *Testing* still expire: re-run `pnpm gmail:authorize` (§3) after publishing.
 6. **OAuth clients**:
-   - `budget-helper-login`: type *Web application*. Authorized redirect URIs: `http://localhost:5173/api/auth/google/callback` (plus the production URL in Stage 9). → `LOGIN_OAUTH_CLIENT_ID/SECRET`.
+   - `budget-helper-login`: type *Web application*. Authorized redirect URIs: `http://localhost:5173/api/auth/google/callback` (the web app, Stage 7a on), `http://localhost:8787/api/auth/google/callback` (the API on its own, used until 7a and harmless to keep) and the production URL in Stage 9. The app builds the URI from `APP_BASE_URL`, which must match one of these exactly (Google shows `redirect_uri_mismatch` otherwise). → `LOGIN_OAUTH_CLIENT_ID/SECRET` in `.env`.
+   - Session secret: `SESSION_JWT_SECRET` signs the session and sign-in cookies. Write a random one into `.env` without printing it: `s=$(openssl rand -base64 48 | tr -d '\n'); sed -i '' "s|^SESSION_JWT_SECRET=.*|SESSION_JWT_SECRET=$s|" .env; unset s` (macOS `sed`). Changing it signs everyone out.
    - `budget-helper-gmail`: type *Desktop app* (used only by the loopback authorize script). → `GMAIL_OAUTH_CLIENT_ID/SECRET`.
 7. **Service account** for Sheets: IAM → Service accounts → create `budget-sheets` with **no project roles** (it needs access to the spreadsheet only). Keys → Add key → JSON → save as `secrets/sheets-sa.json` (gitignored; `chmod 600`). Share **only** `Budget (dev)` (and, at cut-over, the real Budget) with the service account's email as **Editor**, with "Notify people" off. Check it with `LIVE_TESTS=1 pnpm test:live` (see LOCAL_DEV): a `PERMISSION_DENIED` there means the spreadsheet isn't shared with the service account.
 
