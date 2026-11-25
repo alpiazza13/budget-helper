@@ -181,19 +181,24 @@ describe('approve', () => {
       expect(screen.getByRole('button', { name: 'Publishing…' })).toBeDisabled();
     });
 
-    // The detail goes stale, then the window regains focus (e.g. back from the sheet's tab).
-    await client.invalidateQueries({ queryKey: keys.detail(ID1), refetchType: 'none' });
-    focusManager.setFocused(false);
-    focusManager.setFocused(true);
-    await new Promise((r) => setTimeout(r, 50));
-    expect(detailFetches).toBe(1);
+    try {
+      // The detail goes stale, then the window regains focus (e.g. back from the sheet's tab).
+      await client.invalidateQueries({ queryKey: keys.detail(ID1), refetchType: 'none' });
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      // A focus refetch would start synchronously: no waiting needed to see that none did.
+      expect(client.getQueryState(keys.detail(ID1))?.fetchStatus).toBe('idle');
+      await new Promise((r) => setTimeout(r, 50));
+      expect(detailFetches).toBe(1);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
 
     release();
     expect(await screen.findByText('Published: Spending row 12.')).toBeInTheDocument();
     await waitFor(() => {
       expect(within(list).getByRole('link', { current: true })).toHaveAttribute('href', `/suggestions/${ID2}`);
     });
-    focusManager.setFocused(undefined);
   });
 
   it('disables the strip’s Retry while the editor is publishing the same suggestion', async () => {
@@ -210,7 +215,10 @@ describe('approve', () => {
     const { user } = renderApp(`/suggestions/${ID1}`);
     const strip = await screen.findByRole('region', { name: 'Publish problems' });
     const pane = await screen.findByRole('article', { name: 'Open suggestion' });
-    await user.click(await within(pane).findByRole('button', { name: 'Retry' }));
+    const editorRetry = await within(pane).findByRole('button', { name: 'Retry' });
+    // Enabled before: it's the editor's write that disables it, nothing else.
+    expect(within(strip).getByRole('button', { name: 'Retry' })).toBeEnabled();
+    await user.click(editorRetry);
     await waitFor(() => {
       expect(within(strip).getByRole('button', { name: 'Retry' })).toBeDisabled();
     });
