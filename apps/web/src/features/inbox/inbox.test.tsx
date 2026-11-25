@@ -405,6 +405,56 @@ describe('unsaved changes', () => {
     expect(screen.queryByRole('dialog', { name: 'Discard your changes?' })).not.toBeInTheDocument();
   });
 
+  it('asks before Sign out throws away unsaved edits', async () => {
+    serve([suggestion()]);
+    let logouts = 0;
+    server.use(
+      http.post('*/api/auth/logout', () => {
+        logouts += 1;
+        // Like the real API: the session cookie is cleared, so /api/me answers 401 from now on.
+        server.use(
+          http.get('*/api/me', () =>
+            HttpResponse.json({ error: { code: 'unauthorized', message: 'x' } }, { status: 401 }),
+          ),
+        );
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    await editPrice(user);
+
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Sign out and discard your changes?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Keep editing' }));
+    expect(logouts).toBe(0);
+    expect(screen.getByLabelText('Price')).toHaveValue('50');
+
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    const again = await screen.findByRole('dialog', { name: 'Sign out and discard your changes?' });
+    await user.click(within(again).getByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByRole('link', { name: 'Sign in with Google' })).toBeInTheDocument();
+    expect(logouts).toBe(1);
+  });
+
+  it('signs out straight away when nothing was edited', async () => {
+    serve([suggestion()]);
+    server.use(
+      http.post('*/api/auth/logout', () => {
+        server.use(
+          http.get('*/api/me', () =>
+            HttpResponse.json({ error: { code: 'unauthorized', message: 'x' } }, { status: 401 }),
+          ),
+        );
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    await screen.findByLabelText('Price');
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByRole('link', { name: 'Sign in with Google' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('has the browser ask before a reload or close, only while there are unsaved edits', async () => {
     serve([suggestion()]);
     const { user } = renderApp(`/suggestions/${ID1}`);

@@ -387,8 +387,10 @@ export function useSignOut() {
       if (!response.ok) throw new Error(`logout ${response.status}`);
     },
     onSuccess: () => {
-      qc.clear();
+      // Signed out first (the watched `me` entry → the sign-in page), then drop every other cached response.
+      // `qc.clear()` would also drop the entry the page watches, so it never re-rendered: the inbox stayed up.
       qc.setQueryData(keys.me, null);
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== keys.me[0] });
     },
   });
 }

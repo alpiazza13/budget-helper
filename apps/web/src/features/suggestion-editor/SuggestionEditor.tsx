@@ -20,6 +20,7 @@ import { OperationFields } from './OperationFields';
 import { isStuckPublishing, maybeWrittenRows, writtenRows } from '../../lib/publish-result';
 import { RejectDialog } from './RejectDialog';
 import { UnsavedChangesGuard } from './UnsavedChangesGuard';
+import { useReportUnsavedEdits } from './unsaved-edits';
 
 interface Props {
   suggestion: Suggestion;
@@ -46,6 +47,8 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
   // on the same version, and one could publish a row the user was in the middle of changing.
   const busy = useWriting(s.id);
   const dirty = isDirty(initial, drafts);
+  // For the header's Sign out: edits already being sent don't count as unsaved.
+  useReportUnsavedEdits(dirty && !busy);
   const check = checkForm(drafts, tabs.data?.tabs);
   // Never approve without the lists: the strict Category/Method check needs them.
   const blockers = tabs.data
