@@ -3727,11 +3727,20 @@
           "pendingCount": {
             "type": "integer",
             "minimum": 0
+          },
+          "resolveAction": {
+            "type": "string",
+            "enum": [
+              "none",
+              "label",
+              "trash"
+            ]
           }
         },
         "required": [
           "initialized",
-          "pendingCount"
+          "pendingCount",
+          "resolveAction"
         ],
         "additionalProperties": false
       },

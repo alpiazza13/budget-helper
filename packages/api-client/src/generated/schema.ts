@@ -2664,6 +2664,8 @@ export interface components {
             /** Format: date-time */
             lastSuccessAt?: string;
             pendingCount: number;
+            /** @enum {string} */
+            resolveAction: "none" | "label" | "trash";
         };
         TabsMeta: {
             tabs: {

@@ -84,6 +84,38 @@ describe('Needs attention', () => {
     });
   });
 
+  it.each([
+    ['trash', /It moves to Gmail’s Trash, and it leaves Needs attention/],
+    ['label', /It gets the “processed” label in Gmail and is marked read \(it stays in the inbox\)/],
+    ['none', /Nothing happens to it in Gmail \(resolving is off here: only logged\)/],
+  ] as const)('the Dismiss dialog says what will happen in Gmail (%s)', async (action, text) => {
+    serve([receipt]);
+    server.use(
+      http.get('*/api/sync/status', () =>
+        HttpResponse.json({ initialized: true, pendingCount: 0, resolveAction: action }),
+      ),
+    );
+    const { user } = renderApp(`/attention/emails/${receipt.messageId}`);
+    const pane = await screen.findByRole('article', { name: 'Open email' });
+    await user.click(within(pane).getByRole('button', { name: 'Dismiss' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Dismiss this email?' });
+    await waitFor(() => {
+      expect(dialog).toHaveTextContent(text);
+    });
+    if (action !== 'trash') expect(dialog).not.toHaveTextContent(/Trash/);
+  });
+
+  it.each([
+    [{ at: '2026-11-21T10:00:00.000Z', action: 'trash' }, 'moved to Trash'],
+    [{ at: '2026-11-21T10:00:00.000Z', action: 'label' }, 'labeled processed'],
+  ] as const)('a dismissed email says how it was resolved (%o)', async (resolved, text) => {
+    const done = sourceEmail({ dismissedAt: '2026-11-21T10:00:00.000Z', dismissedBy: ME.email, version: 1, resolved });
+    serve([done]);
+    renderApp(`/attention/emails/${done.messageId}`);
+    const pane = await screen.findByRole('article', { name: 'Open email' });
+    expect(await within(pane).findByText(new RegExp(text))).toBeInTheDocument();
+  });
+
   it('puts the email back and says why when the API refuses (version_conflict)', async () => {
     serve([receipt]);
     server.use(

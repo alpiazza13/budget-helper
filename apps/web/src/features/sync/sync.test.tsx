@@ -9,7 +9,13 @@ describe('sync chip', () => {
     const at = new Date(Date.now() - 12 * 60_000).toISOString();
     server.use(
       http.get('*/api/sync/status', () =>
-        HttpResponse.json({ initialized: true, lastRunAt: at, lastSuccessAt: at, pendingCount: 3 }),
+        HttpResponse.json({
+          initialized: true,
+          lastRunAt: at,
+          lastSuccessAt: at,
+          pendingCount: 3,
+          resolveAction: 'none',
+        }),
       ),
     );
     renderApp();
@@ -42,7 +48,11 @@ describe('sync chip', () => {
   });
 
   it('flags a sync that was never set up', async () => {
-    server.use(http.get('*/api/sync/status', () => HttpResponse.json({ initialized: false, pendingCount: 0 })));
+    server.use(
+      http.get('*/api/sync/status', () =>
+        HttpResponse.json({ initialized: false, pendingCount: 0, resolveAction: 'none' }),
+      ),
+    );
     renderApp();
     await waitFor(() => {
       expect(screen.getByTestId('sync-chip')).toHaveTextContent('Sync not set up');

@@ -161,6 +161,15 @@ export function useSyncStatus(refetchInterval: number) {
   });
 }
 
+/** `GMAIL_RESOLVE_ACTION` (from the sync status, shared with the sync chip's query), for dialog copy. */
+export function useResolveAction() {
+  return useQuery({
+    queryKey: keys.syncStatus,
+    queryFn: async () => unwrap(await api.GET('/api/sync/status'), SyncStatus),
+    staleTime: 60_000,
+  }).data?.resolveAction;
+}
+
 /**
  * Emails of one disposition, newest first: still waiting (`dismissed: false`, Needs attention) or dismissed. A
  * filtered page can be short while more follow, so "Load more" stays while there is a cursor.
@@ -476,8 +485,8 @@ export function useSyncNow() {
 type EmailListData = InfiniteData<EmailPage, string | undefined>;
 
 /**
- * Dismiss an unparsed or ignored email: the API trashes it (or, with trash disabled, logs "would trash") and marks
- * it dismissed. It leaves the waiting lists at once and comes back if the API refuses; any refusal re-reads.
+ * Dismiss an unparsed or ignored email: the API resolves it in Gmail per `GMAIL_RESOLVE_ACTION` (label, trash, or
+ * under `none` only a log line) and marks it dismissed. It leaves the waiting lists at once and comes back if the API refuses; any refusal re-reads.
  */
 export function useDismiss(messageId: string) {
   const qc = useQueryClient();

@@ -408,16 +408,18 @@ describe('sync now', () => {
     expect(trigger.started).toEqual([]);
   });
 
-  it('status: cursor fields, last request and pending count', async () => {
+  it('status: cursor fields, last request, pending count and the resolve action', async () => {
     await suggestions.create(suggestion(1));
     await suggestions.create(suggestion(2, { status: 'published' }));
     meta.cursor = { historyId: '5', lastRunAt: T0, lastSuccessAt: T0, lastError: 'GoogleApiError: x' };
+    mail.resolveAction = 'label';
     expect(await service().syncStatus()).toEqual({
       initialized: true,
       lastRunAt: T0,
       lastSuccessAt: T0,
       lastError: 'GoogleApiError: x',
       pendingCount: 1,
+      resolveAction: 'label',
     });
   });
 });

@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { isApiError } from '../../api/client';
 import { describeError } from '../../api/messages';
-import { useDismiss, useEmail } from '../../api/queries';
+import { useDismiss, useEmail, useResolveAction } from '../../api/queries';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import {
@@ -20,6 +20,7 @@ import {
   DialogTitle,
 } from '../../components/ui/dialog';
 import { timeAgo } from '../../format';
+import { capitalize, resolveEffect } from '../../lib/resolve-copy';
 import { useNow } from '../../lib/use-now';
 import { cn } from '../../lib/utils';
 import { useCanWrite } from '../auth/me-context';
@@ -128,6 +129,7 @@ export function EmailPane({ messageId, onDismissed }: { messageId: string; onDis
 function DismissButton({ email: e, onDismissed }: { email: SourceEmail; onDismissed: () => void }) {
   const canWrite = useCanWrite();
   const dismiss = useDismiss(e.messageId);
+  const resolveAction = useResolveAction();
   const [confirming, setConfirming] = useState(false);
   if (!canWrite) return null;
   return (
@@ -149,8 +151,8 @@ function DismissButton({ email: e, onDismissed }: { email: SourceEmail; onDismis
           <DialogHeader>
             <DialogTitle>Dismiss this email?</DialogTitle>
             <DialogDescription>
-              It moves to Gmail’s Trash (only logged while trash is disabled locally) and leaves Needs attention. It
-              stays viewable under History → Dismissed emails.
+              {capitalize(resolveEffect(resolveAction))}, and it leaves Needs attention. It stays viewable under History
+              → Dismissed emails.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

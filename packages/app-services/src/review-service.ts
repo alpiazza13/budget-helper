@@ -67,7 +67,7 @@ export interface ReviewDeps {
   blobs: BlobPort;
   /** One adapter per request (header cache). Read-only here. */
   sheets: Pick<SheetPort, 'readRows' | 'findNextEmptyRow' | 'readCategoryVocab' | 'readDropdownLists'>;
-  mail: Pick<MailPort, 'resolve'>;
+  mail: Pick<MailPort, 'resolve' | 'resolveAction'>;
   syncTrigger: SyncTrigger;
   clock: Clock;
   logger: Logger;
@@ -379,6 +379,7 @@ export class ReviewService {
       ...(cursor?.lastError === undefined ? {} : { lastError: cursor.lastError }),
       ...(request === undefined ? {} : { lastRequestedAt: request.requestedAt }),
       pendingCount: Math.min(pendingCount, MAX_PENDING_COUNT),
+      resolveAction: this.deps.mail.resolveAction,
     };
   }
 
