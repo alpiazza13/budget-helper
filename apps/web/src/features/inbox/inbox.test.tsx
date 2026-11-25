@@ -279,6 +279,20 @@ describe('edit then approve', () => {
     ]);
   });
 
+  it('says plainly when a save failed', async () => {
+    serve([suggestion()]);
+    server.use(
+      http.patch('*/api/suggestions/:id', () =>
+        HttpResponse.json({ error: { code: 'version_conflict', message: 'x' } }, { status: 409 }),
+      ),
+    );
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    const description = await screen.findByLabelText('Description');
+    await user.type(description, ' Market');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText(/^Your edits weren't saved\. This suggestion changed/)).toBeInTheDocument();
+  });
+
   it('blocks approval until a category from the list is picked', async () => {
     serve([
       suggestion({

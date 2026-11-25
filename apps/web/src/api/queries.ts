@@ -305,7 +305,8 @@ export function useEdit(id: string) {
     },
     onError: (e, _v, ctx) => {
       if (ctx?.before) qc.setQueryData(keys.detail(id), ctx.before);
-      toastError(e);
+      // Say plainly the edits weren't kept: the user may already be on another suggestion.
+      toast.error(`Your edits weren't saved. ${describeError(e)}`);
     },
     onSuccess: (s) => {
       storeSuggestion(qc, s);
