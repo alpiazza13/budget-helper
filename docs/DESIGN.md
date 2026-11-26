@@ -22,7 +22,7 @@ Purchases and payments generate notification emails (card alerts, Venmo, etc.) t
 - Approved suggestions are **written to Google Sheets** (columns A–F only) and the source email is **resolved** in Gmail (labeled `processed`, or trashed; §11) once everything from it is resolved.
 - The user can always see the **raw email** behind a suggestion.
 - Run **locally first**; later host on AWS for **near-zero monthly cost**.
-- Use a blue-accented light theme while preserving distinct semantic warning, success and error colors.
+- Use a blue-washed light theme across page and panel surfaces while preserving distinct semantic warning, success and error colors.
 - Keep private values (partner identity, card digits, account emails, spreadsheet ID) **out of git**.
 
 **Non-goals (v1)**
