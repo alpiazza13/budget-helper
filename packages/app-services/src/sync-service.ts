@@ -27,6 +27,7 @@ import {
   type MemoryEntry,
   type ParsedEvent,
   type SheetSpendingRow,
+  type GaveUpStep,
   type SourceEmail,
   type SpendingTabKey,
   type SyncCursor,
@@ -195,6 +196,8 @@ export interface SyncSummary {
   suggested: number;
   ignored: number;
   unparsed: number;
+  /** `unreadable` placeholders stored this run for messages given up on (listed under Needs attention). */
+  unreadable: number;
   suggestionsCreated: number;
   /** Venmo copies linked to an existing suggestion. */
   linked: number;
@@ -318,8 +321,8 @@ class RunState {
   /** Each spending tab's Category and Method lists, read once. */
   readonly lists = new Map<SpendingTabKey, TabLists>();
   rules: { version: number; text?: string } | undefined;
-  /** Messages that couldn't be fetched or stored this run. */
-  readonly failed = new Set<string>();
+  /** Messages that couldn't be fetched or stored this run, with the step and a value-free code (`describeError`). */
+  readonly failed = new Map<string, { step: GaveUpStep; code: string }>();
   /** Keep `floodAllowed` on the cursor if this run can't advance it (an allowed flood's backlog isn't through). */
   floodAllowed = false;
 
@@ -334,6 +337,7 @@ class RunState {
       suggested: 0,
       ignored: 0,
       unparsed: 0,
+      unreadable: 0,
       suggestionsCreated: 0,
       linked: 0,
       resolved: 0,
@@ -397,9 +401,11 @@ export class SyncService {
           await this.keepLease();
           await this.processMessage(id, run);
         }
+        // Writes placeholders for messages given up on (each checks the lease first), then the next cursor.
+        const next = await this.nextCursor(cursor, listing.nextHistoryId, runAt, run);
         // Prove the lease is still ours right before the cursor write: another run may have taken an expired one.
         await this.keepLease({ force: true });
-        await meta.putSyncCursor(this.nextCursor(cursor, listing.nextHistoryId, runAt, run));
+        await meta.putSyncCursor(next);
         logger.info('sync.run', {
           ...run.summary,
           duplicateCheckSkipped: run.summary.duplicateCheckSkipped.join(','),
@@ -424,22 +430,39 @@ export class SyncService {
    * cursor and remember the failures. Sync gives up on a message only after it failed MAX_MESSAGE_RUNS runs AND its
    * first failure is GIVE_UP_AFTER_MS old: a poison message stops blocking after about a day, while an outage
    * (Gmail 5xx, S3 down) only delays mail. A message is logged and named in `lastError` once, when given up on.
+   *
+   * Giving up first stores an `unreadable` placeholder (`recordGaveUp`) so the message is listed under Needs attention
+   * (owner rule: every email is seen; item 3 before Stage 8). If that write fails, the message isn't given up on in
+   * this run: it keeps holding the cursor and the next run tries again (owner decision Q2, ADR-0024).
    */
-  private nextCursor(cursor: SyncCursor, nextHistoryId: string, runAt: string, run: RunState): SyncCursor {
+  private async nextCursor(
+    cursor: SyncCursor,
+    nextHistoryId: string,
+    runAt: string,
+    run: RunState,
+  ): Promise<SyncCursor> {
     const now = new Date(runAt).getTime();
     const prior = new Map((cursor.failing ?? []).map((f) => [f.messageId, f]));
-    const failing = [...run.failed].map((messageId) => {
+    type Entry = NonNullable<SyncCursor['failing']>[number];
+    const failing: Entry[] = [];
+    const newlyGivenUp: string[] = [];
+    for (const [messageId, failure] of run.failed) {
       const before = prior.get(messageId);
       const entry = { messageId, runs: (before?.runs ?? 0) + 1, firstFailedAt: before?.firstFailedAt ?? runAt };
       const due = entry.runs >= MAX_MESSAGE_RUNS && now - new Date(entry.firstFailedAt).getTime() >= GIVE_UP_AFTER_MS;
-      return before?.gaveUp || due ? { ...entry, gaveUp: true as const } : entry;
-    });
-    const holding = failing.filter((f) => !('gaveUp' in f));
-    // Newly given up only (a given-up message that keeps failing is logged once).
-    run.summary.gaveUp = failing
-      .filter((f) => 'gaveUp' in f && !prior.get(f.messageId)?.gaveUp)
-      .map((f) => f.messageId);
-    for (const messageId of run.summary.gaveUp) {
+      if (before?.gaveUp) {
+        // Already given up (and recorded) in an earlier run: logged and recorded once only.
+        failing.push({ ...entry, gaveUp: true });
+      } else if (due && (await this.recordGaveUp(messageId, entry, failure, runAt, run))) {
+        failing.push({ ...entry, gaveUp: true });
+        newlyGivenUp.push(messageId);
+      } else {
+        failing.push(entry);
+      }
+    }
+    const holding = failing.filter((f) => f.gaveUp === undefined);
+    run.summary.gaveUp = newlyGivenUp;
+    for (const messageId of newlyGivenUp) {
       this.deps.logger.warn('sync.message.gave_up', { messageId });
     }
     run.summary.cursorAdvanced = holding.length === 0;
@@ -463,6 +486,43 @@ export class SyncService {
         ? {}
         : { lastError: `gave up on ${gaveUp.length} message(s): ${gaveUp.join(',')}`.slice(0, 500) }),
     };
+  }
+
+  /**
+   * Store the `unreadable` placeholder for a message sync gives up on: the message ID and `gaveUp` only, no content and
+   * no address (CLAUDE.md rules 1 and 8). Its `internalDate` is the first failure's time, since the receive time isn't
+   * known. True when it is stored, or a record of the message already exists (e.g. an earlier run stored it after all;
+   * never overwritten). False when the write failed: the caller then keeps the message holding the cursor.
+   */
+  private async recordGaveUp(
+    messageId: string,
+    entry: { runs: number; firstFailedAt: string },
+    failure: { step: GaveUpStep; code: string },
+    runAt: string,
+    run: RunState,
+  ): Promise<boolean> {
+    const placeholder: SourceEmail = {
+      messageId,
+      from: '',
+      subject: '',
+      internalDate: new Date(entry.firstFailedAt).getTime(),
+      disposition: 'unreadable',
+      suggestionIds: [],
+      version: 0,
+      gaveUp: { at: runAt, firstFailedAt: entry.firstFailedAt, runs: entry.runs, ...failure },
+      ingestedAt: runAt,
+    };
+    try {
+      await this.keepLease();
+      await this.deps.emails.create(placeholder);
+      run.summary.unreadable++;
+      return true;
+    } catch (e) {
+      if (e instanceof AlreadyExistsError) return true;
+      if (isFatal(e)) throw e;
+      this.deps.logger.warn('sync.message.gave_up_not_recorded', { messageId, error: describeError(e) });
+      return false;
+    }
   }
 
   private async list(cursor: SyncCursor): Promise<{ ids: string[]; nextHistoryId: string; usedFallback: boolean }> {
@@ -520,6 +580,14 @@ export class SyncService {
 
   // ---------- One message ----------
 
+  /** A message that couldn't be fetched or stored: retried next run (the cursor holds) until sync gives up on it. */
+  private notStored(run: RunState, messageId: string, step: GaveUpStep, error: unknown): void {
+    const code = describeError(error);
+    run.summary.notStored++;
+    run.failed.set(messageId, { step, code: code.slice(0, 200) });
+    this.deps.logger.warn('sync.message.not_stored', { messageId, step, error: code });
+  }
+
   private async processMessage(id: string, run: RunState): Promise<void> {
     const { emails, mail, logger } = this.deps;
     const s = run.summary;
@@ -532,9 +600,7 @@ export class SyncService {
       fetched = await mail.getMessage(id);
     } catch (e) {
       if (isFatal(e)) throw e;
-      s.notStored++;
-      run.failed.add(id);
-      logger.warn('sync.message.not_stored', { messageId: id, step: 'fetch', error: describeError(e) });
+      this.notStored(run, id, 'fetch', e);
       return;
     }
     if (!fetched || isSkipped(fetched.labelIds)) {
@@ -549,9 +615,7 @@ export class SyncService {
     } catch (e) {
       if (isFatal(e)) throw e;
       if (e instanceof RetryableError) {
-        s.notStored++;
-        run.failed.add(id);
-        logger.warn('sync.message.not_stored', { messageId: id, step: 'process', error: describeError(e.cause) });
+        this.notStored(run, id, 'process', e.cause);
         return;
       }
       s.processingErrors++;
@@ -573,9 +637,7 @@ export class SyncService {
       email = await this.persist(fetched, processed, run);
     } catch (e) {
       if (isFatal(e)) throw e;
-      s.notStored++;
-      run.failed.add(id);
-      logger.warn('sync.message.not_stored', { messageId: id, step: 'store', error: describeError(e) });
+      this.notStored(run, id, 'store', e);
       return;
     }
     s.stored++;

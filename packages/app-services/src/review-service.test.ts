@@ -350,6 +350,32 @@ describe('emails', () => {
     expect(await codeOf(service().dismiss('m3', 2, USER))).toBe('version_conflict');
   });
 
+  it.each(['none', 'label', 'trash'] as const)(
+    'dismiss (%s): an unreadable placeholder is resolved like any other email (best effort) and leaves the list',
+    async (mode) => {
+      mail.resolveAction = mode;
+      const gaveUp = {
+        at: T0,
+        firstFailedAt: '2026-11-19T10:00:00.000Z',
+        runs: 3,
+        step: 'fetch' as const,
+        code: 'GoogleApiError: HTTP 500',
+      };
+      const placeholder = email('m1', { disposition: 'unreadable', from: '', subject: '', gaveUp });
+      Reflect.deleteProperty(placeholder, 'threadId'); // never fetched
+      await emails.create(placeholder);
+      expect((await service().listEmails('unreadable', {}, { dismissed: false })).items).toHaveLength(1);
+      // The message may well be gone from Gmail (that's often why it couldn't be read): still dismissed.
+      if (mode === 'label') mail.gone.add('m1');
+      const out = await service().dismiss('m1', 0, USER);
+      expect(mail.resolveCalls).toEqual(['m1']);
+      expect(out).toMatchObject({ dismissedAt: T0, dismissedBy: USER.email, gaveUp });
+      expect(out.resolved).toEqual(mode === 'trash' ? { at: T0, action: 'trash' } : undefined);
+      expect((await service().listEmails('unreadable', {}, { dismissed: false })).items).toEqual([]);
+      expect((await service().listEmails('unreadable', {}, { dismissed: true })).items).toHaveLength(1);
+    },
+  );
+
   it('view: an email with its suggestions; a suggestion with missing source emails lists them', async () => {
     await suggestions.create(suggestion(1, { sourceMessageIds: ['m1', 'gone'] }));
     await emails.create(email('m1', { suggestionIds: [sid(1)] }));

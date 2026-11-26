@@ -122,7 +122,10 @@ export function formatSummary(s: SyncSummary): string[] {
   if (s.wouldResolve > 0) lines.push(`  would resolve ${s.wouldResolve} (GMAIL_RESOLVE_ACTION=none)`);
   if (s.processingErrors > 0) lines.push(`  ${s.processingErrors} stored as unparsed after a processing error`);
   if (s.gaveUp.length > 0) {
-    lines.push(`  gave up on ${s.gaveUp.join(', ')} after repeated failures (RUNBOOK: "sync gave up on a message")`);
+    lines.push(
+      `  gave up on ${s.gaveUp.join(', ')} after repeated failures: listed under Needs attention → Couldn't be read ` +
+        '(RUNBOOK: "sync gave up on a message")',
+    );
   }
   if (s.duplicateCheckSkipped.length > 0) {
     lines.push(

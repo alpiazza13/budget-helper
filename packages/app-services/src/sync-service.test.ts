@@ -1,6 +1,7 @@
 import type { DecodedMessage, Suggestion } from '@budget-helper/contracts';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GoogleApiError, WrongMailboxError } from './ports/google.js';
+import { AlreadyExistsError } from './ports/persistence.js';
 import {
   AI_CAP_WARNING,
   GIVE_UP_AFTER_MS,
@@ -411,6 +412,77 @@ describe('SyncService.run', () => {
     });
     expect(meta.cursor?.failing).toBeUndefined();
     expect(logger.lines.filter((l) => l.event === 'sync.message.gave_up')).toHaveLength(1);
+    // Recorded once as an `unreadable` placeholder, so Needs attention shows it (item 3 before Stage 8).
+    expect(last.unreadable).toBe(1);
+    expect(emails.items.get('poison')).toEqual({
+      messageId: 'poison',
+      from: '',
+      subject: '',
+      internalDate: new Date(firstFailedAt).getTime(),
+      disposition: 'unreadable',
+      suggestionIds: [],
+      version: 0,
+      gaveUp: {
+        at: clock.now().toISOString(),
+        firstFailedAt,
+        runs: MAX_MESSAGE_RUNS,
+        step: 'fetch',
+        code: expect.stringMatching(/^GoogleApiError: .*HTTP 500/) as unknown,
+      },
+      ingestedAt: clock.now().toISOString(),
+    });
+    // A later listing of the same message (e.g. the expired-history fallback) finds it stored and skips it.
+    listing([wf('poison', '$1.00')]);
+    expect(await service().run()).toMatchObject({ alreadyStored: 1, unreadable: 0, gaveUp: [] });
+  });
+
+  it('records the step that failed: a message whose email can’t be stored is given up on as step store', async () => {
+    const giveUpReady = () => {
+      for (let i = 1; i < MAX_MESSAGE_RUNS; i++) clock.advance(GIVE_UP_AFTER_MS / 2);
+    };
+    listing([wf('stuck')]);
+    // The email itself never stores; the placeholder (no content) does.
+    emails.failCreate = (e) => (e.disposition === 'unreadable' ? undefined : new Error('ValidationException'));
+    for (let i = 1; i < MAX_MESSAGE_RUNS; i++) await service().run();
+    giveUpReady();
+    const last = await service().run();
+    expect(last).toMatchObject({ cursorAdvanced: true, gaveUp: ['stuck'], unreadable: 1 });
+    expect(emails.items.get('stuck')?.gaveUp).toMatchObject({ step: 'store', code: 'Error' });
+  });
+
+  it('keeps holding the cursor when the placeholder can’t be written, and records it on the next run', async () => {
+    const firstFailedAt = clock.now().toISOString();
+    listing([wf('poison')]);
+    mail.fail.get = () => new GoogleApiError('gmail', 'messages.get', 500, 'INCOMPLETE_MESSAGE');
+    for (let i = 1; i < MAX_MESSAGE_RUNS; i++) {
+      await service().run();
+      clock.advance(GIVE_UP_AFTER_MS / 2);
+    }
+    emails.failCreate = () => new Error('ProvisionedThroughputExceeded');
+    const held = await service().run();
+    // Not given up on (it would be lost from the app): still holding, counted on.
+    expect(held).toMatchObject({ cursorAdvanced: false, gaveUp: [], unreadable: 0 });
+    expect(meta.cursor?.historyId).toBe('10');
+    expect(meta.cursor?.failing).toEqual([{ messageId: 'poison', runs: MAX_MESSAGE_RUNS, firstFailedAt }]);
+    expect(logger.lines.filter((l) => l.event === 'sync.message.gave_up_not_recorded')).toHaveLength(1);
+    expect(logger.lines.some((l) => l.event === 'sync.message.gave_up')).toBe(false);
+
+    emails.failCreate = undefined;
+    const next = await service().run();
+    expect(next).toMatchObject({ cursorAdvanced: true, gaveUp: ['poison'], unreadable: 1 });
+    expect(emails.items.get('poison')?.gaveUp?.runs).toBe(MAX_MESSAGE_RUNS + 1);
+  });
+
+  it('treats an existing record of the message as recorded (never overwritten, never added twice)', async () => {
+    listing([wf('poison')]);
+    mail.fail.get = () => new GoogleApiError('gmail', 'messages.get', 500, 'INCOMPLETE_MESSAGE');
+    for (let i = 1; i < MAX_MESSAGE_RUNS; i++) {
+      await service().run();
+      clock.advance(GIVE_UP_AFTER_MS / 2);
+    }
+    emails.failCreate = (e) => (e.disposition === 'unreadable' ? new AlreadyExistsError('SourceEmail') : undefined);
+    expect(await service().run()).toMatchObject({ cursorAdvanced: true, gaveUp: ['poison'], unreadable: 0 });
+    expect(emails.items.has('poison')).toBe(false);
   });
 
   it('does not give up on mail during an outage: many quick failed runs only delay it', async () => {
