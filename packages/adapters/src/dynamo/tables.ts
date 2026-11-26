@@ -38,6 +38,13 @@ export const TABLES = {
         partitionKey: { name: 'disposition', type: 'S' },
         sortKey: { name: 'internalDate', type: 'N' },
       },
+      // Sparse: only emails still waiting in Needs attention. `waiting` (= the disposition) is derived by the repo on
+      // every write and stripped on read (ADR-0024), so the list stays exact however many emails were dismissed.
+      {
+        name: 'byWaiting',
+        partitionKey: { name: 'waiting', type: 'S' },
+        sortKey: { name: 'internalDate', type: 'N' },
+      },
     ],
   },
   suggestions: {
@@ -90,8 +97,8 @@ function keySchema(pk: KeyDef, sk: KeyDef | undefined) {
   ];
 }
 
-/** The `CreateTable` request for `def` under `prefix`. */
-export function toCreateTableInput(def: TableDef, prefix: string): CreateTableCommandInput {
+/** Every key attribute of the table and its indexes, each once (throws if one is declared with two types). */
+export function attributeDefinitions(def: TableDef): { AttributeName: string; AttributeType: AttrType }[] {
   const attrs = new Map<string, AttrType>();
   for (const k of [def.partitionKey, def.sortKey, ...def.indexes.flatMap((i) => [i.partitionKey, i.sortKey])]) {
     if (!k) continue;
@@ -99,17 +106,25 @@ export function toCreateTableInput(def: TableDef, prefix: string): CreateTableCo
     if (seen && seen !== k.type) throw new Error(`attribute ${k.name} has two types in ${def.name}`);
     attrs.set(k.name, k.type);
   }
+  return [...attrs].map(([AttributeName, AttributeType]) => ({ AttributeName, AttributeType }));
+}
+
+/** The GSI definition DynamoDB expects, for `CreateTable` and `UpdateTable`. */
+export function toIndexInput(i: IndexDef) {
+  return {
+    IndexName: i.name,
+    KeySchema: keySchema(i.partitionKey, i.sortKey),
+    Projection: { ProjectionType: 'ALL' as const },
+  };
+}
+
+/** The `CreateTable` request for `def` under `prefix`. */
+export function toCreateTableInput(def: TableDef, prefix: string): CreateTableCommandInput {
   return {
     TableName: `${prefix}${def.name}`,
     BillingMode: 'PAY_PER_REQUEST',
-    AttributeDefinitions: [...attrs].map(([AttributeName, AttributeType]) => ({ AttributeName, AttributeType })),
+    AttributeDefinitions: attributeDefinitions(def),
     KeySchema: keySchema(def.partitionKey, def.sortKey),
-    ...(def.indexes.length > 0 && {
-      GlobalSecondaryIndexes: def.indexes.map((i) => ({
-        IndexName: i.name,
-        KeySchema: keySchema(i.partitionKey, i.sortKey),
-        Projection: { ProjectionType: 'ALL' },
-      })),
-    }),
+    ...(def.indexes.length > 0 && { GlobalSecondaryIndexes: def.indexes.map(toIndexInput) }),
   };
 }
