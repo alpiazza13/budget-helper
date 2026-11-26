@@ -2695,6 +2695,8 @@ export interface components {
             runId: string;
         };
         SyncStatus: {
+            /** Format: email */
+            gmailAccount: string;
             initialized: boolean;
             lastError?: string;
             /** Format: date-time */

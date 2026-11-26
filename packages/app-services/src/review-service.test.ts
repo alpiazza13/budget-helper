@@ -54,6 +54,7 @@ const service = () =>
         'wellsfargo:1111': { tab: 'spending', method: 'Autograph Card' },
         'bofa:*': { tab: 'partner_spending', method: 'Credit Card' },
       },
+      gmailAccount: 'inbox@example.com',
     },
   );
 
@@ -446,6 +447,7 @@ describe('sync now', () => {
       lastError: 'GoogleApiError: x',
       pendingCount: 1,
       resolveAction: 'label',
+      gmailAccount: 'inbox@example.com',
     });
   });
 });

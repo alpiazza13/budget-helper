@@ -80,7 +80,7 @@ export function wireApp(config: ApiConfig, opts: WireOptions): Wired {
           logger,
           newId: () => newId(),
         },
-        { partnerNames: config.PARTNER_NAMES, cardRoutes: config.CARD_ROUTES },
+        { partnerNames: config.PARTNER_NAMES, cardRoutes: config.CARD_ROUTES, gmailAccount: config.GMAIL_ACCOUNT },
       ),
     };
   };

@@ -3888,12 +3888,17 @@
               "label",
               "trash"
             ]
+          },
+          "gmailAccount": {
+            "type": "string",
+            "format": "email"
           }
         },
         "required": [
           "initialized",
           "pendingCount",
-          "resolveAction"
+          "resolveAction",
+          "gmailAccount"
         ],
         "additionalProperties": false
       },

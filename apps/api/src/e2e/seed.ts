@@ -209,6 +209,24 @@ export async function seedWorld(clock: Clock): Promise<World> {
     );
     await stores.emails.create(e.email);
   }
+  // A message sync gave up on (item 3 before Stage 8): a placeholder with no content, no blobs, no thread.
+  await stores.emails.create({
+    messageId: 'm-x1',
+    from: '',
+    subject: '',
+    internalDate: Date.parse(T(5)),
+    disposition: 'unreadable',
+    suggestionIds: [],
+    version: 0,
+    gaveUp: {
+      at: T(1),
+      firstFailedAt: T(5),
+      runs: 3,
+      step: 'fetch',
+      code: 'GoogleApiError: gmail getMessage failed: HTTP 500 INCOMPLETE_MESSAGE',
+    },
+    ingestedAt: T(1),
+  });
 
   await stores.rules.createVersion({
     text: 'Groceries: put the store name in Period.',
@@ -226,7 +244,7 @@ export function servicesFor(world: World, clock: Clock): Services {
     publish: new PublishService({ ...stores, clock, logger: quietLogger, newId }),
     review: new ReviewService(
       { ...stores, syncTrigger: stores.trigger, clock, logger: quietLogger, newId },
-      { partnerNames: ['Partner Name'], cardRoutes: CARD_ROUTES },
+      { partnerNames: ['Partner Name'], cardRoutes: CARD_ROUTES, gmailAccount: 'inbox@example.com' },
     ),
   };
 }

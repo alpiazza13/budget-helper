@@ -133,6 +133,7 @@ export function makeTestApp(config: Partial<AppDeps['config']> = {}): TestApp {
       {
         partnerNames: ['Partner Name'],
         cardRoutes: { 'wellsfargo:1111': { tab: 'spending', method: 'Autograph Card' } },
+        gmailAccount: 'inbox@example.com',
       },
     ),
   });

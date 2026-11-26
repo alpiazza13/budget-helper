@@ -78,6 +78,8 @@ export interface ReviewSettings {
   /** Partner name variants (`PARTNER_NAMES`), for candidate ranking only. Never returned or logged. */
   partnerNames: readonly string[];
   cardRoutes: CardRoutes;
+  /** `GMAIL_ACCOUNT`, returned by `syncStatus` for "Open in Gmail" links. Never logged. */
+  gmailAccount: string;
 }
 
 export interface SuggestionView {
@@ -381,6 +383,7 @@ export class ReviewService {
       ...(request === undefined ? {} : { lastRequestedAt: request.requestedAt }),
       pendingCount: Math.min(pendingCount, MAX_PENDING_COUNT),
       resolveAction: this.deps.mail.resolveAction,
+      gmailAccount: this.settings.gmailAccount,
     };
   }
 

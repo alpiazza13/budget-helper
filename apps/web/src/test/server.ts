@@ -13,6 +13,7 @@ export const SYNC_STATUS = {
   lastSuccessAt: '2026-11-20T15:00:00.000Z',
   pendingCount: 0,
   resolveAction: 'none',
+  gmailAccount: 'inbox@example.com',
 };
 
 export const TABS = {
