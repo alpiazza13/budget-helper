@@ -451,7 +451,10 @@ export class SyncService {
       const entry = { messageId, runs: (before?.runs ?? 0) + 1, firstFailedAt: before?.firstFailedAt ?? runAt };
       const due = entry.runs >= MAX_MESSAGE_RUNS && now - new Date(entry.firstFailedAt).getTime() >= GIVE_UP_AFTER_MS;
       if (before?.gaveUp) {
-        // Already given up (and recorded) in an earlier run: logged and recorded once only.
+        // Given up in an earlier run but still listed and failing: normally that's code from before the placeholders
+        // (a recorded message is skipped as stored). Record it now, best effort (a no-op if a record exists); it was
+        // logged when given up and no longer holds the cursor either way.
+        await this.recordGaveUp(messageId, entry, failure, runAt, run);
         failing.push({ ...entry, gaveUp: true });
       } else if (due && (await this.recordGaveUp(messageId, entry, failure, runAt, run))) {
         failing.push({ ...entry, gaveUp: true });

@@ -94,6 +94,36 @@ describe.skipIf(!available)('0002-email-waiting (DynamoDB Local)', () => {
     expect((await raw(unparsed.messageId))?.version).toBe(1);
   });
 
+  it('skips an email that stopped waiting between the scan and the re-read (e.g. now suggested)', async () => {
+    const e = makeEmail({ disposition: 'ignored' });
+    await putOld(e);
+    let puts = 0;
+    const changed: Pick<Repos, 'emails'> = {
+      // The migration calls only get and update (a spread of the class instance copies no methods).
+      emails: {
+        ...repos.emails,
+        get: async (id) => {
+          const cur = await repos.emails.get(id);
+          return cur && { ...cur, disposition: 'suggested' as const };
+        },
+        update: (next, expected) => {
+          puts++;
+          return repos.emails.update(next, expected);
+        },
+      },
+    };
+    const logs: string[] = [];
+    await backfillWaiting({
+      ctx: ctx(),
+      repos: changed,
+      log: (m) => logs.push(m),
+      renewLock: () => Promise.resolve(),
+    });
+    expect(logs[0]).toMatch(/skipped \(changed meanwhile\) 1/);
+    expect(puts).toBe(0);
+    expect((await raw(e.messageId))?.version).toBe(0);
+  });
+
   it('an email dismissed while the backfill runs stays dismissed and out of the index', async () => {
     const e = makeEmail({ disposition: 'unparsed' });
     await putOld(e);
@@ -105,7 +135,8 @@ describe.skipIf(!available)('0002-email-waiting (DynamoDB Local)', () => {
         ...repos.emails,
         get: (id) => repos.emails.get(id),
         update: async (next, expected) => {
-          if (!raced) {
+          // Only this test's email (earlier tests leave others in the shared table).
+          if (!raced && next.messageId === e.messageId) {
             raced = true;
             const cur = await repos.emails.get(next.messageId);
             if (cur) await repos.emails.update({ ...cur, dismissedAt }, cur.version);

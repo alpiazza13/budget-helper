@@ -512,6 +512,23 @@ describe('SyncService.run', () => {
       { messageId: 'flaky', runs: 1, firstFailedAt: clock.now().toISOString() },
     ]);
     expect(logger.lines.some((l) => l.event === 'sync.message.gave_up')).toBe(false);
+    // Given up on before placeholders existed: recorded now, so it isn't missing from the app.
+    expect(summary.unreadable).toBe(1);
+    expect(emails.items.get('poison')).toMatchObject({ disposition: 'unreadable', internalDate: Date.parse(old) });
+    expect(emails.items.has('flaky')).toBe(false);
+  });
+
+  it('a given-up message whose placeholder can’t be written still doesn’t hold the cursor', async () => {
+    const old = new Date(clock.ms - GIVE_UP_AFTER_MS).toISOString();
+    meta.cursor = {
+      historyId: '10',
+      failing: [{ messageId: 'poison', runs: MAX_MESSAGE_RUNS, firstFailedAt: old, gaveUp: true }],
+    };
+    listing([wf('poison')]);
+    mail.fail.get = () => new GoogleApiError('gmail', 'messages.get', 500, 'INCOMPLETE_MESSAGE');
+    emails.failCreate = () => new Error('ProvisionedThroughputExceeded');
+    expect(await service().run()).toMatchObject({ cursorAdvanced: true, unreadable: 0 });
+    expect(logger.lines.some((l) => l.event === 'sync.message.gave_up_not_recorded')).toBe(true);
   });
 
   it('does not advance the cursor when storing the email fails', async () => {
