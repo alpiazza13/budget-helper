@@ -26,8 +26,9 @@ Do not modify any files. Bash is only for read-only commands: `git diff`, `git l
 - Sheet writes: columns A–F only, header check before writing, `USER_ENTERED`, numbers/dates as real values, next row found via column A (never `values.append`).
 - Adjust operations verify the `expected` row snapshot before writing.
 - Appends are idempotent on retry (the `writing` state is checked before re-writing).
-- Nothing in tests or local defaults can write to the real spreadsheet or trash real email (`GMAIL_TRASH_ENABLED` default false; live tests gated by `LIVE_TESTS=1`).
-- Trashing is per message, never per thread, and only when all linked suggestions are terminal.
+- Nothing in tests or local defaults can write to the real spreadsheet or trash real email (`.env.example` has `GMAIL_RESOLVE_ACTION=none`; local dev may use `label`, never `trash`; live tests force `none` and are gated by `LIVE_TESTS=1`; CLAUDE.md rule 3, ADR-0023).
+- Resolving (label or trash) is per message, never per thread, and only when all linked suggestions are terminal (or by Dismiss). Every caller goes through `MailPort.resolve` and decides only on `resolved === undefined`, disposition and suggestion statuses, never on the mode: a check on `action === 'trash'` (or a revived `trashedAt`) would let a labeled email be trashed later.
+- Migrations: each rewrite is conditional on the scanned schema version and the item's `version`; writers are stopped while migrating (scripts/migrations/README.md).
 - The LLM never produces amounts for known senders.
 
 ### 3. Correctness against the design

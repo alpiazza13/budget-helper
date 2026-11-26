@@ -1,4 +1,5 @@
 import { GoogleApiError, WrongMailboxError } from '@budget-helper/app-services';
+import type { ResolveAction } from '@budget-helper/contracts';
 import { describe, expect, it } from 'vitest';
 import { loadGmailConfig } from '../config.js';
 import { describeGoogleError } from './errors.js';
@@ -6,13 +7,13 @@ import { apiError, fakeGoogle, type FakeRoute } from './fake-google.js';
 import { createGmailAdapter } from './gmail-adapter.js';
 
 // Synthetic values only (CLAUDE.md rule 1).
-const config = (trash = false) =>
+const config = (action: ResolveAction = 'none') =>
   loadGmailConfig({
     GMAIL_ACCOUNT: 'budget-inbox@example.com',
     GMAIL_OAUTH_CLIENT_ID: 'client-id',
     GMAIL_OAUTH_CLIENT_SECRET: 'client-secret',
     GMAIL_REFRESH_TOKEN: 'refresh-token',
-    GMAIL_TRASH_ENABLED: String(trash),
+    GMAIL_RESOLVE_ACTION: action,
   });
 
 const INBOX = 'budget-inbox@example.com';
@@ -22,9 +23,9 @@ const profile = (historyId: string, emailAddress = INBOX): FakeRoute => ({
   body: { emailAddress, historyId },
 });
 
-const adapter = (routes: FakeRoute[], trash = false) => {
+const adapter = (routes: FakeRoute[], action: ResolveAction = 'none') => {
   const fake = fakeGoogle(routes);
-  return { gmail: createGmailAdapter(config(trash), { fetchImplementation: fake.fetch, retries: 0 }), ...fake };
+  return { gmail: createGmailAdapter(config(action), { fetchImplementation: fake.fetch, retries: 0 }), ...fake };
 };
 
 const CRLF = '\r\n';
@@ -83,10 +84,10 @@ describe('GmailAdapter', () => {
       expect((err as Error).message).not.toMatch(/@/);
     });
 
-    it('refuses before trashing, too', async () => {
-      const { gmail, calls } = adapter([profile('1', 'someone-else@example.com')], true);
-      await expect(gmail.trash('abc123')).rejects.toBeInstanceOf(WrongMailboxError);
-      expect(calls.some((c) => c.method === 'POST')).toBe(false);
+    it.each(['label', 'trash'] as const)('refuses before resolving (%s), too', async (action) => {
+      const { gmail, calls } = adapter([profile('1', 'someone-else@example.com')], action);
+      await expect(gmail.resolve('abc123')).rejects.toBeInstanceOf(WrongMailboxError);
+      expect(calls.map((c) => c.url.pathname.split('/').pop())).toEqual(['profile']);
     });
 
     it('checks once per adapter, ignoring case', async () => {
@@ -170,7 +171,8 @@ describe('GmailAdapter', () => {
         'messages',
       ]);
       // Every message except drafts (messages.list leaves out Spam and Trash itself): sync stores all mail.
-      expect(calls[3]?.url.searchParams.get('q')).toBe(`-in:drafts after:${since.getTime() / 1000}`);
+      // Resolved mail labeled `processed` is left out in every mode (owner decision D3), like trashed mail.
+      expect(calls[3]?.url.searchParams.get('q')).toBe(`-in:drafts -label:processed after:${since.getTime() / 1000}`);
     });
 
     it('lists all mail since a date (sync:init --since), "now" read before listing', async () => {
@@ -248,32 +250,177 @@ describe('GmailAdapter', () => {
     });
   });
 
-  describe('trash', () => {
-    it('does nothing when GMAIL_TRASH_ENABLED=false', async () => {
+  describe('resolve', () => {
+    const labels = (list: { id: string; name: string }[]): FakeRoute => ({
+      method: 'GET',
+      path: /\/labels$/,
+      body: { labels: list },
+    });
+    const modify = (id = 'abc123', status = 200): FakeRoute => ({
+      method: 'POST',
+      path: new RegExp(`/messages/${id}/modify$`),
+      status,
+      body: status === 200 ? { id } : apiError(status, 'NOT_FOUND', 'x'),
+    });
+    const SYSTEM = [
+      { id: 'INBOX', name: 'INBOX' },
+      { id: 'UNREAD', name: 'UNREAD' },
+    ];
+
+    it('none: makes no request at all (not even a token or mailbox check)', async () => {
       const { gmail, calls, tokenRequests } = adapter([]);
-      expect(await gmail.trash('abc123')).toBe('disabled');
+      expect(gmail.resolveAction).toBe('none');
+      expect(await gmail.resolve('abc123')).toEqual({ status: 'disabled' });
       expect(calls).toHaveLength(0);
       expect(tokenRequests).toHaveLength(0);
     });
 
-    it('trashes one message (never the thread) when enabled', async () => {
+    it('trash: moves one message (never the thread) to Trash', async () => {
       const { gmail, calls } = adapter(
         [profile('1'), { method: 'POST', path: /\/messages\/abc123\/trash$/, body: { id: 'abc123' } }],
-        true,
+        'trash',
       );
-      expect(await gmail.trash('abc123')).toBe('trashed');
+      expect(await gmail.resolve('abc123')).toEqual({ status: 'resolved', action: 'trash' });
       expect(calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual([
         'GET /gmail/v1/users/me/profile',
         'POST /gmail/v1/users/me/messages/abc123/trash',
       ]);
     });
 
-    it('reports a message that is already gone', async () => {
+    it('trash: reports a message that is already gone', async () => {
       const { gmail } = adapter(
         [profile('1'), { method: 'POST', path: /\/trash$/, status: 404, body: apiError(404, 'NOT_FOUND', 'x') }],
-        true,
+        'trash',
       );
-      expect(await gmail.trash('abc123')).toBe('not_found');
+      expect(await gmail.resolve('abc123')).toEqual({ status: 'not_found' });
+    });
+
+    it('label: one modify adds the existing label (any case) and removes UNREAD; the ID is looked up once', async () => {
+      const { gmail, calls } = adapter(
+        [profile('1'), labels([...SYSTEM, { id: 'Label_7', name: 'Processed' }]), modify('abc123'), modify('def456')],
+        'label',
+      );
+      expect(await gmail.resolve('abc123')).toEqual({ status: 'resolved', action: 'label' });
+      expect(await gmail.resolve('def456')).toEqual({ status: 'resolved', action: 'label' });
+      expect(calls.map((c) => `${c.method} ${c.url.pathname.replace('/gmail/v1/users/me', '')}`)).toEqual([
+        'GET /profile',
+        'GET /labels',
+        'POST /messages/abc123/modify',
+        'POST /messages/def456/modify',
+      ]);
+      expect(calls[2]?.body).toEqual({ addLabelIds: ['Label_7'], removeLabelIds: ['UNREAD'] });
+      // Never the thread, never trash.
+      expect(calls.some((c) => /\/threads\/|\/trash$/.test(c.url.pathname))).toBe(false);
+    });
+
+    it('label: creates the label when it is missing', async () => {
+      const { gmail, calls } = adapter(
+        [
+          profile('1'),
+          labels(SYSTEM),
+          { method: 'POST', path: /\/labels$/, body: { id: 'Label_9', name: 'processed' } },
+          modify(),
+        ],
+        'label',
+      );
+      expect(await gmail.resolve('abc123')).toEqual({ status: 'resolved', action: 'label' });
+      expect(calls[2]?.body).toMatchObject({ name: 'processed' });
+      expect(calls[3]?.body).toEqual({ addLabelIds: ['Label_9'], removeLabelIds: ['UNREAD'] });
+    });
+
+    it('label: a create that loses a race (409) lists again instead of failing', async () => {
+      const { gmail, calls } = adapter(
+        [
+          profile('1'),
+          labels(SYSTEM),
+          { method: 'POST', path: /\/labels$/, status: 409, body: apiError(409, 'ALREADY_EXISTS', 'exists') },
+          labels([...SYSTEM, { id: 'Label_3', name: 'processed' }]),
+          modify(),
+        ],
+        'label',
+      );
+      expect(await gmail.resolve('abc123')).toEqual({ status: 'resolved', action: 'label' });
+      expect(calls.at(-1)?.body).toEqual({ addLabelIds: ['Label_3'], removeLabelIds: ['UNREAD'] });
+    });
+
+    it('label: any other create failure is an error, and nothing is modified', async () => {
+      const { gmail, calls } = adapter(
+        [
+          profile('1'),
+          labels(SYSTEM),
+          { method: 'POST', path: /\/labels$/, status: 403, body: apiError(403, 'PERMISSION_DENIED', 'no') },
+        ],
+        'label',
+      );
+      await expect(gmail.resolve('abc123')).rejects.toBeInstanceOf(GoogleApiError);
+      expect(calls.some((c) => c.url.pathname.endsWith('/modify'))).toBe(false);
+    });
+
+    it('label: a cached ID that went stale (400) is looked up again and the modify retried once', async () => {
+      const { gmail, calls } = adapter(
+        [
+          profile('1'),
+          labels([{ id: 'Label_old', name: 'processed' }]),
+          modify('a1'),
+          // The owner deleted and recreated the label: the old ID is refused.
+          {
+            method: 'POST',
+            path: /\/messages\/b2\/modify$/,
+            status: 400,
+            body: apiError(400, 'INVALID_ARGUMENT', 'Invalid label'),
+          },
+          labels([{ id: 'Label_new', name: 'processed' }]),
+          modify('b2'),
+        ],
+        'label',
+      );
+      expect(await gmail.resolve('a1')).toEqual({ status: 'resolved', action: 'label' });
+      expect(await gmail.resolve('b2')).toEqual({ status: 'resolved', action: 'label' });
+      expect(calls.at(-1)?.body).toEqual({ addLabelIds: ['Label_new'], removeLabelIds: ['UNREAD'] });
+    });
+
+    it('label: a 404 with a cached ID is checked with a fresh ID before saying the message is gone', async () => {
+      const { gmail, calls } = adapter(
+        [
+          profile('1'),
+          labels([{ id: 'Label_7', name: 'processed' }]),
+          modify('a1'),
+          modify('b2', 404),
+          labels([{ id: 'Label_7', name: 'processed' }]),
+          modify('b2', 404),
+        ],
+        'label',
+      );
+      await gmail.resolve('a1');
+      expect(await gmail.resolve('b2')).toEqual({ status: 'not_found' });
+      expect(calls.filter((c) => c.url.pathname.endsWith('/labels'))).toHaveLength(2);
+    });
+
+    it('label: a 400 with a freshly looked-up ID is an error, not retried', async () => {
+      const { gmail, calls } = adapter(
+        [
+          profile('1'),
+          labels([{ id: 'Label_7', name: 'processed' }]),
+          { method: 'POST', path: /\/modify$/, status: 400, body: apiError(400, 'INVALID_ARGUMENT', 'x') },
+        ],
+        'label',
+      );
+      await expect(gmail.resolve('abc123')).rejects.toBeInstanceOf(GoogleApiError);
+      expect(calls.filter((c) => c.url.pathname.endsWith('/modify'))).toHaveLength(1);
+    });
+
+    it('label: reports a message that is already gone', async () => {
+      const { gmail } = adapter(
+        [profile('1'), labels([{ id: 'Label_7', name: 'processed' }]), modify('abc123', 404)],
+        'label',
+      );
+      expect(await gmail.resolve('abc123')).toEqual({ status: 'not_found' });
+    });
+
+    it.each(['none', 'label', 'trash'] as const)('%s: refuses an ID that is not a Gmail message ID', async (a) => {
+      const { gmail, calls } = adapter([], a);
+      await expect(gmail.resolve('../labels')).rejects.toThrow('not a Gmail message ID');
+      expect(calls).toHaveLength(0);
     });
   });
 

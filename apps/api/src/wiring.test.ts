@@ -22,7 +22,7 @@ const env = (NODE_ENV: string, extra: Record<string, string> = {}) => ({
   GMAIL_OAUTH_CLIENT_ID: 'gmail-client',
   GMAIL_OAUTH_CLIENT_SECRET: 'gmail-secret',
   GMAIL_REFRESH_TOKEN: 'refresh-token',
-  GMAIL_TRASH_ENABLED: 'true',
+  GMAIL_RESOLVE_ACTION: 'trash',
   CALCIO_SUBJECT_REGEX: '^calcio update$',
   GOOGLE_SERVICE_ACCOUNT_KEY_FILE: '/var/task/sa.json',
   BUDGET_SPREADSHEET_ID: 'SheetId_0123456789abcdefghij',

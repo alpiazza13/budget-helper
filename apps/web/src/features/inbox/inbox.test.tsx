@@ -487,6 +487,22 @@ describe('reject', () => {
     expect(await screen.findByText('Rejected.')).toBeInTheDocument();
     expect(bodies['reject']).toEqual([{ version: 0, note: 'entered by hand' }]);
   });
+
+  it('says what resolving its email will do in Gmail (label: no mention of Trash)', async () => {
+    serve([suggestion()]);
+    server.use(
+      http.get('*/api/sync/status', () =>
+        HttpResponse.json({ initialized: true, pendingCount: 1, resolveAction: 'label' }),
+      ),
+    );
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    await user.click(await screen.findByRole('button', { name: 'Reject' }));
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(dialog).toHaveTextContent(/it gets the “processed” label in Gmail and is marked read/);
+    });
+    expect(dialog).not.toHaveTextContent(/Trash/);
+  });
 });
 
 describe('read-only users', () => {

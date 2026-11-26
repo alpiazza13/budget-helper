@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Draft v1 — approved for implementation |
-| Last updated | 2026-11-24 |
+| Last updated | 2026-11-25 |
 | Related | [ARCHITECTURE.md](ARCHITECTURE.md) · [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) · [ADRs](adr/) |
 
 > **Privacy rule for this repo:** the owner's partner is only ever called "partner" in code, docs, tests, commit messages and logs (the one exception: sign-in events log the signed-in email, §13). Her name, the real partner tab title, card digits, email addresses and the spreadsheet ID live only in `.env` (locally) and SSM Parameter Store (in AWS). See [ADR-0009](adr/0009-private-values-outside-git.md).
@@ -19,7 +19,7 @@ Purchases and payments generate notification emails (card alerts, Venmo, etc.) t
 **Goals (v1)**
 - Read the budget inbox automatically and turn relevant emails into **suggested budget rows**.
 - Let an authorized user **approve, edit-then-approve, or reject** each suggestion in a web app.
-- Approved suggestions are **written to Google Sheets** (columns A–F only) and the source email is **trashed** once everything from it is resolved.
+- Approved suggestions are **written to Google Sheets** (columns A–F only) and the source email is **resolved** in Gmail (labeled `processed`, or trashed; §11) once everything from it is resolved.
 - The user can always see the **raw email** behind a suggestion.
 - Run **locally first**; later host on AWS for **near-zero monthly cost**.
 - Keep private values (partner identity, card digits, account emails, spreadsheet ID) **out of git**.
@@ -43,7 +43,7 @@ Purchases and payments generate notification emails (card alerts, Venmo, etc.) t
 | F4 | List pending suggestions; view each one with its source email (rendered HTML, plain text, headers). |
 | F5 | Edit a suggestion's fields; approve (with or without edits); reject. |
 | F6 | On approval, write to the sheet: append a row and/or adjust an existing row's price (reimbursements). |
-| F7 | Trash a source email when every suggestion linked to it is resolved (configurable; disabled in dev). |
+| F7 | Resolve a source email in Gmail when every suggestion linked to it is resolved: nothing, label it `processed` and mark it read, or trash it (`GMAIL_RESOLVE_ACTION`, §11; never `trash` in dev). |
 | F8 | Record an audit log of every user action (before/after state). |
 | F9 | Sign in with Google; only allowlisted users get in; permissions are per user (`read`, `write`, `admin`). |
 | F10 | Manual "Sync now" plus a scheduled sync. |
@@ -57,7 +57,7 @@ Purchases and payments generate notification emails (card alerts, Venmo, etc.) t
 | N3 | Private values are never in source control, enforced by gitleaks in a pre-commit hook and in CI. |
 | N4 | Ingest is idempotent: re-running sync never duplicates suggestions. |
 | N5 | Sheet writes are safe: header verification, row-content verification before adjustments, no double appends on retry. |
-| N6 | Fully runnable locally with a **dev copy** of the spreadsheet and trashing disabled. |
+| N6 | Fully runnable locally with a **dev copy** of the spreadsheet and `GMAIL_RESOLVE_ACTION` `none` or `label` (never `trash`). |
 | N7 | Typed end to end (TypeScript strict, shared zod schemas, OpenAPI contract). |
 | N8 | Docs are updated in the same change as the code. |
 
@@ -115,7 +115,7 @@ Gmail ──sync──▶ SourceEmail ──parse──▶ ParsedEvent[] ──r
 User: edit / approve / reject ◀──────────────────────────────────────────────────────────────────────┘
           │ approve
           ▼
-     Publish ops to Sheets ──▶ Suggestion(published) ──▶ memory update ──▶ trash email if all resolved
+     Publish ops to Sheets ──▶ Suggestion(published) ──▶ memory update ──▶ resolve email if all resolved
 ```
 
 1. **Sync** (scheduled every 15 min and on demand): call `history.list` from the stored `historyId`, collect `messagesAdded`, and fetch each one, skipping Spam, Trash, drafts and mail the inbox sent. If the history cursor has expired (404), fall back to `messages.list` (all mail, Trash excluded) since the last successful sync date. Skip message IDs already stored (idempotent).
@@ -213,14 +213,24 @@ pending ──approve──▶ publishing ──ok──▶ published
 - Values are written with `valueInputOption=USER_ENTERED` as real numbers and dates. A text price would be skipped by the sheet's `SUM` total. Text cells (description, category, method, location, notes, period) get a leading apostrophe **only where Sheets would otherwise change the text**, so a merchant name from an email can never become a formula and values like `3/4` aren't turned into dates. Checked after leading spaces, the triggers are: a start of `=`, `+`, `-`, `@` (a formula), `'` (Sheets would drop the original one) or `#` (an error value like `#N/A`); any number character, including full-width and other scripts' digits (numbers, dates, times, percent, currency: `3/4`, `Mar 5`, `5%`, `$5`, `3pm`); and `TRUE`/`FALSE` in any case. Everything else (plain words, `$x`, `Jan`) is written as is, because the apostrophe leaves a hidden "forced text" marker that the spending tabs' Table dropdown columns (Category, Method) don't accept as a choice, so the row would lose its colored chip. None of the dropdown options contains a digit or another trigger (checked on the dev copy). Full-width look-alikes (`＝1+1`, `＋1`, `＠x`, `＃N/A`, `ＴＲＵＥ`, `１２`, `１２％`) and `−1` (U+2212) stay text in Sheets without the apostrophe (checked on the dev copy), so the triggers need no full-width forms. Full-width digits still get the apostrophe, which is harmless.
 - The "next row" is found from the last non-empty cell in column A, never with `values.append`, because summary formulas sit to the right of the data. If the tab has no blank rows left, the app first adds the missing blank row at the bottom, as you would by hand ([ADR-0017](adr/0017-grow-full-tabs.md)).
 
-## 11. Email trashing
+## 11. Resolving emails (label or trash)
 
-- Trash **one message** (`users.messages.trash`) at a time, never the whole thread. Alerts with the same subject share a thread.
-- `suggested` emails: trash when every linked suggestion is `published` or `rejected`.
-- **Every email is seen by the owner before it is trashed** (owner rule, Stage 7b), either as the source of a suggestion they published or rejected (a second Venmo copy linked to it counts) or on its own: the app never decides by itself that an email is done. `unparsed` emails and `ignored` ones (Venmo requests, statements) are listed under "Needs attention" and trashed only when the user clicks "Dismiss" (`POST /emails/{id}/dismiss`, which records `dismissedAt` and `dismissedBy`). The former `AUTO_TRASH_IGNORED` option was removed for this reason; a leftover line in `.env` is reported as an unknown key and ignored.
-- Trashing after a publish or reject is best effort: a failure is logged, and the email is tried again when a sibling suggestion is resolved. A suggestion whose source email was never stored (sync gave up on it) is skipped.
-- Never permanently delete. The OAuth scope is `gmail.modify`, which can't permanently delete anyway.
-- `GMAIL_TRASH_ENABLED=false` in dev. The Gmail adapter then makes no request and reports `disabled`; the caller logs what it *would* have trashed (`would trash <messageId>`).
+When an email is done, the app **resolves** it in Gmail. What that means is one setting, `GMAIL_RESOLVE_ACTION` ([ADR-0023](adr/0023-resolve-action.md); item 6 before Stage 8):
+
+| Value | What happens in Gmail | Where |
+|---|---|---|
+| `none` | nothing; the caller logs `would resolve <messageId>` | local dev, live tests (always) |
+| `label` | one `messages.modify`: adds the `processed` label and removes `UNREAD` (marked read); the email stays in the inbox | local dev, Stage 8 dogfooding against the real inbox |
+| `trash` | `messages.trash`: moves it to Trash | after Stage 8's switch, and AWS; never local dev (CLAUDE.md rule 3) |
+
+- **Whether** an email is done is decided in one place per situation, the same in every mode; only the Gmail adapter (`MailPort.resolve`) looks at the setting. So an email is trashed under `trash` exactly when it would have been labeled under `label`.
+- One **message** at a time, never the whole thread (alerts with the same subject share a thread). Never a permanent delete: the OAuth scope is `gmail.modify`, which can't anyway.
+- `suggested` emails: resolved when every linked suggestion is `published` or `rejected`.
+- **Every email is seen by the owner before it is resolved** (owner rule, Stage 7b), either as the source of a suggestion they published or rejected (a second Venmo copy linked to it counts) or on its own: the app never decides by itself that an email is done. `unparsed` emails and `ignored` ones (Venmo requests, statements) are listed under "Needs attention" and resolved only when the user clicks "Dismiss" (`POST /emails/{id}/dismiss`, which records `dismissedAt` and `dismissedBy`). The former `AUTO_TRASH_IGNORED` option was removed for this reason; a leftover line in `.env` is reported as an unknown key and ignored.
+- **Resolved once, never again**: what ran is stored on the email (`resolved: { at, action }`), and an email with `resolved` set is never acted on again, whatever the setting says later. So emails labeled before a switch from `label` to `trash` stay labeled in the inbox (owner decision B); bulk-trash the `processed` label in Gmail if wanted (RUNBOOK). Nothing is stored under `none`, so emails finished while `none` was set are left as they are after a switch too (unless a sibling suggestion of the same email is resolved later).
+- The `processed` label is found by name (any case: an existing `Processed` is the same label) and created if missing. The listing used after an expired history cursor and by `sync:init --since` leaves out `label:processed` (as it leaves out Trash), in every mode.
+- Resolving after a publish or reject is best effort: a failure is logged, and the email is tried again when a sibling suggestion is resolved. A suggestion whose source email was never stored (sync gave up on it) is skipped.
+- `GMAIL_RESOLVE_ACTION` is required (no default; `.env.example` has `none`). The old `GMAIL_TRASH_ENABLED` is refused with a message naming the new key, so an old `true` can't silently stop trashing.
 
 ## 12. AI usage and data handling
 
@@ -284,4 +294,4 @@ pending ──approve──▶ publishing ──ok──▶ published
 ## 16. Decisions
 
 See [docs/adr](adr/). Summary:
-0002 serverless (no containers in prod) · 0003 DynamoDB · 0004 Zod + OpenAPI with Hono · 0005 poll Gmail history · 0006 deterministic parsers, then the AI · 0007 tab schemas in code · 0008 Google OIDC + allowlist + session cookie · 0009 private values outside git · 0010 message is the unit of processing · 0011 Vite SPA, not Next.js · 0012 Docker only for local dependencies · 0013 toolchain (Node 24, pnpm 12, TypeScript 6, lefthook, pinned gitleaks) · 0014 decoded, scrubbed parser fixtures · 0015 strict schema versions, upgraded by migrations · 0016 official Google clients behind a value-free error wrapper, raw Gmail messages decoded like the fixtures · 0017 appending to a full tab adds blank rows at the bottom first · 0018 store every budget-inbox email, not only allowlisted senders · 0019 Claude on Bedrock through Anthropic's Bedrock SDK, with structured outputs · 0020 publish inside the approve request; a crash is resumed by retry · 0021 shadcn/ui + Tailwind for the web app's components · 0022 e2e tests against an in-memory API, not the real wiring.
+0002 serverless (no containers in prod) · 0003 DynamoDB · 0004 Zod + OpenAPI with Hono · 0005 poll Gmail history · 0006 deterministic parsers, then the AI · 0007 tab schemas in code · 0008 Google OIDC + allowlist + session cookie · 0009 private values outside git · 0010 message is the unit of processing · 0011 Vite SPA, not Next.js · 0012 Docker only for local dependencies · 0013 toolchain (Node 24, pnpm 12, TypeScript 6, lefthook, pinned gitleaks) · 0014 decoded, scrubbed parser fixtures · 0015 strict schema versions, upgraded by migrations · 0016 official Google clients behind a value-free error wrapper, raw Gmail messages decoded like the fixtures · 0017 appending to a full tab adds blank rows at the bottom first · 0018 store every budget-inbox email, not only allowlisted senders · 0019 Claude on Bedrock through Anthropic's Bedrock SDK, with structured outputs · 0020 publish inside the approve request; a crash is resumed by retry · 0021 shadcn/ui + Tailwind for the web app's components · 0022 e2e tests against an in-memory API, not the real wiring · 0023 one setting for what resolving an email does (none, label `processed`, trash).

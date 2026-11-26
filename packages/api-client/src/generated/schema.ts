@@ -317,7 +317,7 @@ export interface paths {
         put?: never;
         /**
          * Dismiss an unparsed or ignored email
-         * @description Trashes it (with `GMAIL_TRASH_ENABLED=false` only logs it) and marks it dismissed.
+         * @description Resolves it in Gmail per `GMAIL_RESOLVE_ACTION` (`label`: labels it `processed` and marks it read; `trash`: moves it to Trash; `none`: only logs it) and marks it dismissed.
          */
         post: {
             parameters: {
@@ -1851,12 +1851,16 @@ export interface components {
                 internalDate: number;
                 messageId: string;
                 parserId?: string;
+                resolved?: {
+                    /** @enum {string} */
+                    action: "label" | "trash";
+                    /** Format: date-time */
+                    at: string;
+                };
                 subject: string;
                 suggestionIds: string[];
                 threadId: string;
                 to?: string;
-                /** Format: date-time */
-                trashedAt?: string;
                 version: number;
             };
             suggestions: {
@@ -2039,12 +2043,16 @@ export interface components {
                 internalDate: number;
                 messageId: string;
                 parserId?: string;
+                resolved?: {
+                    /** @enum {string} */
+                    action: "label" | "trash";
+                    /** Format: date-time */
+                    at: string;
+                };
                 subject: string;
                 suggestionIds: string[];
                 threadId: string;
                 to?: string;
-                /** Format: date-time */
-                trashedAt?: string;
                 version: number;
             }[];
         };
@@ -2116,12 +2124,16 @@ export interface components {
             internalDate: number;
             messageId: string;
             parserId?: string;
+            resolved?: {
+                /** @enum {string} */
+                action: "label" | "trash";
+                /** Format: date-time */
+                at: string;
+            };
             subject: string;
             suggestionIds: string[];
             threadId: string;
             to?: string;
-            /** Format: date-time */
-            trashedAt?: string;
             version: number;
         };
         Suggestion: {
@@ -2293,9 +2305,13 @@ export interface components {
                 from: string;
                 internalDate: number;
                 messageId: string;
+                resolved?: {
+                    /** @enum {string} */
+                    action: "label" | "trash";
+                    /** Format: date-time */
+                    at: string;
+                };
                 subject: string;
-                /** Format: date-time */
-                trashedAt?: string;
             }[];
             interactions: {
                 /** @enum {string} */
@@ -2648,6 +2664,8 @@ export interface components {
             /** Format: date-time */
             lastSuccessAt?: string;
             pendingCount: number;
+            /** @enum {string} */
+            resolveAction: "none" | "label" | "trash";
         };
         TabsMeta: {
             tabs: {

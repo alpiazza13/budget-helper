@@ -5,13 +5,16 @@
  * - New mail: `history.list` from the stored history ID, all pages. If Gmail no longer has that history (404, after
  *   about a week), `messages.list` of all mail (Spam, Trash and drafts excluded) since the caller's last success.
  * - Content: `messages.get(format=raw)`, decoded like the fixtures (`mime.ts`, ADR-0016).
- * - Trash: one message at a time, only when `GMAIL_TRASH_ENABLED=true`.
+ * - Resolve (`GMAIL_RESOLVE_ACTION`, DESIGN §11, ADR-0023): one message at a time, never the thread. `none` makes no
+ *   request; `label` adds the `processed` label and removes `UNREAD` in one `messages.modify`; `trash` is
+ *   `messages.trash` (never a permanent delete).
  * - Mailbox check: before the first real request, the token's mailbox must be `GMAIL_ACCOUNT`.
  *
  * Never logs: message IDs are returned to the caller, which may log them; content never leaves as an error.
  */
-import type { FetchedMessage, MailPort, NewMessageIds, TrashResult } from '@budget-helper/app-services';
+import type { FetchedMessage, MailPort, NewMessageIds, ResolveResult } from '@budget-helper/app-services';
 import { GoogleApiError, WrongMailboxError } from '@budget-helper/app-services';
+import type { ResolveAction } from '@budget-helper/contracts';
 import { gmail, type gmail_v1 } from '@googleapis/gmail';
 import { OAuth2Client } from 'google-auth-library';
 import type { GmailConfig } from '../config.js';
@@ -31,15 +34,20 @@ export interface GmailAdapterOptions {
    * (`WrongMailboxError` otherwise), so a refresh token from the wrong account can't read or trash its mail.
    */
   account: string;
-  /** `GMAIL_TRASH_ENABLED`. When false, `trash` makes no request. */
-  trashEnabled: boolean;
+  /** `GMAIL_RESOLVE_ACTION`. Under `none`, `resolve` makes no request. */
+  resolveAction: ResolveAction;
 }
 
+/** The label `resolve` applies under `label` (owner decision D2: fixed, not configurable). */
+export const PROCESSED_LABEL = 'processed';
+
 /**
- * The listing search: every message (sync stores all of them, ADR-0018) except drafts. `messages.list` already
- * leaves out Spam and Trash: processed mail is in Trash and must not come back.
+ * The listing search: every message (sync stores all of them, ADR-0018) except drafts and mail already labeled
+ * `processed`. `messages.list` already leaves out Spam and Trash. So resolved mail never comes back in a listing,
+ * whichever action resolved it (owner decision D3: in every mode, so it stays right after a `label` → `trash`
+ * switch; harmless when the label doesn't exist).
  */
-export const LISTING_QUERY = '-in:drafts';
+export const LISTING_QUERY = `-in:drafts -label:${PROCESSED_LABEL}`;
 
 function assertMessageId(id: string): void {
   if (!MESSAGE_ID.test(id)) throw new Error('not a Gmail message ID');
@@ -49,9 +57,15 @@ export class GmailAdapter implements MailPort {
   private readonly users: gmail_v1.Resource$Users;
   /** Set once the token's mailbox matched `account` (one check per adapter, i.e. per run). */
   private verified = false;
+  /** The `processed` label's ID, once found or created (one lookup per adapter). */
+  private processedLabelId: string | undefined;
 
   constructor(private readonly opts: GmailAdapterOptions) {
     this.users = opts.client.users;
+  }
+
+  get resolveAction(): ResolveAction {
+    return this.opts.resolveAction;
   }
 
   /** The mailbox's current history ID, after checking the token is for `account`. */
@@ -160,12 +174,75 @@ export class GmailAdapter implements MailPort {
     return { message, threadId, ...(historyId ? { historyId } : {}), labelIds: labelIds ?? [] };
   }
 
-  async trash(id: string): Promise<TrashResult> {
+  async resolve(id: string): Promise<ResolveResult> {
     assertMessageId(id);
-    if (!this.opts.trashEnabled) return 'disabled';
+    const action = this.opts.resolveAction;
+    if (action === 'none') return { status: 'disabled' };
     await this.ensureMailbox();
-    const res = await callGoogleOr404('gmail', 'messages.trash', () => this.users.messages.trash({ userId: 'me', id }));
-    return res ? 'trashed' : 'not_found';
+    if (action === 'trash') {
+      const res = await callGoogleOr404('gmail', 'messages.trash', () =>
+        this.users.messages.trash({ userId: 'me', id }),
+      );
+      return res ? { status: 'resolved', action } : { status: 'not_found' };
+    }
+    const cached = this.processedLabelId !== undefined;
+    try {
+      const first = await this.modify(id, await this.processedLabel());
+      // A 404 with a cached label ID may mean the label is gone, not the message: check again with a fresh ID.
+      if (first || !cached) return first ? { status: 'resolved', action } : { status: 'not_found' };
+    } catch (e) {
+      // A 400 with a cached ID: the label was deleted or recreated since it was looked up (the API process and a warm
+      // Lambda keep one adapter). Anything else, or a fresh ID, is a real failure.
+      if (!cached || !(e instanceof GoogleApiError) || e.status !== 400) throw e;
+    }
+    this.processedLabelId = undefined;
+    const retried = await this.modify(id, await this.processedLabel());
+    return retried ? { status: 'resolved', action } : { status: 'not_found' };
+  }
+
+  /** One request: the label and "read" together, so an email is never half-done. `undefined`: no such message. */
+  private modify(id: string, labelId: string) {
+    return callGoogleOr404('gmail', 'messages.modify', () =>
+      this.users.messages.modify({
+        userId: 'me',
+        id,
+        requestBody: { addLabelIds: [labelId], removeLabelIds: ['UNREAD'] },
+      }),
+    );
+  }
+
+  /**
+   * The `processed` label's ID: found by name (case-insensitively, so an existing `Processed` is the same label), or
+   * created. If another process created it meanwhile, `labels.create` answers 409 and the list is read again.
+   */
+  private async processedLabel(): Promise<string> {
+    if (this.processedLabelId !== undefined) return this.processedLabelId;
+    let id = await this.findProcessedLabel();
+    if (id === undefined) {
+      try {
+        const res = await callGoogle('gmail', 'labels.create', () =>
+          this.users.labels.create({
+            userId: 'me',
+            requestBody: { name: PROCESSED_LABEL, labelListVisibility: 'labelShow', messageListVisibility: 'show' },
+          }),
+        );
+        id = res.data.id ?? undefined;
+        if (id === undefined) throw new GoogleApiError('gmail', 'labels.create', res.status, 'MISSING_LABEL_ID');
+      } catch (e) {
+        if (!(e instanceof GoogleApiError) || e.status !== 409) throw e;
+        id = await this.findProcessedLabel();
+        // Created by someone else, yet still not listed: say so rather than "no response".
+        if (id === undefined) throw new GoogleApiError('gmail', 'labels.list', 200, 'LABEL_NOT_LISTED_AFTER_409');
+      }
+    }
+    this.processedLabelId = id;
+    return id;
+  }
+
+  private async findProcessedLabel(): Promise<string | undefined> {
+    const res = await callGoogle('gmail', 'labels.list', () => this.users.labels.list({ userId: 'me' }));
+    const label = (res.data.labels ?? []).find((l) => l.name?.toLowerCase() === PROCESSED_LABEL);
+    return label?.id ?? undefined;
   }
 }
 
@@ -188,6 +265,6 @@ export function createGmailAdapter(config: GmailConfig, opts: GoogleClientOption
   return new GmailAdapter({
     client: createGmailClient(config, opts),
     account: config.GMAIL_ACCOUNT,
-    trashEnabled: config.GMAIL_TRASH_ENABLED,
+    resolveAction: config.GMAIL_RESOLVE_ACTION,
   });
 }

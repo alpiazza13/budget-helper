@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { EmailDisposition, Interaction, ParsingRules, SourceEmail } from './entities.js';
+import { EmailDisposition, Interaction, ParsingRules, ResolveAction, SourceEmail } from './entities.js';
 import { DataRowNumber, Operation } from './operations.js';
 import { IsoDateTime, Ulid } from './primitives.js';
 import { SheetSpendingRow, SpendingTabKey, TabKey } from './rows.js';
@@ -36,7 +36,7 @@ export const EmailSummary = SourceEmail.pick({
   subject: true,
   internalDate: true,
   disposition: true,
-  trashedAt: true,
+  resolved: true,
   dismissedAt: true,
 });
 export type EmailSummary = z.infer<typeof EmailSummary>;
@@ -138,6 +138,8 @@ export const SyncStatus = z.strictObject({
   /** The last "Sync now". */
   lastRequestedAt: IsoDateTime.optional(),
   pendingCount: z.number().int().min(0),
+  /** `GMAIL_RESOLVE_ACTION`: what Dismiss (and resolving after approve/reject) does in Gmail, for the app's copy. */
+  resolveAction: ResolveAction,
 });
 export type SyncStatus = z.infer<typeof SyncStatus>;
 

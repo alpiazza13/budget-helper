@@ -10,6 +10,8 @@ import {
 } from '../../components/ui/dialog';
 import { Label } from '../../components/ui/label';
 import { Textarea } from '../../components/ui/textarea';
+import { useResolveAction } from '../../api/queries';
+import { resolveEffect } from '../../lib/resolve-copy';
 
 /**
  * Reject with an optional note (kept in the suggestion's history). Rejecting a failed publish doesn't undo what it
@@ -33,6 +35,7 @@ export function RejectDialog({
   maybeWritten: readonly string[];
 }) {
   const [note, setNote] = useState('');
+  const resolveAction = useResolveAction();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
@@ -42,7 +45,7 @@ export function RejectDialog({
             {written.length === 0 && maybeWritten.length === 0
               ? 'Nothing is written to the sheet.'
               : 'Rejecting writes nothing more to the sheet.'}{' '}
-            Once everything from its email is resolved, the email is moved to Gmail’s Trash (when trashing is enabled).
+            Once everything from its email is resolved, {resolveEffect(resolveAction)}.
           </DialogDescription>
         </DialogHeader>
         {written.length > 0 || maybeWritten.length > 0 ? (

@@ -53,9 +53,9 @@ pnpm sync:watch             # sync every 15 min in the foreground
 ```
 
 ## Sync (budget inbox → local suggestions)
-Reads the real budget inbox (trash disabled), reads the dev sheet (for the duplicate check and the AI's examples), and writes emails and suggestions to local DynamoDB and `.data/blobs/`. **Every** inbox email is stored (not Spam, Trash, drafts or mail the inbox sent; [ADR-0018](adr/0018-store-every-inbox-email.md)); ones no parser handles get the AI fallback with `SUGGESTER=bedrock` (a `fallback` suggestion, or `unparsed` in Needs attention).
+Reads the real budget inbox (`GMAIL_RESOLVE_ACTION=none` or `label`, never `trash`: see [Safety defaults](#safety-defaults-keep-them)), reads the dev sheet (for the duplicate check and the AI's examples), and writes emails and suggestions to local DynamoDB and `.data/blobs/`. **Every** inbox email is stored (not Spam, Trash, drafts or mail the inbox sent; [ADR-0018](adr/0018-store-every-inbox-email.md)); ones no parser handles get the AI fallback with `SUGGESTER=bedrock` (a `fallback` suggestion, or `unparsed` in Needs attention).
 ```bash
-pnpm sync:init --since 2026-11-01   # first time: process mail received since then (Trash excluded)
+pnpm sync:init --since 2026-11-01   # first time: process mail received since then (Trash and label:processed excluded)
 #   or: pnpm sync:init --from-now   # skip everything already in the inbox (cut-over, Stage 8)
 pnpm sync                           # one run, then a summary of counts
 pnpm sync --verbose                 # also one line per stored message (message ID, disposition, counts)
@@ -76,13 +76,14 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
   pnpm sync:init --since 2026-11-01 && pnpm sync --verbose
   ```
 - **Raw emails** are saved under `.data/blobs/emails/<message-id>/` (gitignored, owner-only permissions): `body.html`, `body.txt` (if the email has one) and `headers.json` (decoded From/To/Subject/Date, thread, labels). The folder name is the message ID shown by `pnpm sync --verbose` and stored in `bh-dev-SourceEmails`. Prefer `body.txt` / `headers.json` in an editor: opening `body.html` in a browser loads its remote images and tracking pixels directly (bypassing Gmail's image proxy), telling the sender it was opened and from which IP.
-- Only mail that is **not in Trash** is processed, so alerts you've already trashed by hand won't show up. To try more cases, leave a few new alerts in the inbox.
+- Only mail that is **not in Trash** and not labeled `processed` is listed by `sync:init --since` (and after an expired history cursor), so alerts you've already trashed by hand, or the app labeled, won't show up. To try more cases, leave a few new alerts in the inbox.
 - Look at the results in the dynamodb-admin UI ([Local database](#local-database)): `bh-dev-Suggestions` and `bh-dev-SourceEmails`.
-- Output is IDs, counts and codes only. `sync.would_trash messageId=…` lines show what would be trashed with `GMAIL_TRASH_ENABLED=true`.
+- Output is IDs, counts and codes only. `sync.would_resolve messageId=…` lines show a linked Venmo copy that would be resolved under `label` or `trash`; `sync.resolved messageId=… action=label` shows one that was.
 
 ## Safety defaults (keep them)
 - `BUDGET_SPREADSHEET_ID` = **dev copy**.
-- `GMAIL_TRASH_ENABLED=false`: the app logs `would trash <messageId>` instead.
+- `GMAIL_RESOLVE_ACTION=none` (the default in `.env.example`): nothing happens in Gmail; the app logs `would resolve <messageId>` instead. `label` is allowed locally too (CLAUDE.md rule 3, [ADR-0023](adr/0023-resolve-action.md)): finished emails in the **real** inbox get the `processed` label and are marked read, and stay in the inbox; remove the label in Gmail to undo. **Never `trash` in `.env`**; trash is only for the cut-over's `.env.prod-local` ([below](#running-against-the-real-sheet-after-cut-over)).
+- **Upgrading from `GMAIL_TRASH_ENABLED`** (item 6 before Stage 8): the old key is refused (`pnpm config:check` says `replaced by GMAIL_RESOLVE_ACTION`). Replace the line with `GMAIL_RESOLVE_ACTION=none`, stop `pnpm dev` / `sync:watch`, and run `pnpm migrate` once (stored emails go to schema version 2; until then the app refuses them with "run pnpm migrate"). `pnpm migrate` and `db:*` work even before `.env` is fixed.
 - `SUGGESTER=fake` (or `off`) when you're offline or don't want Bedrock charges; suggestions are deterministic placeholders.
 - `pnpm eval` reads the dev sheet (read-only) and calls Bedrock (about 24 calls plus up to 50 approval cases; it prints the token counts); `pnpm eval --fake` checks the harness for free. Fill in `enrichment.expected.json` next to the fixtures for it to score enrichments (PARSERS.md "Fixtures"); `--show` prints the values for fixture and synthetic cases.
 - Never set `GOOGLE_SDK_NODE_LOGGING`: the Google client libraries would then log full requests and responses, including email content, rows and tab titles (ADR-0016).
@@ -124,7 +125,7 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 - **Sheets**: aborts unless the spreadsheet title contains `(dev)`. It creates a throwaway tab `bh-live-<id>` in the dev copy, writes and reads test rows there, and deletes the tab at the end. The real tabs are only read (header check, category vocabulary, and that both spending tabs have Category and Method dropdowns). If a run is killed midway, delete the leftover `bh-live-…` tab by hand.
   - The API can't show whether a cell carries the hidden forced-text apostrophe (DESIGN §10), so check by eye after a change to `textCell`: approve a suggestion with `pnpm dev`, then on the dev sheet's new row click Category and Method. The formula bar shows no leading `'`, and both cells show a colored dropdown chip.
 - **Publishing** (`publish.live.test.ts`, its own `bh-live-…` tab): `PublishService` over the real Sheets adapter, with a write that lands and then "crashes"; the retry must leave exactly one row, and a reimbursement must be subtracted once. Run just it with `LIVE_TESTS=1 pnpm test:live packages/adapters/src/google/publish.live.test.ts`.
-- **Gmail**: read-only against the budget inbox (history, the fallback query, decoding the newest few messages from the known alert senders or you, Trash included). Nothing is trashed: trashing is forced off.
+- **Gmail**: read-only against the budget inbox (history, the fallback query, decoding the newest few messages from the known alert senders or you, Trash included; the listing search with and without `-label:processed` over the last 14 days, which must hide nothing while the label doesn't exist). Nothing is labeled or trashed: `GMAIL_RESOLVE_ACTION` is forced to `none`.
 - Output shows pass/fail only: no email content, sheet values or tab titles.
 - Needs `GMAIL_*`, `INGEST_SENDERS` and `SELF_EMAILS` (to find alerts to decode), `BUDGET_SPREADSHEET_ID`, `TAB_*_TITLE` and the service-account key file (`pnpm config:check`).
 
@@ -167,16 +168,16 @@ Swagger UI is at http://localhost:5173/api/docs (`NODE_ENV=development` only; si
 Signing out: the **Sign out** button (`POST /api/auth/logout`; every non-GET request carries `X-Requested-With: budget-helper`: CSRF). Sessions last 12 h; after that the app shows the sign-in page again. With `NODE_ENV=test` only, `POST /api/auth/test-login {"email": …}` signs in an allowlisted user without Google (for e2e tests); the Lambda runs only with `NODE_ENV=production`.
 
 ## Reviewing in the web app
-`pnpm dev:api` (and so `pnpm dev`) needs what sync needs too (Gmail, Sheets, identity, `SUGGESTER`; `pnpm config:check`), because the API trashes mail, writes the **dev sheet** and runs "Sync now" in its own process. Its startup line says whether trash is enabled.
+`pnpm dev:api` (and so `pnpm dev`) needs what sync needs too (Gmail, Sheets, identity, `SUGGESTER`; `pnpm config:check`), because the API resolves mail (label or trash), writes the **dev sheet** and runs "Sync now" in its own process. Its startup line says `resolve emails: none|label|trash`.
 
 Sign in at http://localhost:5173 (above). The app is built for a laptop window: the pending suggestions are on the left, the open one on the right (narrower than 768 px they're separate screens).
 - **Approve** writes the row(s) to the sheet inside the request; a toast says where they went (`Spending row 214`), or why not (`publish_failed`, in plain words; RUNBOOK). The card leaves the list at once and comes back if the API refuses (`version_conflict`: someone changed it, it's reloaded; `sheet_busy`: try again in a moment).
 - **Edit then approve**: change any field and click **Approve with changes** (it publishes what's on screen; no need to save first), or **Save changes** to keep the edit on the server without publishing (the button then reads **Approve** again and publishes the saved version). Opening another suggestion, reloading, closing the tab or signing out with unsaved edits asks first. Category and Method are picked from the tab's lists only; a category the AI proposed that isn't in the list must be replaced before approving.
-- **Reject** asks for an optional note. With `GMAIL_TRASH_ENABLED=false` the API logs `email.would_trash` instead of trashing (approving logs it too, once every suggestion of the email is resolved).
+- **Reject** asks for an optional note; the dialog says what will happen to the email in Gmail. Under `GMAIL_RESOLVE_ACTION=none` the API logs `email.would_resolve` instead (approving logs it too, once every suggestion of the email is resolved); under `label` it logs `email.resolved … action=label`.
 - **Reimbursements**: pick the original row from the ranked candidates (or type its row number), then approve. If the original purchase is still pending in the inbox, approve it first and click **Refresh**.
 - **Needs a retry** (above the inbox): a failed publish, or a publish that stopped (crash) more than 2 minutes ago, with **Retry**.
 - **Show email** (in the open suggestion) shows the source email: HTML (sandboxed; remote images don't load and links do nothing; the address shows when you hover), Text, Headers.
-- **Needs attention** (nav, with a count): emails the app couldn't turn into a suggestion, **Not recognized** and **Ignored by the app** (Venmo requests, statements), plus the retry list. Every email waits here until you **Dismiss** it (it moves to Gmail's Trash; locally only `email.would_trash` is logged). For one that belongs in the budget, type the row into the sheet, then dismiss it.
+- **Needs attention** (nav, with a count): emails the app couldn't turn into a suggestion, **Not recognized** and **Ignored by the app** (Venmo requests, statements), plus the retry list. Every email waits here until you **Dismiss** it (the dialog says what happens in Gmail: nothing under `none`, the `processed` label under `label`, Trash under `trash`). For one that belongs in the budget, type the row into the sheet, then dismiss it.
 - **History**: published and rejected suggestions (read-only, with who did what and what changed) and dismissed emails.
 - **Rules**: the parsing rules and every version. Admins can edit and save a new version (`pnpm users:add <email> --perms read,write,admin`).
 - **Sync now** in the header starts a run (refused within 5 minutes of the last one; the toast says how long to wait).
@@ -202,12 +203,12 @@ curl -s "${H[@]}" -d '{"version":0,"note":"did it by hand"}' localhost:8787/api/
 curl -s -b "$S" localhost:8787/api/suggestions/<id>/candidates | jq        # reimbursements: ranked rows per adjust
 curl -s "${H[@]}" -d '{"version":0,"opIndex":0,"rowNumber":123}' localhost:8787/api/suggestions/<id>/pick-row | jq .operations
 curl -s -b "$S" 'localhost:8787/api/emails?disposition=unparsed' | jq '.items[] | {messageId, subject, version}'
-curl -s "${H[@]}" -d '{"version":0}' localhost:8787/api/emails/<messageId>/dismiss | jq '{dismissedAt, trashedAt}'
+curl -s "${H[@]}" -d '{"version":0}' localhost:8787/api/emails/<messageId>/dismiss | jq '{dismissedAt, resolved}'
 curl -s "${H[@]}" -X POST localhost:8787/api/sync; curl -s -b "$S" localhost:8787/api/sync/status | jq
 ```
 - `version` is the suggestion's (or email's) current `version`; a stale one gets `409 version_conflict`.
-- Approve answers with the suggestion `published` (look at the dev sheet) or `publish_failed` with `publishError` (RUNBOOK). With `GMAIL_TRASH_ENABLED=false` the log shows `email.would_trash` instead of trashing.
+- Approve answers with the suggestion `published` (look at the dev sheet) or `publish_failed` with `publishError` (RUNBOOK). Under `GMAIL_RESOLVE_ACTION=none` the log shows `email.would_resolve` instead.
 - "Sync now" runs in the API process (one JSON line `sync.run.finished` when done) and is refused within 5 minutes of the last run or request (`429`, `Retry-After`).
 
 ## Running against the real sheet (after cut-over)
-Only after Stage 8 sign-off: set `BUDGET_SPREADSHEET_ID` to the real ID and `GMAIL_TRASH_ENABLED=true` in a separate `.env.prod-local`, and run with `pnpm dev --env .env.prod-local`. Don't make this your default `.env`.
+Only after Stage 8 sign-off: set `BUDGET_SPREADSHEET_ID` to the real ID and `GMAIL_RESOLVE_ACTION` (`label` first, then `trash` once you trust it: Stage 8 step 3) in a separate `.env.prod-local`, and run with `pnpm dev --env .env.prod-local`. Don't make this your default `.env`. Emails labeled before the switch to `trash` stay labeled in the inbox; bulk-trash the `processed` label in Gmail if you want them gone (RUNBOOK).

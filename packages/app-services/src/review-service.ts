@@ -30,7 +30,7 @@ import {
   type CardRoutes,
   type RankedCandidate,
 } from '@budget-helper/domain';
-import { trashResolvedEmails } from './email-trash.js';
+import { logResolveResult, resolveSourceEmails } from './email-resolve.js';
 import { emailBlobKeys } from './blob-keys.js';
 import type { MailPort, SheetPort } from './ports/google.js';
 import type { Logger } from './ports/logger.js';
@@ -67,7 +67,7 @@ export interface ReviewDeps {
   blobs: BlobPort;
   /** One adapter per request (header cache). Read-only here. */
   sheets: Pick<SheetPort, 'readRows' | 'findNextEmptyRow' | 'readCategoryVocab' | 'readDropdownLists'>;
-  mail: Pick<MailPort, 'trash'>;
+  mail: Pick<MailPort, 'resolve' | 'resolveAction'>;
   syncTrigger: SyncTrigger;
   clock: Clock;
   logger: Logger;
@@ -166,13 +166,13 @@ export class ReviewService {
     return stored;
   }
 
-  /** Reject a pending or failed suggestion; its emails are trashed once everything from them is resolved. */
+  /** Reject a pending or failed suggestion; its emails are resolved once everything from them is resolved. */
   async reject(id: string, version: number, user: User, note?: string): Promise<Suggestion> {
     const s = await this.load(id, version);
     if (s.status !== 'pending' && s.status !== 'publish_failed') throw invalidState(s.status, 'rejected');
     const stored = await this.update({ ...s, status: 'rejected', updatedAt: this.now() }, s.version);
     await this.audit('reject', s, stored, user, note);
-    await trashResolvedEmails(this.deps, stored);
+    await resolveSourceEmails(this.deps, stored);
     return stored;
   }
 
@@ -239,8 +239,9 @@ export class ReviewService {
   }
 
   /**
-   * Resolve an `unparsed` or `ignored` email by hand ("Dismiss", DESIGN §11): it is trashed (or, with trash
-   * disabled, logged as "would trash") and marked dismissed. A `suggested` email is resolved through its suggestions.
+   * Resolve an `unparsed` or `ignored` email by hand ("Dismiss", DESIGN §11): it is resolved in Gmail (labeled or
+   * trashed per `GMAIL_RESOLVE_ACTION`; under `none` logged as "would resolve") and marked dismissed. A `suggested`
+   * email is resolved through its suggestions.
    */
   async dismiss(messageId: string, version: number, user: User): Promise<SourceEmail> {
     const email = await this.getEmail(messageId);
@@ -252,24 +253,20 @@ export class ReviewService {
     }
     if (email.dismissedAt !== undefined) throw new ServiceError('invalid_state', 'This email is already dismissed.');
     const now = this.now();
-    // Trash first, then the versioned update: if sync changed the email meanwhile (version_conflict), it is trashed
-    // but not yet marked dismissed; dismissing again with the fresh version finishes it (trashing is idempotent).
-    let trashedAt = email.trashedAt;
-    if (trashedAt === undefined) {
-      const result = await this.deps.mail.trash(messageId);
-      if (result === 'disabled') this.deps.logger.info('email.would_trash', { messageId });
-      else if (result === 'trashed') trashedAt = now;
-      else this.deps.logger.warn('email.trash_skipped', { messageId, reason: 'gone_from_gmail' });
-    }
+    // Resolve first, then the versioned update: if sync changed the email meanwhile (version_conflict), it is resolved
+    // in Gmail but not yet marked dismissed; dismissing again with the fresh version finishes it (labeling and
+    // trashing are both idempotent). An email already resolved (`resolved` set, by any action) isn't acted on again.
+    const resolved =
+      email.resolved ?? logResolveResult(this.deps.logger, messageId, await this.deps.mail.resolve(messageId), now);
     const next: SourceEmail = {
       ...email,
       dismissedAt: now,
       dismissedBy: user.email,
-      ...(trashedAt === undefined ? {} : { trashedAt }),
+      ...(resolved === undefined ? {} : { resolved }),
     };
     try {
       const stored = await this.deps.emails.update(next, email.version);
-      this.deps.logger.info('email.dismissed', { messageId, trashed: trashedAt !== undefined });
+      this.deps.logger.info('email.dismissed', { messageId, resolved: resolved?.action ?? 'none' });
       return stored;
     } catch (e) {
       if (e instanceof VersionConflictError) throw versionConflict();
@@ -382,6 +379,7 @@ export class ReviewService {
       ...(cursor?.lastError === undefined ? {} : { lastError: cursor.lastError }),
       ...(request === undefined ? {} : { lastRequestedAt: request.requestedAt }),
       pendingCount: Math.min(pendingCount, MAX_PENDING_COUNT),
+      resolveAction: this.deps.mail.resolveAction,
     };
   }
 

@@ -1,6 +1,6 @@
 # Budget Helper
 
-Reads purchase and payment notification emails from a dedicated Gmail inbox, turns them into **suggested rows** for a Google Sheets budget, and lets you approve, edit or reject each one in a small web app. Approved rows are written to the sheet and the source email is trashed.
+Reads purchase and payment notification emails from a dedicated Gmail inbox, turns them into **suggested rows** for a Google Sheets budget, and lets you approve, edit or reject each one in a small web app. Approved rows are written to the sheet and the source email is labeled `processed` or trashed (`GMAIL_RESOLVE_ACTION`).
 
 - Deterministic parsers extract the facts (amount, date, card, merchant); an LLM (Amazon Bedrock) fills in the judgment fields (description, category).
 - Runs locally first; hosts on AWS serverless for roughly $0–2/month.

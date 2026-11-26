@@ -118,7 +118,8 @@ export function formatSummary(s: SyncSummary): string[] {
       `  ${s.aiFailures} AI call(s) failed: placeholders used, or the email left in Needs attention (RUNBOOK: Bedrock)`,
     );
   }
-  if (s.trashed + s.wouldTrash > 0) lines.push(`  trashed ${s.trashed}, would trash ${s.wouldTrash} (trash disabled)`);
+  if (s.resolved > 0) lines.push(`  resolved ${s.resolved} linked copy(ies) in Gmail`);
+  if (s.wouldResolve > 0) lines.push(`  would resolve ${s.wouldResolve} (GMAIL_RESOLVE_ACTION=none)`);
   if (s.processingErrors > 0) lines.push(`  ${s.processingErrors} stored as unparsed after a processing error`);
   if (s.gaveUp.length > 0) {
     lines.push(`  gave up on ${s.gaveUp.join(', ')} after repeated failures (RUNBOOK: "sync gave up on a message")`);
