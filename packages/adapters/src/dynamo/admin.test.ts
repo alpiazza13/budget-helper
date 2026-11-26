@@ -55,7 +55,7 @@ describe.skipIf(!available)('createTables on existing tables (DynamoDB Local)', 
         ExpressionAttributeValues: { ':w': 'unparsed' },
       }),
     );
-    expect(out.Items?.map((i) => i.messageId)).toEqual(['m1']);
+    expect(out.Items?.map((i) => String(i.messageId))).toEqual(['m1']);
 
     const second = await createTables(client, prefix);
     expect(second.every((r) => r.status === 'exists')).toBe(true);
