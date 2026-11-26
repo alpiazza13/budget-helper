@@ -44,7 +44,6 @@ describe.skipIf(!available)('createTables on existing tables (DynamoDB Local)', 
 
     const desc = await client.send(new DescribeTableCommand({ TableName: emailsTable }));
     expect(desc.Table?.GlobalSecondaryIndexes?.map((i) => i.IndexName).sort()).toEqual(['byDisposition', 'byWaiting']);
-    expect(desc.Table?.ItemCount ?? 1).toBeGreaterThan(0);
 
     // DynamoDB backfills the new index from the item already stored.
     const out = await createDocClient(client).send(

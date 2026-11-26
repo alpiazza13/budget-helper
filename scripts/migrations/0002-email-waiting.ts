@@ -14,6 +14,7 @@
  */
 import { ScanCommand } from '@aws-sdk/lib-dynamodb';
 import { VersionConflictError } from '@budget-helper/app-services';
+import { isWaitingDisposition } from '@budget-helper/contracts';
 import type { DynamoContext, Repos } from '@budget-helper/adapters';
 import type { Migration, MigrationContext } from '../lib/migrations.js';
 
@@ -28,13 +29,15 @@ export function needsWaiting(item: Item): boolean {
   return (d === 'unparsed' || d === 'ignored') && item.dismissedAt === undefined && item.waiting === undefined;
 }
 
-type Outcome = 'backfilled' | 'skipped_dismissed' | 'skipped_gone';
+type Outcome = 'backfilled' | 'skipped_dismissed' | 'skipped_changed' | 'skipped_gone';
 
 async function backfillOne(repos: Pick<Repos, 'emails'>, messageId: string): Promise<Outcome> {
   for (let attempt = 1; ; attempt++) {
     const email = await repos.emails.get(messageId);
     if (!email) return 'skipped_gone';
     if (email.dismissedAt !== undefined) return 'skipped_dismissed';
+    // Changed meanwhile (e.g. sync linked it and it is `suggested` now): nothing to backfill.
+    if (!isWaitingDisposition(email.disposition)) return 'skipped_changed';
     try {
       await repos.emails.update(email, email.version);
       return 'backfilled';
@@ -56,7 +59,12 @@ export async function backfillWaiting(
 ): Promise<void> {
   let start: Item | undefined;
   let scanned = 0;
-  const counts: Record<Outcome, number> = { backfilled: 0, skipped_dismissed: 0, skipped_gone: 0 };
+  const counts: Record<Outcome, number> = {
+    backfilled: 0,
+    skipped_dismissed: 0,
+    skipped_changed: 0,
+    skipped_gone: 0,
+  };
   do {
     const out = await ctx.doc.send(
       new ScanCommand({
@@ -76,7 +84,8 @@ export async function backfillWaiting(
   } while (start);
   log(
     `SourceEmails: scanned ${scanned}, backfilled ${counts.backfilled}, ` +
-      `skipped (dismissed meanwhile) ${counts.skipped_dismissed}, skipped (gone) ${counts.skipped_gone}`,
+      `skipped (dismissed meanwhile) ${counts.skipped_dismissed}, skipped (changed meanwhile) ` +
+      `${counts.skipped_changed}, skipped (gone) ${counts.skipped_gone}`,
   );
 }
 

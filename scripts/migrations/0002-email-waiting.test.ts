@@ -75,7 +75,10 @@ describe.skipIf(!available)('0002-email-waiting (DynamoDB Local)', () => {
 
     const logs: string[] = [];
     await backfillWaiting({ ctx: ctx(), repos, log: (m) => logs.push(m), renewLock: () => Promise.resolve() }, 1);
-    expect(logs).toEqual(['SourceEmails: scanned 4, backfilled 2, skipped (dismissed meanwhile) 0, skipped (gone) 0']);
+    expect(logs).toEqual([
+      'SourceEmails: scanned 4, backfilled 2, skipped (dismissed meanwhile) 0, skipped (changed meanwhile) 0, ' +
+        'skipped (gone) 0',
+    ]);
     expect(await waitingIds('unparsed')).toEqual([unparsed.messageId]);
     expect(await waitingIds('ignored')).toEqual([ignored.messageId]);
     // The record itself is unchanged apart from its version.
