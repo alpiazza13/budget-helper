@@ -208,8 +208,12 @@ function DismissButton({ email: e, onDismissed }: { email: SourceEmail; onDismis
           <DialogHeader>
             <DialogTitle>Dismiss this email?</DialogTitle>
             <DialogDescription>
-              {capitalize(resolveEffect(resolveAction))}, and it leaves Needs attention. It stays viewable under History
-              → Dismissed emails.
+              {capitalize(resolveEffect(resolveAction))}, and it leaves Needs attention.{' '}
+              {e.disposition === 'unreadable'
+                ? // A placeholder: the app never had a copy, so nothing stays viewable here (from review).
+                  'The app has no copy of this message: History lists it, but only Gmail has its content' +
+                  (resolveAction === 'trash' ? ', and Gmail deletes it for good 30 days after it is trashed.' : '.')
+                : 'It stays viewable under History → Dismissed emails.'}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

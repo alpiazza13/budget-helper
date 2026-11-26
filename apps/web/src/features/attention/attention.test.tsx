@@ -242,4 +242,29 @@ describe('Needs attention: Couldn’t be read (messages sync gave up on)', () =>
     expect(dismissed).toEqual([{ version: 0 }]);
     expect(raw).toEqual([]);
   });
+
+  it.each([
+    ['trash', /only Gmail has its content, and Gmail deletes it for good 30 days after it is trashed/],
+    ['label', /only Gmail has its content\.(?! *, and Gmail deletes)/],
+  ] as const)('its Dismiss dialog says the app has no copy (%s), not that it stays viewable', async (action, text) => {
+    serve([placeholder]);
+    server.use(
+      http.get('*/api/sync/status', () =>
+        HttpResponse.json({
+          initialized: true,
+          pendingCount: 0,
+          resolveAction: action,
+          gmailAccount: 'inbox@example.com',
+        }),
+      ),
+    );
+    const { user } = renderApp(`/attention/emails/${placeholder.messageId}`);
+    const pane = await screen.findByRole('article', { name: 'Open email' });
+    await user.click(within(pane).getByRole('button', { name: 'Dismiss' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Dismiss this email?' });
+    await waitFor(() => {
+      expect(dialog).toHaveTextContent(text);
+    });
+    expect(dialog).not.toHaveTextContent(/stays viewable/);
+  });
 });
