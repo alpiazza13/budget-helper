@@ -38,6 +38,7 @@ export const EmailSummary = SourceEmail.pick({
   disposition: true,
   resolved: true,
   dismissedAt: true,
+  gaveUp: true,
 });
 export type EmailSummary = z.infer<typeof EmailSummary>;
 

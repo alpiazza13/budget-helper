@@ -1628,7 +1628,8 @@
                   "enum": [
                     "suggested",
                     "ignored",
-                    "unparsed"
+                    "unparsed",
+                    "unreadable"
                   ]
                 },
                 "resolved": {
@@ -1655,6 +1656,44 @@
                 "dismissedAt": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "gaveUp": {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "firstFailedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "runs": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "step": {
+                      "type": "string",
+                      "enum": [
+                        "fetch",
+                        "process",
+                        "store"
+                      ]
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "firstFailedAt",
+                    "runs",
+                    "step",
+                    "code"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -2617,7 +2656,8 @@
                   "enum": [
                     "suggested",
                     "ignored",
-                    "unparsed"
+                    "unparsed",
+                    "unreadable"
                   ]
                 },
                 "suggestionIds": {
@@ -2660,6 +2700,44 @@
                   "type": "string",
                   "format": "email"
                 },
+                "gaveUp": {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "firstFailedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "runs": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "step": {
+                      "type": "string",
+                      "enum": [
+                        "fetch",
+                        "process",
+                        "store"
+                      ]
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "firstFailedAt",
+                    "runs",
+                    "step",
+                    "code"
+                  ],
+                  "additionalProperties": false
+                },
                 "ingestedAt": {
                   "type": "string",
                   "format": "date-time"
@@ -2667,7 +2745,6 @@
               },
               "required": [
                 "messageId",
-                "threadId",
                 "from",
                 "subject",
                 "internalDate",
@@ -2742,7 +2819,8 @@
                 "enum": [
                   "suggested",
                   "ignored",
-                  "unparsed"
+                  "unparsed",
+                  "unreadable"
                 ]
               },
               "suggestionIds": {
@@ -2785,6 +2863,44 @@
                 "type": "string",
                 "format": "email"
               },
+              "gaveUp": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "firstFailedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "runs": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "step": {
+                    "type": "string",
+                    "enum": [
+                      "fetch",
+                      "process",
+                      "store"
+                    ]
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "at",
+                  "firstFailedAt",
+                  "runs",
+                  "step",
+                  "code"
+                ],
+                "additionalProperties": false
+              },
               "ingestedAt": {
                 "type": "string",
                 "format": "date-time"
@@ -2792,7 +2908,6 @@
             },
             "required": [
               "messageId",
-              "threadId",
               "from",
               "subject",
               "internalDate",
@@ -3629,7 +3744,8 @@
             "enum": [
               "suggested",
               "ignored",
-              "unparsed"
+              "unparsed",
+              "unreadable"
             ]
           },
           "suggestionIds": {
@@ -3672,6 +3788,44 @@
             "type": "string",
             "format": "email"
           },
+          "gaveUp": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "firstFailedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "runs": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "step": {
+                "type": "string",
+                "enum": [
+                  "fetch",
+                  "process",
+                  "store"
+                ]
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "at",
+              "firstFailedAt",
+              "runs",
+              "step",
+              "code"
+            ],
+            "additionalProperties": false
+          },
           "ingestedAt": {
             "type": "string",
             "format": "date-time"
@@ -3679,7 +3833,6 @@
         },
         "required": [
           "messageId",
-          "threadId",
           "from",
           "subject",
           "internalDate",
@@ -5415,7 +5568,8 @@
               "enum": [
                 "suggested",
                 "ignored",
-                "unparsed"
+                "unparsed",
+                "unreadable"
               ],
               "default": "unparsed"
             },

@@ -84,6 +84,7 @@ function summary(e: SourceEmail): z.infer<typeof EmailSummary> {
     disposition: e.disposition,
     ...(e.resolved === undefined ? {} : { resolved: e.resolved }),
     ...(e.dismissedAt === undefined ? {} : { dismissedAt: e.dismissedAt }),
+    ...(e.gaveUp === undefined ? {} : { gaveUp: e.gaveUp }),
   });
 }
 

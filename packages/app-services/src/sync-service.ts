@@ -293,7 +293,8 @@ export function describeError(e: unknown): string {
 }
 
 interface Processed {
-  disposition: SourceEmail['disposition'];
+  /** Never `unreadable`: that is only the placeholder for a message sync gave up on (`recordGaveUp`). */
+  disposition: Exclude<SourceEmail['disposition'], 'unreadable'>;
   parserId?: string;
   created: Suggestion[];
   /** Existing suggestions this message is linked to (before persist: as found; after: as stored). */

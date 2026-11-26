@@ -30,8 +30,40 @@ export const User = z.strictObject({
 });
 export type User = z.infer<typeof User>;
 
-export const EmailDisposition = z.enum(['suggested', 'ignored', 'unparsed']);
+/**
+ * `unreadable`: a placeholder for a message sync gave up on (it couldn't be fetched or stored in MAX_MESSAGE_RUNS runs
+ * over a day; ARCHITECTURE §6.2). It holds no content, only the message ID and `gaveUp`, so Needs attention can show it
+ * (item 3 before Stage 8).
+ */
+export const EmailDisposition = z.enum(['suggested', 'ignored', 'unparsed', 'unreadable']);
 export type EmailDisposition = z.infer<typeof EmailDisposition>;
+
+/** Dispositions that wait in Needs attention until dismissed (`suggested` emails are resolved through suggestions). */
+export const WAITING_DISPOSITIONS = [
+  'unparsed',
+  'ignored',
+  'unreadable',
+] as const satisfies readonly EmailDisposition[];
+export type WaitingDisposition = (typeof WAITING_DISPOSITIONS)[number];
+
+export function isWaitingDisposition(d: EmailDisposition): d is WaitingDisposition {
+  return (WAITING_DISPOSITIONS as readonly EmailDisposition[]).includes(d);
+}
+
+/** The step a given-up message last failed at: fetching it, a storage read while processing it, or storing it. */
+export const GaveUpStep = z.enum(['fetch', 'process', 'store']);
+export type GaveUpStep = z.infer<typeof GaveUpStep>;
+
+/** Why and when sync gave up on a message (`unreadable` placeholders only). Codes only, never content. */
+export const EmailGaveUp = z.strictObject({
+  at: IsoDateTime,
+  firstFailedAt: IsoDateTime,
+  runs: z.number().int().min(1),
+  step: GaveUpStep,
+  /** Value-free, e.g. `GoogleApiError HTTP 500` or `TimeoutError`. */
+  code: z.string().min(1).max(200),
+});
+export type EmailGaveUp = z.infer<typeof EmailGaveUp>;
 
 /**
  * What resolving an email does in Gmail (`GMAIL_RESOLVE_ACTION`, DESIGN §11, ADR-0023): `none` makes no request (local
@@ -54,7 +86,8 @@ export type EmailResolution = z.infer<typeof EmailResolution>;
 /** One ingested Gmail message (DESIGN §5). The raw content is in the blob store under `blobKey*`. */
 export const SourceEmail = z.strictObject({
   messageId: z.string().min(1),
-  threadId: z.string().min(1),
+  /** Absent only on an `unreadable` placeholder (the message was never fetched). */
+  threadId: z.string().min(1).optional(),
   from: z.string(),
   to: z.string().optional(),
   subject: z.string(),
@@ -81,6 +114,11 @@ export const SourceEmail = z.strictObject({
    * Additive optional field, no schema-version bump (ADR-0015).
    */
   dismissedBy: UserEmail.optional(),
+  /**
+   * Set only on an `unreadable` placeholder (item 3 before Stage 8). Additive optional field like `dismissedBy`, as
+   * are the `unreadable` disposition and the optional `threadId`: no schema-version bump (ADR-0024).
+   */
+  gaveUp: EmailGaveUp.optional(),
   ingestedAt: IsoDateTime,
 });
 export type SourceEmail = z.infer<typeof SourceEmail>;

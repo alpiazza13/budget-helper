@@ -168,7 +168,7 @@ export interface paths {
                 query?: {
                     cursor?: string;
                     dismissed?: "true" | "false";
-                    disposition?: "suggested" | "ignored" | "unparsed";
+                    disposition?: "suggested" | "ignored" | "unparsed" | "unreadable";
                     limit?: number;
                 };
                 header?: never;
@@ -1843,8 +1843,18 @@ export interface components {
                 /** Format: email */
                 dismissedBy?: string;
                 /** @enum {string} */
-                disposition: "suggested" | "ignored" | "unparsed";
+                disposition: "suggested" | "ignored" | "unparsed" | "unreadable";
                 from: string;
+                gaveUp?: {
+                    /** Format: date-time */
+                    at: string;
+                    code: string;
+                    /** Format: date-time */
+                    firstFailedAt: string;
+                    runs: number;
+                    /** @enum {string} */
+                    step: "fetch" | "process" | "store";
+                };
                 historyId?: string;
                 /** Format: date-time */
                 ingestedAt: string;
@@ -1859,7 +1869,7 @@ export interface components {
                 };
                 subject: string;
                 suggestionIds: string[];
-                threadId: string;
+                threadId?: string;
                 to?: string;
                 version: number;
             };
@@ -2035,8 +2045,18 @@ export interface components {
                 /** Format: email */
                 dismissedBy?: string;
                 /** @enum {string} */
-                disposition: "suggested" | "ignored" | "unparsed";
+                disposition: "suggested" | "ignored" | "unparsed" | "unreadable";
                 from: string;
+                gaveUp?: {
+                    /** Format: date-time */
+                    at: string;
+                    code: string;
+                    /** Format: date-time */
+                    firstFailedAt: string;
+                    runs: number;
+                    /** @enum {string} */
+                    step: "fetch" | "process" | "store";
+                };
                 historyId?: string;
                 /** Format: date-time */
                 ingestedAt: string;
@@ -2051,7 +2071,7 @@ export interface components {
                 };
                 subject: string;
                 suggestionIds: string[];
-                threadId: string;
+                threadId?: string;
                 to?: string;
                 version: number;
             }[];
@@ -2116,8 +2136,18 @@ export interface components {
             /** Format: email */
             dismissedBy?: string;
             /** @enum {string} */
-            disposition: "suggested" | "ignored" | "unparsed";
+            disposition: "suggested" | "ignored" | "unparsed" | "unreadable";
             from: string;
+            gaveUp?: {
+                /** Format: date-time */
+                at: string;
+                code: string;
+                /** Format: date-time */
+                firstFailedAt: string;
+                runs: number;
+                /** @enum {string} */
+                step: "fetch" | "process" | "store";
+            };
             historyId?: string;
             /** Format: date-time */
             ingestedAt: string;
@@ -2132,7 +2162,7 @@ export interface components {
             };
             subject: string;
             suggestionIds: string[];
-            threadId: string;
+            threadId?: string;
             to?: string;
             version: number;
         };
@@ -2301,8 +2331,18 @@ export interface components {
                 /** Format: date-time */
                 dismissedAt?: string;
                 /** @enum {string} */
-                disposition: "suggested" | "ignored" | "unparsed";
+                disposition: "suggested" | "ignored" | "unparsed" | "unreadable";
                 from: string;
+                gaveUp?: {
+                    /** Format: date-time */
+                    at: string;
+                    code: string;
+                    /** Format: date-time */
+                    firstFailedAt: string;
+                    runs: number;
+                    /** @enum {string} */
+                    step: "fetch" | "process" | "store";
+                };
                 internalDate: number;
                 messageId: string;
                 resolved?: {
