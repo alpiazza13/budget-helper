@@ -35,7 +35,7 @@ export function SuggestionPane({ id, nextId }: { id: string; nextId: string | un
   const { suggestion: s, emails, missingMessageIds } = detail.data;
 
   return (
-    <article className="flex flex-col gap-4 p-4" aria-label="Open suggestion">
+    <article className="flex flex-col gap-4 rounded-xl border bg-card p-4 shadow-sm" aria-label="Open suggestion">
       <header className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-semibold">{KIND_LABEL[s.kind]}</h2>
         <Badge variant={s.status === 'publish_failed' ? 'destructive' : 'secondary'}>{STATUS_LABEL[s.status]}</Badge>
