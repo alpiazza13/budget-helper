@@ -244,8 +244,9 @@ describe('Needs attention: Couldn’t be read (messages sync gave up on)', () =>
   });
 
   it.each([
-    ['trash', /only Gmail has its content, and Gmail deletes it for good 30 days after it is trashed/],
-    ['label', /only Gmail has its content\.(?! *, and Gmail deletes)/],
+    ['trash', /It moves to Gmail’s Trash.*only Gmail has its content, and Gmail deletes it for good 30 days/],
+    ['label', /It gets the “processed” label.*only Gmail has its content\./],
+    ['none', /Nothing happens to it in Gmail.*only Gmail has its content\./],
   ] as const)('its Dismiss dialog says the app has no copy (%s), not that it stays viewable', async (action, text) => {
     serve([placeholder]);
     server.use(
@@ -266,5 +267,7 @@ describe('Needs attention: Couldn’t be read (messages sync gave up on)', () =>
       expect(dialog).toHaveTextContent(text);
     });
     expect(dialog).not.toHaveTextContent(/stays viewable/);
+    // The 30-day warning belongs to trash only.
+    if (action !== 'trash') expect(dialog).not.toHaveTextContent(/30 days/);
   });
 });
