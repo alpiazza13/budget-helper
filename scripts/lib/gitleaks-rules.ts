@@ -21,9 +21,17 @@ export interface TermGroup {
 
 /** Placeholder values used in .env.example and the docs. They are allowed in git. */
 export const PLACEHOLDERS = new Set(
-  ['1111', '2222', '3333', 'first last', 'first', 'last', 'you@example.com', 'budget-inbox@example.com'].map((t) =>
-    t.toLowerCase(),
-  ),
+  [
+    '1111',
+    '2222',
+    '3333',
+    'first last',
+    'first',
+    'last',
+    'you@example.com',
+    'budget-inbox@example.com',
+    'ask partner',
+  ].map((t) => t.toLowerCase()),
 );
 
 const MIN_TERM_LENGTH = 3;
@@ -103,6 +111,13 @@ export function termGroupsFromEnv(env: Readonly<Record<string, string | undefine
       terms: withNameParts(splitList(env.PARTNER_NAMES)),
     },
     { id: 'private-self-name', description: 'Owner name', kind: 'name', terms: splitList(env.SELF_NAMES) },
+    {
+      // The whole label as typed (it may hold a nickname missing from PARTNER_NAMES). The default is a placeholder.
+      id: 'private-partner-review-label',
+      description: 'PARTNER_REVIEW_LABEL (use the default "Ask partner" in code and docs)',
+      kind: 'literal',
+      terms: [env.PARTNER_REVIEW_LABEL ?? ''],
+    },
     {
       id: 'private-partner-tab-title',
       description: 'Real partner tab title (use the tab key partner_spending)',

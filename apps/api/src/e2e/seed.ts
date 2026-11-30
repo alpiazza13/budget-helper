@@ -244,7 +244,13 @@ export function servicesFor(world: World, clock: Clock): Services {
     publish: new PublishService({ ...stores, clock, logger: quietLogger, newId }),
     review: new ReviewService(
       { ...stores, syncTrigger: stores.trigger, clock, logger: quietLogger, newId },
-      { partnerNames: ['Partner Name'], cardRoutes: CARD_ROUTES, gmailAccount: 'inbox@example.com' },
+      {
+        partnerNames: ['Partner Name'],
+        cardRoutes: CARD_ROUTES,
+        gmailAccount: 'inbox@example.com',
+        // Not the default, so the e2e test sees the configured label reach the screen.
+        partnerReviewLabel: 'Ask Partner Name',
+      },
     ),
   };
 }

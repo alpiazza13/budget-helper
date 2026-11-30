@@ -3,7 +3,13 @@ import { EmailDisposition, Interaction, ParsingRules, ResolveAction, SourceEmail
 import { DataRowNumber, Operation } from './operations.js';
 import { IsoDateTime, Ulid } from './primitives.js';
 import { SheetSpendingRow, SpendingTabKey, TabKey } from './rows.js';
-import { Suggestion, SuggestionStatus } from './suggestion.js';
+import {
+  AskPartner,
+  MAX_ASK_PARTNER_TEXT,
+  MAX_PARTNER_REVIEW_LABEL,
+  Suggestion,
+  SuggestionStatus,
+} from './suggestion.js';
 
 /*
  * Request and response bodies of the API (ARCHITECTURE §5). The routes in apps/api use these as their OpenAPI
@@ -18,6 +24,8 @@ const PageLimit = z.coerce.number().int().min(1).max(100);
 
 export const SuggestionListQuery = z.strictObject({
   status: SuggestionStatus.default('pending'),
+  /** `true`: only suggestions flagged "Ask partner" (item 4 before Stage 8); the web app uses it with `pending`. */
+  askPartner: z.enum(['true']).optional(),
   cursor: PageCursor.optional(),
   limit: PageLimit.optional(),
 });
@@ -60,6 +68,17 @@ export type ApproveSuggestionBody = z.infer<typeof ApproveSuggestionBody>;
 
 export const RejectSuggestionBody = z.strictObject({ version: Version, note: z.string().max(2000).optional() });
 export type RejectSuggestionBody = z.infer<typeof RejectSuggestionBody>;
+
+/** Flag a pending suggestion "Ask partner", with an optional question (item 4 before Stage 8). */
+export const AskPartnerBody = z.strictObject({ version: Version, question: AskPartner.shape.question });
+export type AskPartnerBody = z.infer<typeof AskPartnerBody>;
+
+/** Clear the flag and hand the suggestion back, with an optional reply. It stays pending. */
+export const AnswerPartnerBody = z.strictObject({
+  version: Version,
+  note: z.string().trim().min(1).max(MAX_ASK_PARTNER_TEXT).optional(),
+});
+export type AnswerPartnerBody = z.infer<typeof AnswerPartnerBody>;
 
 export const RetrySuggestionBody = z.strictObject({ version: Version });
 export type RetrySuggestionBody = z.infer<typeof RetrySuggestionBody>;
@@ -151,6 +170,11 @@ export const SyncStatus = z.strictObject({
    * never logged.
    */
   gmailAccount: z.email(),
+  /**
+   * The "Ask partner" flag's label (`PARTNER_REVIEW_LABEL`, default "Ask partner"; item 4 before Stage 8). May contain
+   * the partner's name: shown only to signed-in users, never logged.
+   */
+  partnerReviewLabel: z.string().min(1).max(MAX_PARTNER_REVIEW_LABEL),
 });
 export type SyncStatus = z.infer<typeof SyncStatus>;
 

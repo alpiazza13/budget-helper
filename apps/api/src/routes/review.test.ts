@@ -44,6 +44,8 @@ describe('permissions on the new routes', () => {
     ['POST', `/api/suggestions/${sid(1)}/reject`],
     ['POST', `/api/suggestions/${sid(1)}/retry`],
     ['POST', `/api/suggestions/${sid(1)}/pick-row`],
+    ['POST', `/api/suggestions/${sid(1)}/ask-partner`],
+    ['POST', `/api/suggestions/${sid(1)}/answer-partner`],
     ['POST', '/api/emails/m1/dismiss'],
     ['POST', '/api/emails/m1/suggestion'],
     ['POST', '/api/sync'],
@@ -222,6 +224,72 @@ describe('suggestions', () => {
     const approved = await send('POST', `/api/suggestions/${sid(1)}/approve`, { version: 1 });
     expect(await approved.json()).toMatchObject({ status: 'published' });
     expect(t.stores.sheets.row('spending', 2)).toMatchObject({ priceCents: 3644 });
+  });
+});
+
+describe('ask partner', () => {
+  it('flags with a question, lists only flagged ones, hands back with a reply, all recorded', async () => {
+    await t.stores.suggestions.create(suggestion(1));
+    await t.stores.suggestions.create(suggestion(2));
+    const flagged = await send('POST', `/api/suggestions/${sid(1)}/ask-partner`, {
+      version: 0,
+      question: '  What was this?  ',
+    });
+    expect(flagged.status).toBe(200);
+    expect(await flagged.json()).toMatchObject({
+      version: 1,
+      status: 'pending',
+      askPartner: { by: WRITER, question: 'What was this?' },
+    });
+
+    const list = (await (await get('/api/suggestions?status=pending&askPartner=true')).json()) as {
+      items: { id: string }[];
+    };
+    expect(list.items.map((s) => s.id)).toEqual([sid(1)]);
+
+    const partner = await signIn('partner@example.com', ['read', 'write']);
+    const back = await send(
+      'POST',
+      `/api/suggestions/${sid(1)}/answer-partner`,
+      { version: 1, note: 'Coffee' },
+      partner,
+    );
+    expect(back.status).toBe(200);
+    expect(await back.json()).not.toHaveProperty('askPartner');
+    const detail = (await (await get(`/api/suggestions/${sid(1)}`)).json()) as {
+      interactions: { action: string; userEmail: string; note?: string }[];
+    };
+    expect(detail.interactions.map((i) => [i.action, i.userEmail, i.note])).toEqual([
+      ['ask_partner', WRITER, 'What was this?'],
+      ['answer_partner', 'partner@example.com', 'Coffee'],
+    ]);
+    // The question and reply are user text: never logged.
+    expect(t.logger.text()).not.toMatch(/What was this|Coffee/);
+  });
+
+  it('refuses a stale version, a suggestion not flagged or not pending, and bad bodies', async () => {
+    await t.stores.suggestions.create(suggestion(1));
+    await t.stores.suggestions.create(suggestion(2, { status: 'rejected' }));
+    const code = async (res: Response) => ((await res.json()) as { error: { code: string } }).error.code;
+    expect(await code(await send('POST', `/api/suggestions/${sid(1)}/answer-partner`, { version: 0 }))).toBe(
+      'invalid_state',
+    );
+    expect(await code(await send('POST', `/api/suggestions/${sid(2)}/ask-partner`, { version: 0 }))).toBe(
+      'invalid_state',
+    );
+    expect(await code(await send('POST', `/api/suggestions/${sid(1)}/ask-partner`, { version: 3 }))).toBe(
+      'version_conflict',
+    );
+    for (const bad of [{ version: 0, question: 'x'.repeat(501) }, { version: 0, question: '   ' }, {}]) {
+      const res = await send('POST', `/api/suggestions/${sid(1)}/ask-partner`, bad);
+      expect(res.status).toBe(400);
+    }
+    expect(await code(await send('POST', `/api/suggestions/${sid(9)}/ask-partner`, { version: 0 }))).toBe('not_found');
+    expect((await t.stores.suggestions.get(sid(1)))?.askPartner).toBeUndefined();
+  });
+
+  it('the label comes with the sync status', async () => {
+    expect(await (await get('/api/sync/status')).json()).toMatchObject({ partnerReviewLabel: 'Ask partner' });
   });
 });
 

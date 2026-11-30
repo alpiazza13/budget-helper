@@ -194,6 +194,33 @@ describe.skipIf(!available)('DynamoDB repositories (DynamoDB Local)', () => {
       );
     });
 
+    it('lists only "Ask partner" suggestions, filling the page past many unflagged ones (item 4)', async () => {
+      const flag = { at: '2026-11-25T00:00:00.000Z', by: 'you@example.com' };
+      const mk = (day: number, flagged: boolean) => {
+        const createdAt = `2026-10-${String(day).padStart(2, '0')}T00:00:00.000Z`;
+        return makeSuggestion({ createdAt, updatedAt: createdAt, ...(flagged && { askPartner: flag }) });
+      };
+      const olderFlagged = mk(1, true);
+      const newerFlagged = mk(2, true);
+      const unflagged = Array.from({ length: 60 }, (_, i) => mk(3 + (i % 25), false));
+      for (const s of [olderFlagged, newerFlagged, ...unflagged]) await repos.suggestions.create(s);
+      // Newer than both flagged ones, so DynamoDB's Limit (applied before the filter) is used up by unflagged items.
+      const nov = makeSuggestion({ askPartner: { ...flag, question: 'Which one?' } });
+      await repos.suggestions.create(nov);
+
+      const all = await repos.suggestions.listByStatus('pending', { limit: 50 }, { askPartner: true });
+      expect(all.items.map((s) => s.id)).toEqual([nov.id, newerFlagged.id, olderFlagged.id]);
+      expect(all.items[0]?.askPartner).toEqual({ ...flag, question: 'Which one?' });
+
+      const p1 = await repos.suggestions.listByStatus('pending', { limit: 2 }, { askPartner: true });
+      expect(p1.items.map((s) => s.id)).toEqual([nov.id, newerFlagged.id]);
+      const p2 = await repos.suggestions.listByStatus('pending', { limit: 2, cursor: p1.cursor }, { askPartner: true });
+      expect(p2.items.map((s) => s.id)).toEqual([olderFlagged.id]);
+      expect(p2.cursor).toBeUndefined();
+      // Unfiltered listing unchanged.
+      expect((await repos.suggestions.listByStatus('pending', { limit: 100 })).items.length).toBeGreaterThanOrEqual(63);
+    });
+
     it('finds by dedupe key; suggestions without a key stay out of the index', async () => {
       const key = `venmo:self:partner:1250:2026-11-20:${newId()}`;
       const withKey = makeSuggestion({ kind: 'reimbursement', dedupeKey: key });

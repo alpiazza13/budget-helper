@@ -62,6 +62,7 @@ import {
   type Page,
   type PageRequest,
   type RulesRepo,
+  type SuggestionListFilter,
   type SuggestionsRepo,
 } from '../ports/persistence.js';
 import type { SuggesterPort, SuggestionContext } from '../ports/suggester.js';
@@ -150,9 +151,13 @@ export class FakeSuggestions implements SuggestionsRepo {
     return Promise.resolve(copy(stored));
   }
   /** Everything on one page (no cursor), newest `createdAt` first like the real index. */
-  listByStatus(status: SuggestionStatus): Promise<Page<Suggestion>> {
+  listByStatus(
+    status: SuggestionStatus,
+    _page?: PageRequest,
+    filter: SuggestionListFilter = {},
+  ): Promise<Page<Suggestion>> {
     const items = [...this.items.values()]
-      .filter((s) => s.status === status)
+      .filter((s) => s.status === status && (filter.askPartner !== true || s.askPartner !== undefined))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return Promise.resolve({ items: items.map(copy) });
   }

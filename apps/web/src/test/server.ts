@@ -14,6 +14,7 @@ export const SYNC_STATUS = {
   pendingCount: 0,
   resolveAction: 'none',
   gmailAccount: 'inbox@example.com',
+  partnerReviewLabel: 'Ask partner',
 };
 
 export const TABS = {

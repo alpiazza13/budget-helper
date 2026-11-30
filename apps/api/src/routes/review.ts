@@ -5,7 +5,9 @@
  */
 import {
   AddFromEmailBody,
+  AnswerPartnerBody,
   ApproveSuggestionBody,
+  AskPartnerBody,
   CandidatesResponse,
   DismissEmailBody,
   EditSuggestionBody,
@@ -100,7 +102,9 @@ export function registerReviewRoutes(app: OpenAPIHono<AppEnv>, deps: AppDeps, pe
       path: '/api/suggestions',
       tags: ['suggestions'],
       summary: 'List suggestions',
-      description: 'By status (default `pending`), newest `createdAt` first. Pass `cursor` back for the next page.',
+      description:
+        'By status (default `pending`), newest `createdAt` first. Pass `cursor` back for the next page. ' +
+        '`askPartner=true`: only suggestions flagged "Ask partner".',
       ...read(perm),
       request: { query: SuggestionListQuery },
       responses: {
@@ -111,7 +115,11 @@ export function registerReviewRoutes(app: OpenAPIHono<AppEnv>, deps: AppDeps, pe
     }),
     async (c) => {
       const q = c.req.valid('query');
-      const page = await services().review.listSuggestions(q.status, { cursor: q.cursor, limit: q.limit });
+      const page = await services().review.listSuggestions(
+        q.status,
+        { cursor: q.cursor, limit: q.limit },
+        { askPartner: q.askPartner === 'true' },
+      );
       return c.json(page, 200);
     },
   );
@@ -223,6 +231,43 @@ export function registerReviewRoutes(app: OpenAPIHono<AppEnv>, deps: AppDeps, pe
     async (c) => {
       const b = c.req.valid('json');
       const out = await services().review.reject(c.req.valid('param').id, b.version, c.get('user'), b.note);
+      return c.json(out, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/api/suggestions/{id}/ask-partner',
+      tags: ['suggestions'],
+      summary: 'Flag for the partner ("Ask partner")',
+      description:
+        'A pending suggestion only, with an optional question; flagging again replaces the question. It stays pending.',
+      ...write(perm),
+      request: { params: IdParam, ...body(AskPartnerBody) },
+      responses: { 200: json('The flagged suggestion', SuggestionSchema), ...writeErrors },
+    }),
+    async (c) => {
+      const b = c.req.valid('json');
+      const out = await services().review.askPartner(c.req.valid('param').id, b.version, c.get('user'), b.question);
+      return c.json(out, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/api/suggestions/{id}/answer-partner',
+      tags: ['suggestions'],
+      summary: 'Hand back a flagged suggestion',
+      description: 'Clears the "Ask partner" flag of a pending suggestion, with an optional reply. It stays pending.',
+      ...write(perm),
+      request: { params: IdParam, ...body(AnswerPartnerBody) },
+      responses: { 200: json('The suggestion, no longer flagged', SuggestionSchema), ...writeErrors },
+    }),
+    async (c) => {
+      const b = c.req.valid('json');
+      const out = await services().review.answerPartner(c.req.valid('param').id, b.version, c.get('user'), b.note);
       return c.json(out, 200);
     },
   );

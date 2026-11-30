@@ -1,5 +1,12 @@
 import { IsoDateTime, Suggestion, SuggestionStatus } from '@budget-helper/contracts';
-import { AlreadyExistsError, type Page, type PageRequest, type SuggestionsRepo } from '@budget-helper/app-services';
+import {
+  ASK_PARTNER_SCAN_LIMIT,
+  AlreadyExistsError,
+  type Page,
+  type PageRequest,
+  type SuggestionListFilter,
+  type SuggestionsRepo,
+} from '@budget-helper/app-services';
 import { GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { z } from 'zod';
 import type { DynamoContext } from './context.js';
@@ -47,25 +54,43 @@ export class DynamoSuggestionsRepo implements SuggestionsRepo {
     return stored;
   }
 
-  async listByStatus(status: SuggestionStatus, page: PageRequest = {}): Promise<Page<Suggestion>> {
-    const out = await this.ctx.doc.send(
-      new QueryCommand({
-        TableName: this.table,
-        IndexName: 'byStatus',
-        KeyConditionExpression: '#s = :s',
-        ExpressionAttributeNames: { '#s': 'status' },
-        ExpressionAttributeValues: { ':s': SuggestionStatus.parse(status) },
-        ScanIndexForward: false,
-        Limit: pageSize(page.limit),
-        // A cursor from another status's listing is refused rather than passed to DynamoDB.
-        ExclusiveStartKey: decodeCursor(
-          page.cursor,
-          ByStatusCursor.refine((c) => c.status === status),
-        ),
-      }),
+  async listByStatus(
+    status: SuggestionStatus,
+    page: PageRequest = {},
+    filter: SuggestionListFilter = {},
+  ): Promise<Page<Suggestion>> {
+    const limit = pageSize(page.limit);
+    // A cursor from another status's listing is refused rather than passed to DynamoDB.
+    let startKey = decodeCursor(
+      page.cursor,
+      ByStatusCursor.refine((c) => c.status === status),
     );
-    const cursor = encodeCursor(out.LastEvaluatedKey);
-    return { items: (out.Items ?? []).map(from), ...(cursor !== undefined && { cursor }) };
+    const askPartner = filter.askPartner === true;
+    // DynamoDB applies `Limit` before the filter, so a filtered listing repeats the query (each asking for only what's
+    // still missing) until the page is full, the index ends, or ASK_PARTNER_SCAN_LIMIT items were read ("Ask
+    // partner", item 4 before Stage 8: the pending list is small, so in practice the page is exact).
+    const items: Suggestion[] = [];
+    let scanned = 0;
+    do {
+      const out = await this.ctx.doc.send(
+        new QueryCommand({
+          TableName: this.table,
+          IndexName: 'byStatus',
+          KeyConditionExpression: '#s = :s',
+          ExpressionAttributeNames: { '#s': 'status' },
+          ExpressionAttributeValues: { ':s': SuggestionStatus.parse(status) },
+          ScanIndexForward: false,
+          Limit: limit - items.length,
+          ExclusiveStartKey: startKey,
+          ...(askPartner && { FilterExpression: 'attribute_exists(askPartner)' }),
+        }),
+      );
+      items.push(...(out.Items ?? []).map(from));
+      scanned += out.ScannedCount ?? 0;
+      startKey = out.LastEvaluatedKey;
+    } while (askPartner && startKey !== undefined && items.length < limit && scanned < ASK_PARTNER_SCAN_LIMIT);
+    const cursor = encodeCursor(startKey);
+    return { items, ...(cursor !== undefined && { cursor }) };
   }
 
   async findByDedupeKey(dedupeKey: string): Promise<Suggestion[]> {

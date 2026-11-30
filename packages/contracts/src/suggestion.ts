@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ParsedEvent } from './events.js';
 import { OpStatus, Operation } from './operations.js';
+import { UserEmail } from './entities.js';
 import { IsoDateTime, Ulid } from './primitives.js';
 import { SpendingRow, SpendingTabKey } from './rows.js';
 
@@ -52,6 +53,27 @@ export type SuggestionKind = z.infer<typeof SuggestionKind>;
 export const SuggestionStatus = z.enum(['pending', 'publishing', 'published', 'publish_failed', 'rejected']);
 export type SuggestionStatus = z.infer<typeof SuggestionStatus>;
 
+/** Longest question (or hand-back reply) on an "Ask partner" flag. */
+export const MAX_ASK_PARTNER_TEXT = 500;
+/** The flag's label when `PARTNER_REVIEW_LABEL` is unset. */
+export const DEFAULT_PARTNER_REVIEW_LABEL = 'Ask partner';
+/** Longest `PARTNER_REVIEW_LABEL` (a badge and a chip). */
+export const MAX_PARTNER_REVIEW_LABEL = 40;
+
+/**
+ * "Ask partner" (item 4 before Stage 8, ADR-0026): the owner doesn't know what a purchase was and asks the partner.
+ * Set on a pending suggestion, cleared when the partner hands it back. Left in place when the suggestion is approved
+ * or rejected (owner decision D2); only pending flagged suggestions are listed for the partner. Additive optional
+ * field, no schema-version bump (owner decision D5).
+ */
+export const AskPartner = z.strictObject({
+  at: IsoDateTime,
+  by: UserEmail,
+  /** User-typed; never logged. */
+  question: z.string().trim().min(1).max(MAX_ASK_PARTNER_TEXT).optional(),
+});
+export type AskPartner = z.infer<typeof AskPartner>;
+
 export const Suggestion = z.strictObject({
   id: Ulid,
   kind: SuggestionKind,
@@ -81,6 +103,8 @@ export const Suggestion = z.strictObject({
   publishedAt: IsoDateTime.optional(),
   /** Why the last publish stopped (`publish_failed`): a `PublishErrorCode`, possibly followed by `: <value-free detail>`. */
   publishError: z.string().optional(),
+  /** Flagged for the partner ("Ask partner"); absent when not flagged. */
+  askPartner: AskPartner.optional(),
 });
 
 /**

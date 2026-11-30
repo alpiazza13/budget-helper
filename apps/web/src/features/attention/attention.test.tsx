@@ -97,6 +97,7 @@ describe('Needs attention', () => {
           pendingCount: 0,
           resolveAction: action,
           gmailAccount: 'inbox@example.com',
+          partnerReviewLabel: 'Ask partner',
         }),
       ),
     );
@@ -261,6 +262,7 @@ describe('Needs attention: Couldn’t be read (messages sync gave up on)', () =>
           pendingCount: 0,
           resolveAction: action,
           gmailAccount: 'inbox@example.com',
+          partnerReviewLabel: 'Ask partner',
         }),
       ),
     );

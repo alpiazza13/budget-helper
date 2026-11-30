@@ -16,6 +16,7 @@ describe('sync chip', () => {
           pendingCount: 3,
           resolveAction: 'none',
           gmailAccount: 'inbox@example.com',
+          partnerReviewLabel: 'Ask partner',
         }),
       ),
     );
@@ -56,6 +57,7 @@ describe('sync chip', () => {
           pendingCount: 0,
           resolveAction: 'none',
           gmailAccount: 'inbox@example.com',
+          partnerReviewLabel: 'Ask partner',
         }),
       ),
     );

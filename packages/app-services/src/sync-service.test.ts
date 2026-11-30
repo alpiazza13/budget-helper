@@ -304,6 +304,17 @@ describe('SyncService.run', () => {
     expect(emails.items.get('dir')?.resolved).toBeUndefined();
   });
 
+  it('linking a copy keeps an "Ask partner" flag on the suggestion (item 4)', async () => {
+    listing([venmoFwd('fwd', 'Partner Name paid you $40.00', 'Thu, Nov 20, 2026 at 8:00 PM')]);
+    await service().run();
+    const [first] = all();
+    const flag = { at: '2026-11-21T12:00:00.000Z', by: 'you@example.com', question: 'Which dinner?' };
+    suggestions.items.set(first?.id ?? '', { ...(first as Suggestion), askPartner: flag });
+    listing([venmoDirect('dir', 'You paid First Last $40.00', NOON_NY + hours(5))], '30');
+    expect(await service().run()).toMatchObject({ linked: 1 });
+    expect(all()[0]).toMatchObject({ sourceMessageIds: ['fwd', 'dir'], askPartner: flag });
+  });
+
   it('prefers the exact-date transfer over one a day away', async () => {
     // Two $20 partner→owner transfers on Nov 19 and Nov 20 (owner's copies first); the partner's Nov 20 copy must
     // link to the Nov 20 suggestion, not the older Nov 19 one.

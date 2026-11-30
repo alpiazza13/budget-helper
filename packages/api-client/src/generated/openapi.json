@@ -821,6 +821,29 @@
                 },
                 "publishError": {
                   "type": "string"
+                },
+                "askPartner": {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "by": {
+                      "type": "string",
+                      "format": "email"
+                    },
+                    "question": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "by"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -1580,6 +1603,29 @@
               },
               "publishError": {
                 "type": "string"
+              },
+              "askPartner": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "by": {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  "question": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "at",
+                  "by"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -1733,7 +1779,9 @@
                     "reject",
                     "retry",
                     "dismiss",
-                    "create"
+                    "create",
+                    "ask_partner",
+                    "answer_partner"
                   ]
                 },
                 "userEmail": {
@@ -2577,6 +2625,29 @@
           },
           "publishError": {
             "type": "string"
+          },
+          "askPartner": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by": {
+                "type": "string",
+                "format": "email"
+              },
+              "question": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "at",
+              "by"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -3639,6 +3710,29 @@
                 },
                 "publishError": {
                   "type": "string"
+                },
+                "askPartner": {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "by": {
+                      "type": "string",
+                      "format": "email"
+                    },
+                    "question": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "by"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -3885,13 +3979,19 @@
           "gmailAccount": {
             "type": "string",
             "format": "email"
+          },
+          "partnerReviewLabel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
           }
         },
         "required": [
           "initialized",
           "pendingCount",
           "resolveAction",
-          "gmailAccount"
+          "gmailAccount",
+          "partnerReviewLabel"
         ],
         "additionalProperties": false
       },
@@ -4303,7 +4403,7 @@
           "suggestions"
         ],
         "summary": "List suggestions",
-        "description": "By status (default `pending`), newest `createdAt` first. Pass `cursor` back for the next page.",
+        "description": "By status (default `pending`), newest `createdAt` first. Pass `cursor` back for the next page. `askPartner=true`: only suggestions flagged \"Ask partner\".",
         "security": [
           {
             "session": []
@@ -4324,6 +4424,17 @@
             },
             "required": false,
             "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true"
+              ]
+            },
+            "required": false,
+            "name": "askPartner",
             "in": "query"
           },
           {
@@ -5358,6 +5469,252 @@
         "responses": {
           "200": {
             "description": "The rejected suggestion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestion"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (`validation_failed`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such suggestion or email (`not_found`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/suggestions/{id}/ask-partner": {
+      "post": {
+        "tags": [
+          "suggestions"
+        ],
+        "summary": "Flag for the partner (\"Ask partner\")",
+        "description": "A pending suggestion only, with an optional question; flagging again replaces the question. It stays pending.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "question": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The flagged suggestion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestion"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (`validation_failed`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such suggestion or email (`not_found`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/suggestions/{id}/answer-partner": {
+      "post": {
+        "tags": [
+          "suggestions"
+        ],
+        "summary": "Hand back a flagged suggestion",
+        "description": "Clears the \"Ask partner\" flag of a pending suggestion, with an optional reply. It stays pending.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "note": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The suggestion, no longer flagged",
             "content": {
               "application/json": {
                 "schema": {

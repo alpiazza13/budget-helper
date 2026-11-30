@@ -98,6 +98,16 @@ export interface EmailListFilter {
   dismissed?: boolean | undefined;
 }
 
+export interface SuggestionListFilter {
+  askPartner?: boolean | undefined;
+}
+
+/**
+ * How many suggestions of one status a filtered listing reads per request, at most. The pending list holds only what
+ * is unreviewed (MAX_PENDING_COUNT counts up to 1000 too), so in practice a page is never cut short.
+ */
+export const ASK_PARTNER_SCAN_LIMIT = 1000;
+
 export interface SuggestionsRepo {
   get(id: string): Promise<Suggestion | undefined>;
   /** @throws AlreadyExistsError */
@@ -108,8 +118,12 @@ export interface SuggestionsRepo {
    * @throws VersionConflictError if it changed, NotFoundError if it isn't stored.
    */
   update(next: Suggestion, expectedVersion: number): Promise<Suggestion>;
-  /** Newest `createdAt` first. */
-  listByStatus(status: SuggestionStatus, page?: PageRequest): Promise<Page<Suggestion>>;
+  /**
+   * Newest `createdAt` first. `filter.askPartner`: only suggestions flagged "Ask partner" (item 4 before Stage 8); the
+   * page is filled from the status's listing, so it may be short while `cursor` is set only past
+   * `ASK_PARTNER_SCAN_LIMIT` suggestions of that status.
+   */
+  listByStatus(status: SuggestionStatus, page?: PageRequest, filter?: SuggestionListFilter): Promise<Page<Suggestion>>;
   /**
    * Suggestions with this dedupe key. Reads a secondary index, which can lag a write by a moment: a caller that
    * creates and looks up keys in the same run must also remember what it created.
