@@ -52,7 +52,6 @@ import {
 } from './ports/persistence.js';
 import type { SyncTrigger } from './ports/sync-trigger.js';
 import { manualSuggestionIdFor } from './suggestion-id.js';
-import { decodeUtf8 } from './utf8.js';
 import { ServiceError, notFound, versionConflict } from './service-error.js';
 import { describeError } from './sync-service.js';
 import { loadTabLists } from './tab-lists.js';
@@ -419,7 +418,7 @@ export class ReviewService {
     if (key === undefined || key !== emailBlobKeys(email.messageId).text) return '';
     try {
       const body = await this.deps.blobs.get(key);
-      return body === undefined ? '' : decodeUtf8(body);
+      return body === undefined ? '' : new TextDecoder().decode(body);
     } catch (e) {
       this.deps.logger.warn('email.prefill_unavailable', { messageId: email.messageId, error: describeError(e) });
       return '';
