@@ -97,5 +97,8 @@ describe('History', () => {
     expect(within(pane).queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
     expect(queries).toContain('unparsed:true');
     expect(queries).toContain('ignored:true');
+    // Dismissed placeholders of messages sync gave up on (item 3 before Stage 8) are listed too.
+    expect(queries).toContain('unreadable:true');
+    expect(screen.getByRole('region', { name: 'Couldn’t be read' })).toBeInTheDocument();
   });
 });

@@ -16,7 +16,7 @@ Everything about the local DynamoDB lives here. What to do when something breaks
 **First run**
 ```bash
 docker compose up -d                                       # DynamoDB Local on :8000
-pnpm db:create-tables                                      # creates the 7 bh-dev-* tables (safe to re-run: existing ones say "exists")
+pnpm db:create-tables                                      # creates the 7 bh-dev-* tables (safe to re-run: existing ones say "exists", or "updated" when an index was added)
 pnpm users:add you@example.com --perms read,write,admin   # allowlist yourself (needed to sign in from Stage 6)
 ```
 No AWS account is needed: with `DYNAMODB_ENDPOINT` set, the app uses dummy credentials for DynamoDB Local and ignores `AWS_PROFILE`. Tables are named `TABLE_PREFIX` + table (`bh-dev-Users`, …).
@@ -84,6 +84,7 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 - `BUDGET_SPREADSHEET_ID` = **dev copy**.
 - `GMAIL_RESOLVE_ACTION=none` (the default in `.env.example`): nothing happens in Gmail; the app logs `would resolve <messageId>` instead. `label` is allowed locally too (CLAUDE.md rule 3, [ADR-0023](adr/0023-resolve-action.md)): finished emails in the **real** inbox get the `processed` label and are marked read, and stay in the inbox; remove the label in Gmail to undo. **Never `trash` in `.env`**; trash is only for the cut-over's `.env.prod-local` ([below](#running-against-the-real-sheet-after-cut-over)).
 - **Upgrading from `GMAIL_TRASH_ENABLED`** (item 6 before Stage 8): the old key is refused (`pnpm config:check` says `replaced by GMAIL_RESOLVE_ACTION`). Replace the line with `GMAIL_RESOLVE_ACTION=none`, stop `pnpm dev` / `sync:watch`, and run `pnpm migrate` once (stored emails go to schema version 2; until then the app refuses them with "run pnpm migrate"). `pnpm migrate` and `db:*` work even before `.env` is fixed.
+- **Upgrading to the `byWaiting` index** (item 3 before Stage 8, [ADR-0024](adr/0024-waiting-index-and-unreadable-emails.md)): stop `pnpm dev` / `sync:watch`, then run `pnpm db:create-tables` (it adds the index to the existing `bh-dev-SourceEmails` table, keeping its data: `bh-dev-SourceEmails: updated (added index byWaiting)`) **and** `pnpm migrate` (`0002-email-waiting` backfills the emails already waiting). Do both: nothing refuses data that hasn't been migrated, and until it is, emails that were waiting before the upgrade are missing from Needs attention.
 - `SUGGESTER=fake` (or `off`) when you're offline or don't want Bedrock charges; suggestions are deterministic placeholders.
 - `pnpm eval` reads the dev sheet (read-only) and calls Bedrock (about 24 calls plus up to 50 approval cases; it prints the token counts); `pnpm eval --fake` checks the harness for free. Fill in `enrichment.expected.json` next to the fixtures for it to score enrichments (PARSERS.md "Fixtures"); `--show` prints the values for fixture and synthetic cases.
 - Never set `GOOGLE_SDK_NODE_LOGGING`: the Google client libraries would then log full requests and responses, including email content, rows and tab titles (ADR-0016).
@@ -98,7 +99,7 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 | `pnpm config:check [--env <file>]`                        | report which config keys are set / missing / invalid, without printing values. Run this first for any config problem   |
 | `pnpm hooks:install`                                      | install the lefthook git hooks                                                                                          |
 | `pnpm e2e` / `pnpm e2e:install`                           | Playwright e2e against the e2e API (in-memory fakes, no `.env`; see [End-to-end tests](#end-to-end-tests)) / download its Chromium once |
-| `pnpm db:create-tables`                                   | create DynamoDB Local tables from the shared definitions (existing tables are left alone; localhost only)              |
+| `pnpm db:create-tables`                                   | create DynamoDB Local tables from the shared definitions (existing tables keep their data and only get missing GSIs; then run `pnpm migrate`; localhost only) |
 | `pnpm db:reset --yes`                                     | drop + recreate local tables (destroys local data; localhost only)                                                     |
 | `pnpm migrate [--dry-run]`                                | run pending data migrations (`scripts/migrations/`, ADR-0015)                                                           |
 | `pnpm users:add <email> --perms read,write[,admin]`       | allowlist a user, or change an existing user's permissions                                                              |
@@ -110,7 +111,7 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 | `pnpm gmail:authorize`                                    | loopback OAuth for the budget inbox; writes `GMAIL_REFRESH_TOKEN` into `.env` (SETUP §3)                                |
 | `pnpm fixtures:capture --into <parser-id> --query "<gmail query>" --limit 5` | pull raw samples (incl. Trash, read-only) into gitignored `fixtures-raw/<parser-id>/`; a query starting with `-` needs `--query="-…"` |
 | `pnpm fixtures:scrub`                                     | scrub `fixtures-raw/` → `packages/domain/test/fixtures/` (review every file! see PARSERS.md)                            |
-| `pnpm dev`                                                | `dev:api` + `dev:web` together; open http://localhost:5173 (see [Reviewing in the web app](#reviewing-in-the-web-app))  |
+| `pnpm dev`                                                | `dev:api` + `dev:web` together with `.env`; open http://localhost:5173 (see [Reviewing in the web app](#reviewing-in-the-web-app)). Takes no `--env`: use `dev:api --env <file>` + `dev:web` instead |
 | `pnpm dev:api [--env <file>]`                             | the API alone on http://localhost:8787 (watch mode; see [Signing in locally](#signing-in-locally) and [Through the API directly](#through-the-api-directly)) |
 | `pnpm dev:web`                                            | the web app alone on http://localhost:5173 (Vite, hot reload; `/api` goes to `dev:api`, which must be running)          |
 | `pnpm gen:openapi`                                        | regenerate `packages/api-client/src/generated/` (`openapi.json` + `schema.ts`); commit them. Run after any route change: `pnpm test` fails while they're stale |
@@ -211,4 +212,11 @@ curl -s "${H[@]}" -X POST localhost:8787/api/sync; curl -s -b "$S" localhost:878
 - "Sync now" runs in the API process (one JSON line `sync.run.finished` when done) and is refused within 5 minutes of the last run or request (`429`, `Retry-After`).
 
 ## Running against the real sheet (after cut-over)
-Only after Stage 8 sign-off: set `BUDGET_SPREADSHEET_ID` to the real ID and `GMAIL_RESOLVE_ACTION` (`label` first, then `trash` once you trust it: Stage 8 step 3) in a separate `.env.prod-local`, and run with `pnpm dev --env .env.prod-local`. Don't make this your default `.env`. Emails labeled before the switch to `trash` stay labeled in the inbox; bulk-trash the `processed` label in Gmail if you want them gone (RUNBOOK).
+Only after Stage 8 sign-off: set `BUDGET_SPREADSHEET_ID` to the real ID and `GMAIL_RESOLVE_ACTION` (`label` first, then `trash` once you trust it: Stage 8 step 3) in a separate `.env.prod-local`, and run the two halves in two terminals:
+
+```
+pnpm dev:api --env .env.prod-local   # the API, with the real sheet's config
+pnpm dev:web                         # the web app (no config of its own; it forwards /api to :8787)
+```
+
+`pnpm dev --env .env.prod-local` doesn't work: `pnpm dev` passes the flag to both halves, and the web dev server (Vite) stops with "Unknown option `--env`". Don't make `.env.prod-local` your default `.env`. Emails labeled before the switch to `trash` stay labeled in the inbox; bulk-trash the `processed` label in Gmail if you want them gone (RUNBOOK).

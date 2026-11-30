@@ -1,4 +1,4 @@
-import { EmailDisposition, SourceEmail } from '@budget-helper/contracts';
+import { EmailDisposition, isWaitingDisposition, SourceEmail } from '@budget-helper/contracts';
 import {
   AlreadyExistsError,
   type EmailListFilter,
@@ -25,8 +25,27 @@ const ByDispositionCursor = z.strictObject({
   internalDate: z.number().int(),
 });
 
-const from = (item: Record<string, unknown>) => fromItem('SourceEmails', SourceEmail, EMAILS_SCHEMA_VERSION, item);
-const to = (email: SourceEmail) => toItem('SourceEmails', SourceEmail, EMAILS_SCHEMA_VERSION, email);
+/** `LastEvaluatedKey` of the byWaiting index. */
+const ByWaitingCursor = z.strictObject({
+  messageId: z.string().min(1),
+  waiting: EmailDisposition,
+  internalDate: z.number().int(),
+});
+
+/**
+ * The `byWaiting` key (ADR-0024): the disposition while the email waits in Needs attention (`unparsed`, `ignored`,
+ * `unreadable`, not dismissed), absent otherwise. Storage-only and derived here on every write, `create` and the full
+ * versioned put of `update` alike, so no caller can leave the index wrong; `from` strips it again.
+ */
+export function waitingKey(email: SourceEmail): { waiting?: string } {
+  return isWaitingDisposition(email.disposition) && email.dismissedAt === undefined
+    ? { waiting: email.disposition }
+    : {};
+}
+
+const from = (item: Record<string, unknown>) =>
+  fromItem('SourceEmails', SourceEmail, EMAILS_SCHEMA_VERSION, item, ['waiting']);
+const to = (email: SourceEmail) => toItem('SourceEmails', SourceEmail, EMAILS_SCHEMA_VERSION, email, waitingKey(email));
 
 export class DynamoEmailsRepo implements EmailsRepo {
   constructor(private readonly ctx: DynamoContext) {}
@@ -80,6 +99,7 @@ export class DynamoEmailsRepo implements EmailsRepo {
     page: PageRequest = {},
     filter: EmailListFilter = {},
   ): Promise<Page<SourceEmail>> {
+    if (filter.dismissed === false && isWaitingDisposition(disposition)) return this.listWaiting(disposition, page);
     const limit = pageSize(page.limit);
     // A cursor from another disposition's listing is refused rather than passed to DynamoDB.
     let startKey = decodeCursor(
@@ -114,5 +134,29 @@ export class DynamoEmailsRepo implements EmailsRepo {
     }
     const cursor = encodeCursor(startKey);
     return { items, ...(cursor !== undefined && { cursor }) };
+  }
+
+  /**
+   * The emails of `disposition` still waiting in Needs attention, newest first, from the sparse byWaiting index: one
+   * query per page, exact however many emails were dismissed (item 3 before Stage 8). A page is short only at the end.
+   */
+  private async listWaiting(disposition: EmailDisposition, page: PageRequest): Promise<Page<SourceEmail>> {
+    const startKey = decodeCursor(
+      page.cursor,
+      ByWaitingCursor.refine((c) => c.waiting === disposition),
+    );
+    const out = await this.ctx.doc.send(
+      new QueryCommand({
+        TableName: this.table,
+        IndexName: 'byWaiting',
+        KeyConditionExpression: 'waiting = :w',
+        ExpressionAttributeValues: { ':w': disposition },
+        ScanIndexForward: false,
+        Limit: pageSize(page.limit),
+        ExclusiveStartKey: startKey,
+      }),
+    );
+    const cursor = encodeCursor(out.LastEvaluatedKey);
+    return { items: (out.Items ?? []).map(from), ...(cursor !== undefined && { cursor }) };
   }
 }

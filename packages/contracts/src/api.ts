@@ -38,6 +38,7 @@ export const EmailSummary = SourceEmail.pick({
   disposition: true,
   resolved: true,
   dismissedAt: true,
+  gaveUp: true,
 });
 export type EmailSummary = z.infer<typeof EmailSummary>;
 
@@ -140,6 +141,12 @@ export const SyncStatus = z.strictObject({
   pendingCount: z.number().int().min(0),
   /** `GMAIL_RESOLVE_ACTION`: what Dismiss (and resolving after approve/reject) does in Gmail, for the app's copy. */
   resolveAction: ResolveAction,
+  /**
+   * `GMAIL_ACCOUNT`, the budget inbox, for "Open in Gmail" links (Google's account chooser picks it by address, so the
+   * browser's account order doesn't matter; owner decision Q3, item 3 before Stage 8). Shown only to signed-in users;
+   * never logged.
+   */
+  gmailAccount: z.email(),
 });
 export type SyncStatus = z.infer<typeof SyncStatus>;
 

@@ -78,6 +78,8 @@ export interface ReviewSettings {
   /** Partner name variants (`PARTNER_NAMES`), for candidate ranking only. Never returned or logged. */
   partnerNames: readonly string[];
   cardRoutes: CardRoutes;
+  /** `GMAIL_ACCOUNT`, returned by `syncStatus` for "Open in Gmail" links. Never logged. */
+  gmailAccount: string;
 }
 
 export interface SuggestionView {
@@ -239,9 +241,10 @@ export class ReviewService {
   }
 
   /**
-   * Resolve an `unparsed` or `ignored` email by hand ("Dismiss", DESIGN §11): it is resolved in Gmail (labeled or
-   * trashed per `GMAIL_RESOLVE_ACTION`; under `none` logged as "would resolve") and marked dismissed. A `suggested`
-   * email is resolved through its suggestions.
+   * Resolve an `unparsed`, `ignored` or `unreadable` email (a placeholder for a message sync gave up on) by hand
+   * ("Dismiss", DESIGN §11): it is resolved in Gmail (labeled or trashed per `GMAIL_RESOLVE_ACTION`; under `none`
+   * logged as "would resolve"; best effort, the message may be gone) and marked dismissed, which takes it out of the
+   * waiting list (the repo's derived `waiting`, ADR-0024). A `suggested` email is resolved through its suggestions.
    */
   async dismiss(messageId: string, version: number, user: User): Promise<SourceEmail> {
     const email = await this.getEmail(messageId);
@@ -380,6 +383,7 @@ export class ReviewService {
       ...(request === undefined ? {} : { lastRequestedAt: request.requestedAt }),
       pendingCount: Math.min(pendingCount, MAX_PENDING_COUNT),
       resolveAction: this.deps.mail.resolveAction,
+      gmailAccount: this.settings.gmailAccount,
     };
   }
 

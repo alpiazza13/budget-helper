@@ -103,6 +103,7 @@ const summary = (over: Partial<SyncSummary> = {}): SyncSummary => ({
   suggested: 2,
   ignored: 0,
   unparsed: 0,
+  unreadable: 0,
   suggestionsCreated: 1,
   linked: 1,
   resolved: 0,
@@ -125,7 +126,11 @@ describe('formatSummary', () => {
     expect(formatSummary(summary()).join('\n')).toMatch(/suggestions created 1, Venmo copies linked 1[\s\S]*advanced/);
     expect(formatSummary(summary({ cursorAdvanced: false, notStored: 2 })).at(-1)).toMatch(/NOT advanced: 2/);
     expect(formatSummary(summary({ outcome: 'not_initialized' }))[0]).toMatch(/sync:init/);
-    expect(formatSummary(summary({ gaveUp: ['abc123'] })).join('\n')).toMatch(/gave up on abc123/);
+    const text = formatSummary(summary({ gaveUp: ['abc123'], unreadable: 1 })).join('\n');
+    expect(text).toMatch(/gave up on abc123 after repeated failures/);
+    expect(text).toMatch(/1 given-up message\(s\) listed under Needs attention → Couldn't be read/);
+    // Given up on, but a record of it already existed (no placeholder written): no "listed" line.
+    expect(formatSummary(summary({ gaveUp: ['abc123'] })).join('\n')).not.toMatch(/Couldn't be read/);
   });
 
   it('reports the AI fallback, skipped security mail and AI failures only when there are any', () => {

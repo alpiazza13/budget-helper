@@ -15,6 +15,7 @@ describe('sync chip', () => {
           lastSuccessAt: at,
           pendingCount: 3,
           resolveAction: 'none',
+          gmailAccount: 'inbox@example.com',
         }),
       ),
     );
@@ -50,7 +51,12 @@ describe('sync chip', () => {
   it('flags a sync that was never set up', async () => {
     server.use(
       http.get('*/api/sync/status', () =>
-        HttpResponse.json({ initialized: false, pendingCount: 0, resolveAction: 'none' }),
+        HttpResponse.json({
+          initialized: false,
+          pendingCount: 0,
+          resolveAction: 'none',
+          gmailAccount: 'inbox@example.com',
+        }),
       ),
     );
     renderApp();

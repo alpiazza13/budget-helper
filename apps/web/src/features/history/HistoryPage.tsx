@@ -110,11 +110,13 @@ function SuggestionList({
 }
 
 function DismissedList({ selected, query }: { selected: string | undefined; query: string }) {
+  const unreadable = useEmailList('unreadable', true);
   const unparsed = useEmailList('unparsed', true);
   const ignored = useEmailList('ignored', true);
   return (
     <>
       {[
+        { title: 'Couldn’t be read', q: unreadable },
         { title: 'Not recognized', q: unparsed },
         { title: 'Ignored by the app', q: ignored },
       ].map(({ title, q }) => {

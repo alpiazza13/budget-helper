@@ -22,7 +22,15 @@ Do not modify any files. Bash is only for read-only commands: `git diff`, `git l
 - `.env*` (except `.env.example`), `secrets/`, `.data/`, `.gitleaks.private.toml`, `fixtures-raw/` are gitignored.
 - No logging of email bodies, prompts, completions, row descriptions, or partner identifiers.
 
-### 2. Data safety (blocking)
+### 2. Security (blocking)
+- Untrusted email text (anyone can mail the inbox) keeps its defence wherever it goes: the browser (`<iframe sandbox="">`, the `srcdoc` CSP and two-pass rewrite in `srcdoc.ts`, raw content as JSON never `text/html`), the sheet (`textCell` apostrophe triggers), the AI (`redactForAi`, marked untrusted; amounts: §3), logs and errors (value-free). New email-derived text uses the same paths.
+- Every non-auth route enforces session + the right permission (server-side, not just hidden in the UI) and the CSRF header on non-GET; no resource reachable by guessing or swapping an ID without that check.
+- Sign-in: state, nonce and PKCE stay verified; cookie flags (`__Host-`, Secure, HttpOnly, SameSite) unchanged; no redirect to a target taken from input.
+- External links: `rel="noopener noreferrer"`, parts URL-encoded; no server request to a URL that came from input.
+- New or upgraded dependencies: a pinned version and a known publisher (whether it's needed at all: §5).
+- From Stage 9: IAM least privilege, secrets only in SSM (never Lambda env vars or the repo), no public S3, CORS not widened.
+
+### 3. Data safety (blocking)
 - Sheet writes: columns A–F only, header check before writing, `USER_ENTERED`, numbers/dates as real values, next row found via column A (never `values.append`).
 - Adjust operations verify the `expected` row snapshot before writing.
 - Appends are idempotent on retry (the `writing` state is checked before re-writing).
@@ -31,24 +39,32 @@ Do not modify any files. Bash is only for read-only commands: `git diff`, `git l
 - Migrations: each rewrite is conditional on the scanned schema version and the item's `version`; writers are stopped while migrating (scripts/migrations/README.md).
 - The LLM never produces amounts for known senders.
 
-### 3. Correctness against the design
+### 4. Correctness against the design
 - Behavior matches DESIGN/ARCHITECTURE; any deviation is either justified in docs/an ADR or flagged.
 - Money is integer cents; dates are local `YYYY-MM-DD` in `America/New_York` (watch UTC-vs-local bugs).
 - Idempotency of sync (no duplicate suggestions on re-run); optimistic concurrency via `version`.
-- Auth: every non-auth route enforces session + the right permission; CSRF header on non-GET.
 - zod validation at every boundary (HTTP, DB, config, LLM output, Sheets reads).
 
-### 4. Architecture rules
+### 5. Architecture rules
 - `packages/domain` has no I/O and imports only `packages/contracts`.
 - Adapters implement ports; apps only wire things together.
 - No new dependency without a reason; prefer the modular `@googleapis/*` packages.
 
-### 5. Tests
+### 6. Tests
 - New logic has tests; parser changes have golden tests; edge cases (format drift → `unparsed`, row moved, version conflict, retry after crash) are covered where relevant.
 - Run `pnpm typecheck && pnpm lint && pnpm test` and report the result.
 
-### 6. Docs
+### 7. Docs
 - Docs updated in the same change (DESIGN/ARCHITECTURE/LOCAL_DEV/SETUP/DEPLOY/RUNBOOK/PARSERS as relevant), CHANGELOG entry added, new ADR for significant decisions, generated OpenAPI client up to date if routes changed.
+
+### 8. Proportion
+Look for more machinery than the change needs:
+- Scope: code, options or settings the stage/plan didn't ask for; abstractions or helpers with a single caller; generality nothing uses yet.
+- Complexity vs. risk: layers of handling for a case that can't happen, or can only happen locally, where a simpler rule or a doc line would do.
+- Reuse: an existing mechanism in the repo (a helper, a repo method, a test fixture) that would have done the job.
+- Tests that only restate the implementation or duplicate another test's coverage; comments and docs that repeat the code instead of saying why.
+
+Report these as **nit** only, and only with a concrete simpler alternative (what to remove, or what to use instead): at most 3 per review, the most worthwhile first. Finding none is a normal outcome; don't stretch for one. Never flag as overengineering the guards this repo requires on purpose: privacy (redaction, value-free errors and logs, gitleaks), data safety (header checks, versioned writes, resume states, leases, conditional migrations), spending limits, or zod at boundaries.
 
 ## Output format
 Start with a one-line verdict: **APPROVE**, **APPROVE WITH NITS**, or **CHANGES REQUIRED**.

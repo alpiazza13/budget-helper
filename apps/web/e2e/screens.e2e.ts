@@ -45,7 +45,17 @@ test('the email viewer renders the HTML sandboxed, loads nothing remote, and lin
 
 test('Needs attention lists unrecognized and ignored emails; Dismiss moves one to History', async ({ page }) => {
   await signIn(page, undefined, '/attention');
-  await expect(page.getByLabel('2 waiting')).toBeVisible();
+  await expect(page.getByLabel('3 waiting')).toBeVisible();
+  // A message sync gave up on (seed `m-x1`): no content, an Open in Gmail link (item 3 before Stage 8).
+  await page.getByRole('region', { name: 'Couldn’t be read' }).getByText('Message m-x1').click();
+  const pane = page.getByRole('article', { name: 'Open email' });
+  await expect(pane.getByText(/it couldn’t be fetched from Gmail \(3 tries\)/)).toBeVisible();
+  await expect(pane.getByRole('link', { name: 'Open in Gmail' })).toHaveAttribute(
+    'href',
+    'https://accounts.google.com/AccountChooser?Email=inbox%40example.com&continue=https://mail.google.com/mail/%23all/m-x1',
+  );
+  await expect(pane.getByRole('tab')).toHaveCount(0);
+
   const ignored = page.getByRole('region', { name: 'Ignored by the app' });
   await ignored.getByText('Pal Person requests $5.00').click();
   await expect(page.getByText(/Venmo request or monthly statement/)).toBeVisible();
@@ -54,7 +64,7 @@ test('Needs attention lists unrecognized and ignored emails; Dismiss moves one t
   await page.getByRole('dialog', { name: 'Dismiss this email?' }).getByRole('button', { name: 'Dismiss' }).click();
   await expect(page.getByText('Dismissed.')).toBeVisible();
   await expect(ignored.getByText('No ignored emails.')).toBeVisible();
-  await expect(page.getByLabel('1 waiting')).toBeVisible();
+  await expect(page.getByLabel('2 waiting')).toBeVisible();
 
   await page.goto('/history?show=dismissed');
   await page.getByRole('region', { name: 'Ignored by the app' }).getByText('Pal Person requests $5.00').click();

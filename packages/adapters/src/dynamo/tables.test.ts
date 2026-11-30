@@ -32,6 +32,16 @@ describe('table definitions', () => {
       { AttributeName: 'disposition', KeyType: 'HASH' },
       { AttributeName: 'internalDate', KeyType: 'RANGE' },
     ]);
+    // Sparse: only emails still waiting carry `waiting` (item 3 before Stage 8, ADR-0024).
+    expect(e.GlobalSecondaryIndexes?.[1]).toEqual({
+      IndexName: 'byWaiting',
+      KeySchema: [
+        { AttributeName: 'waiting', KeyType: 'HASH' },
+        { AttributeName: 'internalDate', KeyType: 'RANGE' },
+      ],
+      Projection: { ProjectionType: 'ALL' },
+    });
+    expect(e.AttributeDefinitions).toContainEqual({ AttributeName: 'waiting', AttributeType: 'S' });
     expect(toCreateTableInput(TABLES.users, '').GlobalSecondaryIndexes).toBeUndefined();
   });
 

@@ -92,7 +92,12 @@ describe('Needs attention', () => {
     serve([receipt]);
     server.use(
       http.get('*/api/sync/status', () =>
-        HttpResponse.json({ initialized: true, pendingCount: 0, resolveAction: action }),
+        HttpResponse.json({
+          initialized: true,
+          pendingCount: 0,
+          resolveAction: action,
+          gmailAccount: 'inbox@example.com',
+        }),
       ),
     );
     const { user } = renderApp(`/attention/emails/${receipt.messageId}`);
@@ -156,11 +161,118 @@ describe('Needs attention', () => {
     expect(await screen.findByLabelText('1 waiting')).toBeInTheDocument();
   });
 
-  it('says so when nothing is waiting', async () => {
-    serve([]);
+  it('says so when nothing is waiting (and has no Couldn’t be read section then)', async () => {
+    const { queries } = serve([]);
     renderApp('/attention');
     expect(await screen.findByText('No unrecognized emails.')).toBeInTheDocument();
     expect(screen.getByText('No ignored emails.')).toBeInTheDocument();
     expect(screen.queryByLabelText(/waiting/)).not.toBeInTheDocument();
+    expect(queries).toContain('unreadable:false');
+    expect(screen.queryByRole('region', { name: 'Couldn’t be read' })).not.toBeInTheDocument();
+  });
+
+  it('an older waiting email behind many dismissed ones is listed and counted at once (exact list)', async () => {
+    // The API's waiting list is exact (byWaiting, item 3): one item and no cursor, however many were dismissed.
+    serve([sourceEmail({ messageId: 'msg-old', internalDate: Date.parse('2025-05-01T12:00:00.000Z') })]);
+    renderApp('/attention');
+    const list = await screen.findByRole('region', { name: 'Not recognized' });
+    expect(await within(list).findByText('Your receipt')).toBeInTheDocument();
+    expect(screen.queryByText(/Load more/)).not.toBeInTheDocument();
+    expect(await screen.findByLabelText('1 waiting')).toBeInTheDocument();
+  });
+});
+
+describe('Needs attention: Couldn’t be read (messages sync gave up on)', () => {
+  const gaveUp = {
+    at: '2026-11-21T10:00:00.000Z',
+    firstFailedAt: '2026-11-20T09:00:00.000Z',
+    runs: 3,
+    step: 'fetch',
+    code: 'GoogleApiError: gmail getMessage failed: HTTP 500 INCOMPLETE_MESSAGE',
+  } as const;
+  const placeholder: SourceEmail = (() => {
+    const e = sourceEmail({
+      messageId: 'msg-x1',
+      disposition: 'unreadable',
+      from: '',
+      subject: '',
+      internalDate: Date.parse(gaveUp.firstFailedAt),
+      gaveUp,
+    });
+    Reflect.deleteProperty(e, 'threadId'); // never fetched
+    return e;
+  })();
+
+  it('is listed first, says when and why sync gave up, and counts in the nav', async () => {
+    serve([placeholder, receipt]);
+    renderApp('/attention');
+    const section = await screen.findByRole('region', { name: 'Couldn’t be read' });
+    expect(await within(section).findByText('Message msg-x1')).toBeInTheDocument();
+    expect(within(section).getByText(/Sync gave up .*: it couldn’t be fetched from Gmail/)).toBeInTheDocument();
+    const regions = screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'));
+    expect(regions.indexOf('Couldn’t be read')).toBeLessThan(regions.indexOf('Not recognized'));
+    expect(await screen.findByLabelText('2 waiting')).toBeInTheDocument();
+  });
+
+  it('opens with the reason, the code and an Open in Gmail link for the budget inbox, no viewer, and dismisses', async () => {
+    const raw: string[] = [];
+    const { dismissed } = serve([placeholder]);
+    server.use(
+      http.get('*/api/emails/:messageId/raw', ({ params }) => {
+        raw.push(String(params['messageId']));
+        return HttpResponse.json({ error: { code: 'not_found', message: 'x' } }, { status: 404 });
+      }),
+    );
+    const { user } = renderApp(`/attention/emails/${placeholder.messageId}`);
+    const pane = await screen.findByRole('article', { name: 'Open email' });
+    expect(
+      within(pane).getByText(/it couldn’t be fetched from Gmail \(3 tries\), so it gave up on it/),
+    ).toBeInTheDocument();
+    expect(within(pane).getByText(gaveUp.code)).toBeInTheDocument();
+    const link = await within(pane).findByRole('link', { name: 'Open in Gmail' });
+    // Google's account chooser picks the budget inbox by address (not by sign-in order), then opens the message.
+    expect(link).toHaveAttribute(
+      'href',
+      'https://accounts.google.com/AccountChooser?Email=inbox%40example.com' +
+        '&continue=https://mail.google.com/mail/%23all/msg-x1',
+    );
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(within(pane).queryByRole('tab')).not.toBeInTheDocument();
+    expect(within(pane).getByText(/Open it in Gmail\. Something for the budget\?/)).toBeInTheDocument();
+
+    await user.click(within(pane).getByRole('button', { name: 'Dismiss' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Dismiss' }));
+    expect(await screen.findByText('Dismissed.')).toBeInTheDocument();
+    expect(dismissed).toEqual([{ version: 0 }]);
+    expect(raw).toEqual([]);
+  });
+
+  it.each([
+    ['trash', /It moves to Gmail’s Trash.*only Gmail has its content, and Gmail deletes it for good 30 days/],
+    ['label', /It gets the “processed” label.*only Gmail has its content\./],
+    ['none', /Nothing happens to it in Gmail.*only Gmail has its content\./],
+  ] as const)('its Dismiss dialog says the app has no copy (%s), not that it stays viewable', async (action, text) => {
+    serve([placeholder]);
+    server.use(
+      http.get('*/api/sync/status', () =>
+        HttpResponse.json({
+          initialized: true,
+          pendingCount: 0,
+          resolveAction: action,
+          gmailAccount: 'inbox@example.com',
+        }),
+      ),
+    );
+    const { user } = renderApp(`/attention/emails/${placeholder.messageId}`);
+    const pane = await screen.findByRole('article', { name: 'Open email' });
+    await user.click(within(pane).getByRole('button', { name: 'Dismiss' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Dismiss this email?' });
+    await waitFor(() => {
+      expect(dialog).toHaveTextContent(text);
+    });
+    expect(dialog).not.toHaveTextContent(/stays viewable/);
+    // The 30-day warning belongs to trash only.
+    if (action !== 'trash') expect(dialog).not.toHaveTextContent(/30 days/);
   });
 });

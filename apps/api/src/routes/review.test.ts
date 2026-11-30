@@ -261,6 +261,25 @@ describe('emails', () => {
     expect(t.stores.mail.trashed).toEqual([]);
     expect(t.logger.text()).not.toContain(WRITER);
   });
+
+  it('an unreadable placeholder (sync gave up on it) is listed, carries gaveUp, and can be dismissed', async () => {
+    const gaveUp = {
+      at: '2026-11-21T10:00:00.000Z',
+      firstFailedAt: '2026-11-20T10:00:00.000Z',
+      runs: 3,
+      step: 'fetch',
+      code: 'GoogleApiError: HTTP 500',
+    } as const;
+    const placeholder = email('gone', { disposition: 'unreadable', from: '', subject: '', gaveUp });
+    Reflect.deleteProperty(placeholder, 'threadId'); // never fetched
+    await t.stores.emails.create(placeholder);
+    const list = async () =>
+      ((await (await get('/api/emails?disposition=unreadable&dismissed=false')).json()) as { items: unknown[] }).items;
+    expect(await list()).toEqual([expect.objectContaining({ messageId: 'gone', gaveUp })]);
+    const res = await send('POST', '/api/emails/gone/dismiss', { version: 0 });
+    expect(res.status).toBe(200);
+    expect(await list()).toEqual([]);
+  });
 });
 
 describe('sync', () => {

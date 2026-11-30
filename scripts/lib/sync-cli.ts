@@ -124,6 +124,9 @@ export function formatSummary(s: SyncSummary): string[] {
   if (s.gaveUp.length > 0) {
     lines.push(`  gave up on ${s.gaveUp.join(', ')} after repeated failures (RUNBOOK: "sync gave up on a message")`);
   }
+  if (s.unreadable > 0) {
+    lines.push(`  ${s.unreadable} given-up message(s) listed under Needs attention → Couldn't be read`);
+  }
   if (s.duplicateCheckSkipped.length > 0) {
     lines.push(
       `  couldn't read the sheet for: ${s.duplicateCheckSkipped.join(', ')} ` +

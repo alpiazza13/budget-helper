@@ -492,7 +492,12 @@ describe('reject', () => {
     serve([suggestion()]);
     server.use(
       http.get('*/api/sync/status', () =>
-        HttpResponse.json({ initialized: true, pendingCount: 1, resolveAction: 'label' }),
+        HttpResponse.json({
+          initialized: true,
+          pendingCount: 1,
+          resolveAction: 'label',
+          gmailAccount: 'inbox@example.com',
+        }),
       ),
     );
     const { user } = renderApp(`/suggestions/${ID1}`);

@@ -161,13 +161,23 @@ export function useSyncStatus(refetchInterval: number) {
   });
 }
 
-/** `GMAIL_RESOLVE_ACTION` (from the sync status, shared with the sync chip's query), for dialog copy. */
-export function useResolveAction() {
+/** The sync status, shared with the sync chip's query, for values that rarely change (config). */
+function useSyncStatusConfig() {
   return useQuery({
     queryKey: keys.syncStatus,
     queryFn: async () => unwrap(await api.GET('/api/sync/status'), SyncStatus),
     staleTime: 60_000,
-  }).data?.resolveAction;
+  }).data;
+}
+
+/** `GMAIL_RESOLVE_ACTION` (from the sync status), for dialog copy. */
+export function useResolveAction() {
+  return useSyncStatusConfig()?.resolveAction;
+}
+
+/** `GMAIL_ACCOUNT` (from the sync status), for "Open in Gmail" links; `undefined` while loading. */
+export function useGmailAccount() {
+  return useSyncStatusConfig()?.gmailAccount;
 }
 
 /**
