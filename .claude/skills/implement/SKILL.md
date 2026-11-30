@@ -78,7 +78,7 @@ Then **STOP**: report the table and anything learned, and wait for the owner's g
 
 ## Phase 4 — Verify and review
 1. `pnpm typecheck && pnpm lint && pnpm test`, all green. Then `gitleaks git --no-banner --log-opts="main..HEAD"` (add `-c .gitleaks.private.toml` if that file exists).
-2. Run the **reviewer agent** (`Agent` with `subagent_type: "reviewer"`). In its prompt, give it: the stage/feature/bug, the owner's decisions from Phase 2, your own design choices that deserve scrutiny, and the assumptions you couldn't verify.
+2. Run the **reviewer agent** (`Agent` with `subagent_type: "reviewer"`). In its prompt, give it: the stage/feature/bug, the owner's decisions from Phase 2, your own design choices that deserve scrutiny, and the assumptions you couldn't verify. Add "check proportion" (the reviewer's section 7, overengineering) only when the owner asks for it.
 3. Fix every finding you agree with, each as its own `fix:` commit (or a small group of related fixes). If you disagree with one, don't fix it; explain why in the PR and to the owner. Re-run the checks.
 4. **No unreviewed code leaves the session.** This is mechanical, not a judgment call:
    - Before **every push** to the PR branch (the first one in Phase 5, then review fixes, walkthrough additions, owner requests), run the reviewer on all commits not yet reviewed, scoped to just those commits (`git log <last-reviewed>..HEAD`), with the same context as step 2 plus what changed and why. Nothing is pushed unreviewed.
