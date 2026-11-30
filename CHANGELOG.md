@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Reviewer agent: a blocking "Security" section (untrusted email text keeps its defence in the browser, the sheet, the AI and logs; route auth and CSRF, moved from Correctness; sign-in and cookies; external links; new dependencies; Stage 9 IAM and secrets).
 - Reviewer agent: an opt-in "Proportion" section (overengineering: scope, complexity vs. risk, reuse, redundant tests and comments; nits only; required privacy, data-safety and spending guards exempt). It runs only when the review prompt says "check proportion"; `/implement` adds that only at the owner's request.
 - fix: every waiting email shows in Needs attention (item 3 before Stage 8, ADR-0024).
   - **Emails sync gave up on:** a message that failed 3 runs over a day is now stored as an `unreadable` placeholder (message ID plus when and why sync gave up; no content) and listed under a new **Couldn't be read** section with **Open in Gmail** (`GET /sync/status` → `gmailAccount`) and Dismiss. If the placeholder can't be written, the message keeps holding the cursor for that run (owner decision Q2).
