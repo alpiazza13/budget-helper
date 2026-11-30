@@ -23,11 +23,11 @@ Do not modify any files. Bash is only for read-only commands: `git diff`, `git l
 - No logging of email bodies, prompts, completions, row descriptions, or partner identifiers.
 
 ### 2. Security (blocking)
-- Untrusted email text (anyone can mail the inbox) keeps its defence wherever it goes: the browser (`<iframe sandbox="">`, the `srcdoc` CSP and two-pass rewrite in `srcdoc.ts`, raw content as JSON never `text/html`), the sheet (`textCell` apostrophe triggers), the AI (`redactForAi`, marked untrusted, no amounts from it for known senders), logs and errors (value-free). New email-derived text uses the same paths.
+- Untrusted email text (anyone can mail the inbox) keeps its defence wherever it goes: the browser (`<iframe sandbox="">`, the `srcdoc` CSP and two-pass rewrite in `srcdoc.ts`, raw content as JSON never `text/html`), the sheet (`textCell` apostrophe triggers), the AI (`redactForAi`, marked untrusted; amounts: §3), logs and errors (value-free). New email-derived text uses the same paths.
 - Every non-auth route enforces session + the right permission (server-side, not just hidden in the UI) and the CSRF header on non-GET; no resource reachable by guessing or swapping an ID without that check.
 - Sign-in: state, nonce and PKCE stay verified; cookie flags (`__Host-`, Secure, HttpOnly, SameSite) unchanged; no redirect to a target taken from input.
 - External links: `rel="noopener noreferrer"`, parts URL-encoded; no server request to a URL that came from input.
-- New or upgraded dependencies: a reason, a pinned version, a known publisher.
+- New or upgraded dependencies: a pinned version and a known publisher (whether it's needed at all: §5).
 - From Stage 9: IAM least privilege, secrets only in SSM (never Lambda env vars or the repo), no public S3, CORS not widened.
 
 ### 3. Data safety (blocking)
@@ -57,7 +57,7 @@ Do not modify any files. Bash is only for read-only commands: `git diff`, `git l
 ### 7. Docs
 - Docs updated in the same change (DESIGN/ARCHITECTURE/LOCAL_DEV/SETUP/DEPLOY/RUNBOOK/PARSERS as relevant), CHANGELOG entry added, new ADR for significant decisions, generated OpenAPI client up to date if routes changed.
 
-### 8. Proportion (only when the prompt asks for it, e.g. "check proportion")
+### 8. Proportion (only when the prompt asks for it, in any words, e.g. "check proportion")
 Skip this section unless the review prompt asks for it. When it does, look for more machinery than the change needs:
 - Scope: code, options or settings the stage/plan didn't ask for; abstractions or helpers with a single caller; generality nothing uses yet.
 - Complexity vs. risk: layers of handling for a case that can't happen, or can only happen locally, where a simpler rule or a doc line would do.
