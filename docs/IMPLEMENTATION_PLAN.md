@@ -219,7 +219,7 @@ Found while verifying Stage 7a (items 1–2) and Stage 7b (items 3–6). Each is
    *Built* (`fix-needs-attention-emails`, [ADR-0024](adr/0024-waiting-index-and-unreadable-emails.md)). Owner decisions:
    - Q1: a given-up message is stored as a placeholder email record with a fourth disposition, `unreadable`. It holds the message ID and `gaveUp {at, firstFailedAt, runs, step, code}`, no content and no address; `internalDate` is the first failure; `threadId` became optional. So it joins `byWaiting`, the nav count, Dismiss and History without code of its own.
    - Q2: if the placeholder can't be written, the message isn't given up on in that run: it keeps holding the cursor and the next run records it. This deviates from "recording must never stop the cursor from advancing", which could lose the email.
-   - Q3: **Open in Gmail** uses `authuser=<GMAIL_ACCOUNT>`, carried by `GET /sync/status` as `gmailAccount`.
+   - Q3: **Open in Gmail** picks the budget inbox by address, whatever the browser's account order. It goes through Google's account chooser (`AccountChooser?Email=<GMAIL_ACCOUNT>&continue=…%23all/<messageId>`), with the address carried by `GET /sync/status` as `gmailAccount`. The first version used `authuser=`, which Gmail ignored (it opened account 0). `/mail/u/<address>/` didn't work either. All of this was checked by hand by the owner during verification.
 
    Deviations and additions:
    - No schema bump for the additive contract changes either (same precedent as `dismissedBy`).

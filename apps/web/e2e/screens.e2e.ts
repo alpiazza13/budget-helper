@@ -52,7 +52,7 @@ test('Needs attention lists unrecognized and ignored emails; Dismiss moves one t
   await expect(pane.getByText(/it couldn’t be fetched from Gmail \(3 tries\)/)).toBeVisible();
   await expect(pane.getByRole('link', { name: 'Open in Gmail' })).toHaveAttribute(
     'href',
-    'https://mail.google.com/mail/?authuser=inbox%40example.com#all/m-x1',
+    'https://accounts.google.com/AccountChooser?Email=inbox%40example.com&continue=https://mail.google.com/mail/%23all/m-x1',
   );
   await expect(pane.getByRole('tab')).toHaveCount(0);
 

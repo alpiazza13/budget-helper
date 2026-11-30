@@ -142,8 +142,9 @@ export const SyncStatus = z.strictObject({
   /** `GMAIL_RESOLVE_ACTION`: what Dismiss (and resolving after approve/reject) does in Gmail, for the app's copy. */
   resolveAction: ResolveAction,
   /**
-   * `GMAIL_ACCOUNT`, the budget inbox, for "Open in Gmail" links (`authuser=`, so Gmail opens that account whichever
-   * is signed in first; owner decision Q3, item 3 before Stage 8). Shown only to signed-in users; never logged.
+   * `GMAIL_ACCOUNT`, the budget inbox, for "Open in Gmail" links (Google's account chooser picks it by address, so the
+   * browser's account order doesn't matter; owner decision Q3, item 3 before Stage 8). Shown only to signed-in users;
+   * never logged.
    */
   gmailAccount: z.email(),
 });

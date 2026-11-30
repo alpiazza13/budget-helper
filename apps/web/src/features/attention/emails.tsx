@@ -41,11 +41,16 @@ const GAVE_UP_STEP: Record<GaveUpStep, string> = {
 };
 
 /**
- * Opens one message in Gmail's web app, in the budget inbox's account whichever account is signed in first
- * (`authuser`, owner decision Q3, item 3 before Stage 8). The query must come before the `#` part.
+ * Opens one message in Gmail's web app, in the budget inbox's account however the browser's accounts are ordered
+ * (owner decision Q3, item 3 before Stage 8): Google's account chooser picks the account by address, then continues to
+ * `#all/<messageId>` (the `#` encoded as `%23` so it survives the hop). Checked by hand by the owner: Gmail ignores
+ * `authuser=` and an address in `/mail/u/<address>/`, and the `/u/<N>/` numbers depend on sign-in order.
  */
 export function gmailMessageUrl(messageId: string, account: string): string {
-  return `https://mail.google.com/mail/?authuser=${encodeURIComponent(account)}#all/${encodeURIComponent(messageId)}`;
+  return (
+    `https://accounts.google.com/AccountChooser?Email=${encodeURIComponent(account)}` +
+    `&continue=https://mail.google.com/mail/%23all/${encodeURIComponent(messageId)}`
+  );
 }
 
 /** Why this email has no suggestion, in plain words (the stored email keeps only its parser, not a reason code). */

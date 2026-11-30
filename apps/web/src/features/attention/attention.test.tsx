@@ -230,7 +230,12 @@ describe('Needs attention: Couldn’t be read (messages sync gave up on)', () =>
     ).toBeInTheDocument();
     expect(within(pane).getByText(gaveUp.code)).toBeInTheDocument();
     const link = await within(pane).findByRole('link', { name: 'Open in Gmail' });
-    expect(link).toHaveAttribute('href', 'https://mail.google.com/mail/?authuser=inbox%40example.com#all/msg-x1');
+    // Google's account chooser picks the budget inbox by address (not by sign-in order), then opens the message.
+    expect(link).toHaveAttribute(
+      'href',
+      'https://accounts.google.com/AccountChooser?Email=inbox%40example.com' +
+        '&continue=https://mail.google.com/mail/%23all/msg-x1',
+    );
     expect(link).toHaveAttribute('target', '_blank');
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
     expect(within(pane).queryByRole('tab')).not.toBeInTheDocument();
