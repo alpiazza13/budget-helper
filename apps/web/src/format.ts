@@ -14,6 +14,7 @@ export const KIND_LABEL: Record<SuggestionKind, string> = {
   reimbursement: 'Reimbursement',
   calcio: 'Calcio',
   fallback: 'Unrecognized email',
+  manual: 'Added from email',
 };
 
 export const WARNING_LABEL: Record<WarningCode, string> = {

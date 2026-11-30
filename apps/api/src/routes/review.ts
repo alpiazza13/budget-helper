@@ -4,6 +4,7 @@
  * fresh per request (`deps.services()`) so each request gets its own Sheets adapter and header check.
  */
 import {
+  AddFromEmailBody,
   ApproveSuggestionBody,
   CandidatesResponse,
   DismissEmailBody,
@@ -317,6 +318,31 @@ export function registerReviewRoutes(app: OpenAPIHono<AppEnv>, deps: AppDeps, pe
     async (c) => {
       const b = c.req.valid('json');
       return c.json(await services().review.dismiss(c.req.valid('param').messageId, b.version, c.get('user')), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/api/emails/{messageId}/suggestion',
+      tags: ['emails'],
+      summary: 'Add an unparsed or ignored email to the budget',
+      description:
+        'Creates a pending `manual` suggestion with no operations (its `draft` holds the email’s date and, if the ' +
+        'email shows exactly one money amount, that amount) and moves the email to `suggested`, so it leaves Needs ' +
+        'attention. Fill it in and approve it like any suggestion. Repeating the call for the same email answers ' +
+        'with the same suggestion. `409 invalid_state` if the email is dismissed (also when a Dismiss won the race), ' +
+        'unreadable, or already has suggestions.',
+      ...write(perm),
+      request: { params: MessageIdParam, ...body(AddFromEmailBody) },
+      responses: { 200: json('The manual suggestion', SuggestionSchema), ...writeErrors },
+    }),
+    async (c) => {
+      const b = c.req.valid('json');
+      return c.json(
+        await services().review.addFromEmail(c.req.valid('param').messageId, b.version, c.get('user')),
+        200,
+      );
     },
   );
 

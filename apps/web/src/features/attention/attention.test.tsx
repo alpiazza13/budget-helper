@@ -3,7 +3,7 @@ import type { SourceEmail } from '@budget-helper/contracts';
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
-import { sourceEmail, suggestion } from '../../test/factories';
+import { detail, ID1, sourceEmail, suggestion } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { ME, server } from '../../test/server';
 
@@ -274,5 +274,134 @@ describe('Needs attention: Couldn’t be read (messages sync gave up on)', () =>
     expect(dialog).not.toHaveTextContent(/stays viewable/);
     // The 30-day warning belongs to trash only.
     if (action !== 'trash') expect(dialog).not.toHaveTextContent(/30 days/);
+  });
+});
+
+describe('Needs attention: Add to budget (item 5 before Stage 8)', () => {
+  const zelle = sourceEmail({ messageId: 'msg-z1', subject: 'Fwd: You received $45.00' });
+  const manual = suggestion({
+    kind: 'manual',
+    operations: [],
+    aiOperations: [],
+    opStatus: [],
+    confidence: 1,
+    modelId: 'manual',
+    sourceMessageIds: [zelle.messageId],
+    draft: { date: '2026-11-19', priceCents: 4500 },
+  });
+
+  /** The add endpoint, the new suggestion's detail and its approve; records request bodies. */
+  function serveAdd() {
+    const added: unknown[] = [];
+    const approvals: unknown[] = [];
+    server.use(
+      http.post('*/api/emails/:messageId/suggestion', async ({ request: r }) => {
+        added.push(await r.json());
+        return HttpResponse.json(manual);
+      }),
+      http.get('*/api/suggestions/:id', () => HttpResponse.json(detail(manual))),
+      http.post('*/api/suggestions/:id/approve', async ({ request: r }) => {
+        approvals.push(await r.json());
+        return HttpResponse.json({ ...manual, status: 'published', version: 2 });
+      }),
+    );
+    return { added, approvals };
+  }
+
+  it('makes a suggestion, fills it in right there next to the email, approves it and comes back', async () => {
+    serve([zelle]);
+    const { added, approvals } = serveAdd();
+    const { user, router } = renderApp(`/attention/emails/${zelle.messageId}`);
+    const pane = await screen.findByRole('article', { name: 'Open email' });
+    await user.click(within(pane).getByRole('button', { name: 'Add to budget' }));
+    expect(added).toEqual([{ version: 0 }]);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/attention/suggestions/${ID1}`);
+    });
+    const open = await screen.findByRole('article', { name: 'Open suggestion' });
+    expect(within(open).getByRole('heading', { name: 'Added from email' })).toBeInTheDocument();
+    // The Needs attention nav stays current, and the email is shown open below the form.
+    const nav = screen.getByRole('navigation');
+    expect(within(nav).getByRole('link', { name: /Needs attention/ })).toHaveAttribute('aria-current', 'page');
+    expect(await within(open).findByText('Thanks for shopping')).toBeInTheDocument();
+    // The row is already there, prefilled with the date and the one amount; nothing else.
+    expect(within(open).getByLabelText('Date')).toHaveValue('2026-11-19');
+    expect(within(open).getByLabelText('Price')).toHaveValue('45.00');
+    expect(within(open).getByLabelText('Description')).toHaveValue('');
+    expect(within(open).queryByRole('button', { name: 'Add row' })).not.toBeInTheDocument();
+
+    await user.click(within(open).getByRole('combobox', { name: 'Tab' }));
+    await user.click(await screen.findByRole('option', { name: 'Spending' }));
+    await user.type(within(open).getByLabelText('Description'), 'Pal Person, dinner');
+    await user.click(within(open).getByRole('combobox', { name: 'Category' }));
+    await user.click(await screen.findByRole('option', { name: 'Dining' }));
+    await user.click(within(open).getByRole('combobox', { name: 'Method' }));
+    await user.click(await screen.findByRole('option', { name: 'Venmo' }));
+    await user.click(within(open).getByRole('button', { name: 'Approve with changes' }));
+
+    await waitFor(() => {
+      expect(approvals).toEqual([
+        {
+          version: 0,
+          operations: [
+            {
+              type: 'append',
+              tabKey: 'spending',
+              row: {
+                date: '2026-11-19',
+                description: 'Pal Person, dinner',
+                category: 'Dining',
+                method: 'Venmo',
+                priceCents: 4500,
+              },
+            },
+          ],
+        },
+      ]);
+    });
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/attention');
+    });
+  });
+
+  it('leaving the untouched form does not ask (the suggestion waits in the inbox)', async () => {
+    serve([zelle]);
+    serveAdd();
+    const { user, router } = renderApp(`/attention/suggestions/${ID1}`);
+    expect(await screen.findByLabelText('Price')).toHaveValue('45.00');
+    await user.click(within(screen.getByRole('navigation')).getByRole('link', { name: /Inbox/ }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/');
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('says why when the API refuses (dismissed in another tab) and stays on the email', async () => {
+    serve([zelle]);
+    server.use(
+      http.post('*/api/emails/:messageId/suggestion', () =>
+        HttpResponse.json({ error: { code: 'invalid_state', message: 'x' } }, { status: 409 }),
+      ),
+    );
+    const { user, router } = renderApp(`/attention/emails/${zelle.messageId}`);
+    await user.click(await screen.findByRole('button', { name: 'Add to budget' }));
+    expect(await screen.findByText(/This email can't be added: it was dismissed/)).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/attention/emails/${zelle.messageId}`);
+  });
+
+  it('is offered for ignored emails but not for unreadable ones, nor to a user without write', async () => {
+    const placeholder = sourceEmail({ messageId: 'msg-x1', disposition: 'unreadable', from: '', subject: '' });
+    serve([request, placeholder]);
+    const first = renderApp(`/attention/emails/${request.messageId}`);
+    expect(await screen.findByRole('button', { name: 'Add to budget' })).toBeInTheDocument();
+    first.unmount();
+    const second = renderApp(`/attention/emails/${placeholder.messageId}`);
+    expect(await screen.findByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add to budget' })).not.toBeInTheDocument();
+    second.unmount();
+    server.use(http.get('*/api/me', () => HttpResponse.json({ ...ME, permissions: ['read'] })));
+    renderApp(`/attention/emails/${request.messageId}`);
+    expect(await screen.findByRole('article', { name: 'Open email' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add to budget' })).not.toBeInTheDocument();
   });
 });

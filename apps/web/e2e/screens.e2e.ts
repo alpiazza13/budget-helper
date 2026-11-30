@@ -1,7 +1,7 @@
 // The Stage 7b screens end to end: the email viewer in a real browser (sandbox, CSP, inert links), Needs attention
 // with Dismiss, dismissed emails in History, and the rules editor for an admin and a reader.
 import { expect, test } from '@playwright/test';
-import { READER, reset, signIn } from './helpers.js';
+import { READER, reset, signIn, spendingRow } from './helpers.js';
 
 test.beforeEach(async ({ request }) => {
   await reset(request);
@@ -69,6 +69,45 @@ test('Needs attention lists unrecognized and ignored emails; Dismiss moves one t
   await page.goto('/history?show=dismissed');
   await page.getByRole('region', { name: 'Ignored by the app' }).getByText('Pal Person requests $5.00').click();
   await expect(page.getByRole('article', { name: 'Open email' }).getByText(/by owner@example.com/)).toBeVisible();
+});
+
+test('Add to budget: an ignored email is filled in next to itself, approved into the sheet, and leaves the list', async ({
+  page,
+  request,
+}) => {
+  await signIn(page, undefined, '/attention');
+  await expect(page.getByLabel('3 waiting')).toBeVisible();
+  await page.getByRole('region', { name: 'Ignored by the app' }).getByText('Pal Person requests $5.00').click();
+  await page.getByRole('button', { name: 'Add to budget' }).click();
+
+  const open = page.getByRole('article', { name: 'Open suggestion' });
+  await expect(open.getByRole('heading', { name: 'Added from email' })).toBeVisible();
+  await expect(page).toHaveURL(/\/attention\/suggestions\//);
+  await expect(page.getByLabel('2 waiting')).toBeVisible(); // the email left Needs attention at once
+  await expect(open.getByText('Pal Person requests $5.00 for snacks.')).toBeVisible(); // the email, shown open
+  // Prefilled by code: the one amount in the email.
+  await expect(open.getByLabel('Price', { exact: true })).toHaveValue('5.00');
+  await open.getByRole('combobox', { name: 'Tab' }).click();
+  await page.getByRole('option', { name: 'Spending', exact: true }).click();
+  await open.getByLabel('Description').fill('Snacks for Pal Person');
+  await open.getByRole('combobox', { name: 'Category' }).click();
+  await page.getByRole('option', { name: 'Groceries', exact: true }).click();
+  await open.getByRole('combobox', { name: 'Method' }).click();
+  await page.getByRole('option', { name: 'Venmo', exact: true }).click();
+  await open.getByRole('button', { name: 'Approve with changes' }).click();
+  await expect(page.getByText(/^Published: /)).toBeVisible();
+  await expect(page).toHaveURL(/\/attention$/);
+  expect(await spendingRow(request, 5)).toMatchObject({
+    description: 'Snacks for Pal Person',
+    category: 'Groceries',
+    method: 'Venmo',
+    priceCents: 500,
+  });
+
+  // History shows who added it.
+  await page.goto('/history?show=published');
+  await page.getByRole('region', { name: 'History' }).getByText('Snacks for Pal Person').click();
+  await expect(page.getByText(/Added from email/).first()).toBeVisible();
 });
 
 test('an admin saves a new rules version; a reader sees the rules read-only', async ({ page, browser }) => {

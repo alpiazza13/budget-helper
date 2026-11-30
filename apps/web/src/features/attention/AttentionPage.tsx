@@ -12,6 +12,7 @@ import { Button } from '../../components/ui/button';
 import { isStuckPublishing } from '../../lib/publish-result';
 import { useNow } from '../../lib/use-now';
 import { PublishProblems } from '../inbox/PublishProblems';
+import { SuggestionPane } from '../suggestion-editor/SuggestionPane';
 import { EmailPane, EmailRow } from './emails';
 
 const REFRESH_MS = 60_000;
@@ -33,7 +34,7 @@ function useWaitingLists() {
 }
 
 export function AttentionPage() {
-  const { messageId } = useParams();
+  const { messageId, suggestionId } = useParams();
   const navigate = useNavigate();
   const lists = useWaitingLists();
   const all = SECTIONS.flatMap((sec) => flat(lists[sec.disposition].data));
@@ -62,12 +63,25 @@ export function AttentionPage() {
         </>
       }
       detail={
-        messageId === undefined ? undefined : (
+        suggestionId !== undefined ? (
+          // "Add to budget" (item 5 before Stage 8): the new suggestion is filled in here, next to its email, and
+          // approving or rejecting it comes back to Needs attention.
+          <SuggestionPane
+            key={suggestionId}
+            id={suggestionId}
+            onResolved={() => {
+              void navigate('/attention');
+            }}
+          />
+        ) : messageId === undefined ? undefined : (
           <EmailPane
             key={messageId}
             messageId={messageId}
             onDismissed={() => {
               void navigate(next === undefined ? '/attention' : `/attention/emails/${next.messageId}`);
+            }}
+            onAdded={(id) => {
+              void navigate(`/attention/suggestions/${id}`);
             }}
           />
         )

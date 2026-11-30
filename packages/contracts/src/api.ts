@@ -124,6 +124,10 @@ export type RawEmail = z.infer<typeof RawEmail>;
 export const DismissEmailBody = z.strictObject({ version: Version });
 export type DismissEmailBody = z.infer<typeof DismissEmailBody>;
 
+/** "Add to budget": make a `manual` suggestion from an unparsed or ignored email (item 5 before Stage 8). */
+export const AddFromEmailBody = z.strictObject({ version: Version });
+export type AddFromEmailBody = z.infer<typeof AddFromEmailBody>;
+
 // ---------- Sync ----------
 
 export const SyncStarted = z.strictObject({ runId: Ulid });

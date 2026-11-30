@@ -177,7 +177,7 @@ Two PRs: a usable review loop first, then everything else.
 - Stage 9a: bundle Lambdas from their entries (`src/e2e/` and `test-helpers.ts` compile into `apps/api/dist`).
 
 ## Fixes and enhancements before Stage 8
-**Progress:** done: 1 (`fix-sheet-text-quote`), 2 (`feature-sheet-dropdowns`), 6 (`feature-resolve-action`), 3 (`fix-needs-attention-emails`). Still to do: 5; 4 any time. *Keep this line up to date: the PR that finishes an item moves it to "done" here.*
+**Progress:** done: 1 (`fix-sheet-text-quote`), 2 (`feature-sheet-dropdowns`), 6 (`feature-resolve-action`), 3 (`fix-needs-attention-emails`), 5 (`feature-add-from-email`). Still to do: 4 any time. *Keep this line up to date: the PR that finishes an item moves it to "done" here.*
 
 Found while verifying Stage 7a (items 1–2) and Stage 7b (items 3–6). Each is its own branch and PR from an up-to-date `main` (`fix-…` / `feature-…`, `/implement`), after the Stage 7a PR is merged, and done before the Stage 8 dogfooding week starts. Order after item 2: 6, then 3, then 5; item 4 any time.
 
@@ -249,6 +249,22 @@ Found while verifying Stage 7a (items 1–2) and Stage 7b (items 3–6). Each is
      - Recorded as an Interaction (a new `create` action, or the email's audit fields), so History shows who added it.
    - *Decide in the plan:* blank form or prefilled facts (the email's New York send date; an amount only when exactly one standalone amount is in the text, as `amountFromQuote` checks; never guessed); whether ignored emails (Venmo requests) qualify or only unrecognized ones; whether to offer "Ask the AI to draft it" (one fallback call, counted in the daily limit; DESIGN §12) or stay manual. If offered, CLAUDE.md rule 4 applies: for an email from a known sender (an ignored Venmo request, any `unparsed` email with a `parserId`) the AI fills description and category only, as the known-sender fallback does (DESIGN §12), and the amount stays empty or comes from a deterministic source (`amountFromQuote`, the parser's facts). The new kind vs. reusing `fallback`, and how "who added it" is recorded: a `create` Interaction action or audit fields on the email both change the contracts (`InteractionAction`, or the strict `SourceEmail`), so name the schema-version impact with that choice.
    - Touches stored suggestions and emails (dispositions, the waiting index from item 3): reviewed as data-safety commits.
+
+   *Built* (`feature-add-from-email`, [ADR-0025](adr/0025-add-to-budget-from-an-email.md)). Owner decisions:
+   - D1: the form is prefilled by code: the email's New York send date, and the price only when the subject and text part show exactly one distinct amount written as money (`$45`, `45.00`; `singleMoneyAmount`). An HTML-only email gets the date only.
+   - D2: `unparsed` and `ignored` emails qualify; `unreadable` placeholders don't (no content to show next to the form).
+   - D3: no "Ask the AI to draft it".
+   - D4: a new kind `manual` and Interaction action `create` ("Added from email" in History). Both are additive, as is the now-optional `DraftRow.description`, so there is no schema-version bump.
+   - From the plan discussion: the form opens **inside Needs attention** (`/attention/suggestions/:id`), next to the email, not in the Inbox. Approve or reject comes back to Needs attention.
+
+   As planned: `POST /emails/{messageId}/suggestion {version}` (`write`). Suggestion first, with the fixed ID `manualSuggestionIdFor`, then the versioned email update. If Dismiss wins, the new suggestion is rejected; a crash leftover is linked by the next add. Every interleaving is tested, Dismiss in both orders included.
+
+   Additions:
+   - From review: the suggestion is re-read after the link, so a leftover approved meanwhile still gets its email resolved.
+   - A pending manual suggestion opens with its row already added, which doesn't count as an unsaved edit.
+   - The email viewer is shown open in the pane.
+   - An e2e spec.
+   - The Dismiss hint no longer says to type rows into the sheet, except for "Couldn't be read".
 6. **Feature: choose what "resolving" an email does: nothing, label it `processed` and mark it read, or trash it** (`feature-resolve-action`; owner request, Stage 7b verification). **Build this one first**, before items 3 and 5, so their Dismiss and "Add to budget" use the new call from the start.
    - *Why:* today the only choice is `GMAIL_TRASH_ENABLED=true|false`. The owner wants to dogfood against the real inbox with a reversible action first (label `processed` and mark read), then switch to trash, confident that **trash happens if and only if the label would have been applied**.
    - *Example:* during Stage 8 the owner approves a Corner Grocer alert; its email gets the `processed` label and is marked read, and stays in the inbox. Weeks later `GMAIL_RESOLVE_ACTION` goes from `label` to `trash`; from then on the same situations (approve, reject, Dismiss, a linked second Venmo copy) move the email to Trash instead.

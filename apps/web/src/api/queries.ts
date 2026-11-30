@@ -42,7 +42,7 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { announcePublishResult } from '../lib/publish-result';
 import { api, isApiError, unwrap } from './client';
-import { describeEmailError, describeError } from './messages';
+import { describeAddError, describeEmailError, describeError } from './messages';
 import { toWire } from './wire';
 
 export const Me = z.strictObject({ email: UserEmail, permissions: z.array(Permission) });
@@ -527,6 +527,35 @@ export function useDismiss(messageId: string) {
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: keys.emailLists });
       void qc.invalidateQueries({ queryKey: keys.email(messageId) });
+    },
+  });
+}
+
+/**
+ * "Add to budget" (item 5 before Stage 8): make a pending `manual` suggestion from a waiting email. The email moves to
+ * `suggested`, so every email list and the inbox are re-read; the caller opens the suggestion. A refusal re-reads the
+ * email (it may have been dismissed or changed) and says why.
+ */
+export function useAddFromEmail(messageId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: ['add-from-email', messageId],
+    mutationFn: async ({ version }: { version: number }) =>
+      unwrap(
+        await api.POST('/api/emails/{messageId}/suggestion', { params: { path: { messageId } }, body: { version } }),
+        Suggestion,
+      ),
+    onSuccess: () => {
+      toast.success('Added: fill in the row and approve it.');
+    },
+    onError: (e) => {
+      toast.error(describeAddError(e));
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: keys.emailLists });
+      void qc.invalidateQueries({ queryKey: keys.email(messageId) });
+      void qc.invalidateQueries({ queryKey: keys.lists });
+      void qc.invalidateQueries({ queryKey: keys.syncStatus });
     },
   });
 }

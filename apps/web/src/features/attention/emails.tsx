@@ -1,14 +1,14 @@
 /**
  * Stored emails without a suggestion to review: one row in a list, and the open email with its viewer and Dismiss
  * (Needs attention and History, Stage 7b). Every email must be seen by the owner (owner rule, Stage 7b), so an email
- * leaves Needs attention only by Dismiss.
+ * leaves Needs attention only by Dismiss, or by "Add to budget" (item 5 before Stage 8), which makes it a suggestion.
  */
 import type { GaveUpStep, SourceEmail } from '@budget-helper/contracts';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { isApiError } from '../../api/client';
 import { describeError } from '../../api/messages';
-import { useDismiss, useEmail, useGmailAccount, useResolveAction } from '../../api/queries';
+import { useAddFromEmail, useDismiss, useEmail, useGmailAccount, useResolveAction } from '../../api/queries';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import {
@@ -110,7 +110,16 @@ export function EmailRow({ email: e, to, selected }: { email: SourceEmail; to: s
   );
 }
 
-export function EmailPane({ messageId, onDismissed }: { messageId: string; onDismissed: () => void }) {
+export function EmailPane({
+  messageId,
+  onDismissed,
+  onAdded,
+}: {
+  messageId: string;
+  onDismissed: () => void;
+  /** After "Add to budget": open the new suggestion (Needs attention keeps it in its own pane). */
+  onAdded?: (suggestionId: string) => void;
+}) {
   const detail = useEmail(messageId);
   const now = useNow();
   if (detail.isPending) return <p className="text-muted-foreground p-4 text-sm">Loading…</p>;
@@ -142,7 +151,12 @@ export function EmailPane({ messageId, onDismissed }: { messageId: string; onDis
 
       {e.dismissedAt === undefined ? (
         e.disposition === 'suggested' ? null : (
-          <DismissButton email={e} onDismissed={onDismissed} />
+          <div className="flex flex-col gap-2">
+            {onAdded !== undefined && (e.disposition === 'unparsed' || e.disposition === 'ignored') ? (
+              <AddToBudgetButton email={e} onAdded={onAdded} />
+            ) : null}
+            <DismissButton email={e} onDismissed={onDismissed} />
+          </div>
         )
       ) : (
         <p className="rounded-md border p-3 text-sm">
@@ -186,6 +200,38 @@ function OpenInGmail({ messageId }: { messageId: string }) {
   );
 }
 
+/**
+ * "Add to budget" (item 5 before Stage 8): an unrecognized or ignored email becomes a pending suggestion, opened in
+ * this pane to fill in and approve. No confirmation: nothing happens in Gmail or the sheet until Approve or Reject.
+ */
+function AddToBudgetButton({ email: e, onAdded }: { email: SourceEmail; onAdded: (id: string) => void }) {
+  const canWrite = useCanWrite();
+  const add = useAddFromEmail(e.messageId);
+  if (!canWrite) return null;
+  return (
+    <div>
+      <Button
+        disabled={add.isPending}
+        onClick={() => {
+          add.mutate(
+            { version: e.version },
+            {
+              onSuccess: (s) => {
+                onAdded(s.id);
+              },
+            },
+          );
+        }}
+      >
+        {add.isPending ? 'Adding…' : 'Add to budget'}
+      </Button>
+      <p className="text-muted-foreground mt-1 text-xs">
+        Something for the budget? Add it, fill in the row, and approve it: the email is then done like any other.
+      </p>
+    </div>
+  );
+}
+
 function DismissButton({ email: e, onDismissed }: { email: SourceEmail; onDismissed: () => void }) {
   const canWrite = useCanWrite();
   const dismiss = useDismiss(e.messageId);
@@ -206,7 +252,7 @@ function DismissButton({ email: e, onDismissed }: { email: SourceEmail; onDismis
       <p className="text-muted-foreground mt-1 text-xs">
         {e.disposition === 'unreadable'
           ? 'Open it in Gmail. Something for the budget? Type the row into the sheet, then dismiss it.'
-          : 'Nothing to add? Dismiss it. Something for the budget? Type the row into the sheet, then dismiss it.'}
+          : 'Nothing for the budget? Dismiss it.'}
       </p>
       <Dialog open={confirming} onOpenChange={setConfirming}>
         <DialogContent>

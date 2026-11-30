@@ -45,6 +45,7 @@ describe('permissions on the new routes', () => {
     ['POST', `/api/suggestions/${sid(1)}/retry`],
     ['POST', `/api/suggestions/${sid(1)}/pick-row`],
     ['POST', '/api/emails/m1/dismiss'],
+    ['POST', '/api/emails/m1/suggestion'],
     ['POST', '/api/sync'],
   ];
 
@@ -279,6 +280,41 @@ describe('emails', () => {
     const res = await send('POST', '/api/emails/gone/dismiss', { version: 0 });
     expect(res.status).toBe(200);
     expect(await list()).toEqual([]);
+  });
+
+  it('Add to budget: a manual suggestion, the email leaves Needs attention, approve writes one row', async () => {
+    t.stores.mail.resolveAction = 'label';
+    await t.stores.emails.create(email('m1', { disposition: 'unparsed', subject: 'You received $45.00' }));
+    const res = await send('POST', '/api/emails/m1/suggestion', { version: 0 });
+    expect(res.status).toBe(200);
+    const s = (await res.json()) as { id: string; kind: string; status: string; draft: unknown; version: number };
+    expect(s).toMatchObject({ kind: 'manual', status: 'pending', draft: { date: '2026-11-20', priceCents: 4500 } });
+    const waiting = (await (await get('/api/emails?dismissed=false')).json()) as { items: unknown[] };
+    expect(waiting.items).toEqual([]);
+    // Repeating the call (a double click, an old version) answers with the same suggestion.
+    const again = (await (await send('POST', '/api/emails/m1/suggestion', { version: 0 })).json()) as { id: string };
+    expect(again.id).toBe(s.id);
+    const detail = (await (await get(`/api/suggestions/${s.id}`)).json()) as { interactions: { action: string }[] };
+    expect(detail.interactions.map((i) => i.action)).toEqual(['create']);
+    const row = spendingRow({ description: 'Pal Person, dinner', priceCents: 4500 });
+    const approved = await send('POST', `/api/suggestions/${s.id}/approve`, {
+      version: s.version,
+      operations: [{ type: 'append', tabKey: 'spending', row }],
+    });
+    expect(await approved.json()).toMatchObject({ status: 'published' });
+    expect(t.stores.sheets.row('spending', 2)).toEqual(row);
+    expect(t.stores.mail.resolveCalls).toEqual(['m1']);
+    expect(t.logger.text()).not.toContain('You received'); // no email content in logs
+  });
+
+  it('Add to budget is refused for a dismissed or unknown email and a bad body', async () => {
+    await t.stores.emails.create(email('m1', { disposition: 'unparsed', dismissedAt: '2026-11-20T10:00:00.000Z' }));
+    const dismissed = await send('POST', '/api/emails/m1/suggestion', { version: 0 });
+    expect(dismissed.status).toBe(409);
+    expect(await dismissed.json()).toMatchObject({ error: { code: 'invalid_state' } });
+    expect((await send('POST', '/api/emails/nope/suggestion', { version: 0 })).status).toBe(404);
+    expect((await send('POST', '/api/emails/m1/suggestion', { version: -1 })).status).toBe(400);
+    expect((await send('POST', '/api/emails/m1/suggestion', {})).status).toBe(400);
   });
 });
 
