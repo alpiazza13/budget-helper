@@ -310,8 +310,7 @@ export class ReviewService {
       });
     }
     const suggestion = await this.createManual(id, email, user);
-    await this.linkManual(email, suggestion, user);
-    return suggestion;
+    return this.linkManual(email, suggestion, user);
   }
 
   /** The stored manual suggestion for this email, or a new one (with its `create` Interaction). */
@@ -362,9 +361,9 @@ export class ReviewService {
   /**
    * Link the email to its manual suggestion (`suggested`, versioned). On a conflict: already linked by the other
    * click → done; dismissed meanwhile → reject the suggestion and refuse; anything else → `version_conflict` (the
-   * suggestion stays pending and adding again links it).
+   * suggestion stays pending and adding again links it). Answers with the suggestion as stored after the link.
    */
-  private async linkManual(email: SourceEmail, suggestion: Suggestion, user: User): Promise<void> {
+  private async linkManual(email: SourceEmail, suggestion: Suggestion, user: User): Promise<Suggestion> {
     const next: SourceEmail = {
       ...email,
       disposition: 'suggested',
@@ -375,28 +374,42 @@ export class ReviewService {
     } catch (e) {
       if (!(e instanceof VersionConflictError)) throw e;
       const fresh = await this.getEmail(email.messageId);
-      if (fresh.disposition === 'suggested' && fresh.suggestionIds.includes(suggestion.id)) return;
-      if (fresh.dismissedAt !== undefined) {
+      const linked = fresh.disposition === 'suggested' && fresh.suggestionIds.includes(suggestion.id);
+      if (!linked && fresh.dismissedAt !== undefined) {
         await this.rejectUnlinked(suggestion, user);
         throw new ServiceError('invalid_state', 'This email was dismissed meanwhile.');
       }
-      throw versionConflict();
+      if (!linked) throw versionConflict();
     }
-    // A suggestion left by an earlier attempt and already approved or rejected from the inbox: the email is done now.
-    if (suggestion.status === 'published' || suggestion.status === 'rejected') {
-      await resolveSourceEmails(this.deps, suggestion);
+    // Re-read after the link, not before: a leftover suggestion approved or rejected from the inbox while this ran
+    // (its publish skipped the email, which wasn't `suggested` yet) must still get its email resolved now (from
+    // review). `resolveSourceEmails` is idempotent (`resolved`), so a double call is harmless.
+    const current = (await this.deps.suggestions.get(suggestion.id)) ?? suggestion;
+    if (current.status === 'published' || current.status === 'rejected') {
+      await resolveSourceEmails(this.deps, current);
     }
+    return current;
   }
 
   /** Reject a manual suggestion whose email was dismissed before it could be linked (best effort, logged). */
   private async rejectUnlinked(s: Suggestion, user: User): Promise<void> {
     if (s.status !== 'pending') return;
+    let stored: Suggestion;
     try {
-      const stored = await this.deps.suggestions.update({ ...s, status: 'rejected', updatedAt: this.now() }, s.version);
-      await this.audit('reject', s, stored, user, 'The email was dismissed before it was added to the budget.');
+      stored = await this.deps.suggestions.update({ ...s, status: 'rejected', updatedAt: this.now() }, s.version);
     } catch (e) {
       // Changed meanwhile (someone opened it from the inbox): it stays visible there to approve or reject.
       this.deps.logger.warn('suggestion.unlinked_reject_failed', { suggestionId: s.id, error: describeError(e) });
+      return;
+    }
+    try {
+      await this.audit('reject', s, stored, user, 'The email was dismissed before it was added to the budget.');
+    } catch (e) {
+      // Rejected all the same; only History loses the line.
+      this.deps.logger.warn('suggestion.unlinked_reject_audit_failed', {
+        suggestionId: s.id,
+        error: describeError(e),
+      });
     }
   }
 

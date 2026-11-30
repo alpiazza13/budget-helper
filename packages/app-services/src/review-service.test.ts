@@ -540,6 +540,51 @@ describe('add to budget (addFromEmail)', () => {
     expect((await service().listSuggestions('pending', {})).items).toEqual([]);
   });
 
+  it('a leftover approved from the inbox while the add runs: the email is still resolved (status re-read after the link)', async () => {
+    mail.resolveAction = 'label';
+    await waitingEmail();
+    emails.beforeUpdate = () => new Error('crash');
+    await codeOf(service().addFromEmail('m1', 0, USER)); // leftover L, pending
+    // The add reads L as pending; before its link lands, another tab's approve publishes L. That publish skipped the
+    // email (still `unparsed`), so only the add can resolve it now.
+    emails.beforeUpdate = () => {
+      const l = suggestions.items.get(manualId());
+      if (l?.status === 'pending') suggestions.items.set(l.id, { ...l, status: 'published', version: l.version + 1 });
+      return undefined;
+    };
+    const s = await service().addFromEmail('m1', 0, USER);
+    expect(s.status).toBe('published');
+    expect(mail.resolveCalls).toEqual(['m1']);
+    expect(emails.items.get('m1')).toMatchObject({ disposition: 'suggested', resolved: { at: T0, action: 'label' } });
+  });
+
+  it('Dismiss resolves in Gmail, then the add links the email before Dismiss’s update: still one suggestion to review', async () => {
+    mail.resolveAction = 'label';
+    await waitingEmail();
+    // Dismiss acts in Gmail before its versioned update; the add lands in between.
+    const resolve = mail.resolve.bind(mail);
+    let added: Suggestion | undefined;
+    mail.resolve = async (id) => {
+      const out = await resolve(id);
+      if (added === undefined) added = await service().addFromEmail('m1', 0, USER);
+      return out;
+    };
+    expect(await codeOf(service().dismiss('m1', 0, USER))).toBe('version_conflict');
+    // Labeled in Gmail, but the app still shows it: a pending suggestion; a retried Dismiss is refused.
+    expect(mail.resolveCalls).toEqual(['m1']);
+    const stored = emails.items.get('m1');
+    expect(stored).toMatchObject({ disposition: 'suggested', suggestionIds: [manualId()] });
+    expect(stored?.dismissedAt).toBeUndefined();
+    expect(stored?.resolved).toBeUndefined();
+    expect(added?.status).toBe('pending');
+    expect(await codeOf(service().dismiss('m1', 1, USER))).toBe('invalid_state');
+    // Rejecting (or approving) it later resolves it again, which labeling or trashing tolerates, and records it.
+    mail.resolve = resolve;
+    if (added) await service().reject(added.id, added.version, USER);
+    expect(mail.resolveCalls).toEqual(['m1', 'm1']);
+    expect(emails.items.get('m1')?.resolved).toEqual({ at: T0, action: 'label' });
+  });
+
   it('Dismiss first: the add is refused before anything is created', async () => {
     await waitingEmail();
     await service().dismiss('m1', 0, USER);
