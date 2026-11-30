@@ -27,7 +27,7 @@ export function SuggestionCard({
       to={to}
       aria-current={selected ? 'true' : undefined}
       className={cn(
-        'hover:bg-accent block rounded-lg border p-3 text-sm transition-colors',
+        'bg-card hover:bg-accent block rounded-lg border p-3 text-sm shadow-sm transition-colors',
         selected && 'border-primary bg-accent',
       )}
     >
