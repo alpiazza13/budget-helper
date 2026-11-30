@@ -23,6 +23,7 @@ import {
 import {
   CANDIDATE_SCAN_ROWS,
   TABS,
+  manualDraft,
   pickRow,
   publishProblems,
   rankCandidates,
@@ -35,6 +36,7 @@ import { emailBlobKeys } from './blob-keys.js';
 import type { MailPort, SheetPort } from './ports/google.js';
 import type { Logger } from './ports/logger.js';
 import {
+  AlreadyExistsError,
   NotFoundError,
   VersionConflictError,
   type BlobPort,
@@ -49,6 +51,8 @@ import {
   type SuggestionsRepo,
 } from './ports/persistence.js';
 import type { SyncTrigger } from './ports/sync-trigger.js';
+import { manualSuggestionIdFor } from './suggestion-id.js';
+import { decodeUtf8 } from './utf8.js';
 import { ServiceError, notFound, versionConflict } from './service-error.js';
 import { describeError } from './sync-service.js';
 import { loadTabLists } from './tab-lists.js';
@@ -277,6 +281,138 @@ export class ReviewService {
     }
   }
 
+  /**
+   * "Add to budget" (item 5 before Stage 8, ADR-0025): turn an `unparsed` or `ignored` email into a pending `manual`
+   * suggestion with no operations (its `draft` holds the email's New York date and, if the email shows exactly one
+   * money amount, that amount: code only, never the AI), and move the email to `suggested`, which takes it out of
+   * Needs attention. From then on it is an ordinary suggestion: approve publishes it, and the email is resolved by the
+   * usual rule (DESIGN §11).
+   *
+   * Two writes, no transaction, so the order and the ID make every interleaving safe:
+   * - the suggestion's ID is fixed per email (`manualSuggestionIdFor`), so a double click or a retry finds what an
+   *   earlier attempt created instead of making a second one;
+   * - the suggestion is written first, then the email (versioned). A crash in between leaves a visible pending
+   *   suggestion and the email still in Needs attention; adding again links them. If Dismiss wins the email
+   *   meanwhile, the new suggestion is rejected, so nothing stays pending for an email that was dismissed.
+   * - An email already linked to its manual suggestion answers with that suggestion (the second of a double click).
+   */
+  async addFromEmail(messageId: string, version: number, user: User): Promise<Suggestion> {
+    const email = await this.getEmail(messageId);
+    const id = manualSuggestionIdFor(messageId, email.internalDate);
+    if (email.disposition === 'suggested' && email.suggestionIds.includes(id)) {
+      return (await this.deps.suggestions.get(id)) ?? (await this.createManual(id, email, user));
+    }
+    if (email.version !== version) throw versionConflict();
+    if (email.dismissedAt !== undefined) throw new ServiceError('invalid_state', 'This email is already dismissed.');
+    if (email.disposition !== 'unparsed' && email.disposition !== 'ignored') {
+      throw new ServiceError('invalid_state', 'Only an unrecognized or ignored email can be added to the budget.', {
+        disposition: email.disposition,
+      });
+    }
+    const suggestion = await this.createManual(id, email, user);
+    await this.linkManual(email, suggestion, user);
+    return suggestion;
+  }
+
+  /** The stored manual suggestion for this email, or a new one (with its `create` Interaction). */
+  private async createManual(id: string, email: SourceEmail, user: User): Promise<Suggestion> {
+    const { suggestions, interactions, logger } = this.deps;
+    const existing = await suggestions.get(id);
+    if (existing) return checkManual(existing, email.messageId);
+    const now = this.now();
+    const rules = await this.deps.rules.getActive();
+    const s: Suggestion = {
+      id,
+      kind: 'manual',
+      status: 'pending',
+      version: 0,
+      sourceMessageIds: [email.messageId],
+      aiOperations: [],
+      operations: [],
+      draft: manualDraft({ internalDate: email.internalDate, subject: email.subject, text: await this.textOf(email) }),
+      opStatus: [],
+      warnings: [],
+      confidence: 1,
+      rulesVersion: rules?.version ?? 0,
+      modelId: 'manual',
+      createdAt: now,
+      updatedAt: now,
+    };
+    try {
+      await suggestions.create(s);
+    } catch (e) {
+      if (!(e instanceof AlreadyExistsError)) throw e;
+      // The other click of a double click created it a moment ago.
+      const raced = await suggestions.get(id);
+      if (raced === undefined) throw e;
+      return checkManual(raced, email.messageId);
+    }
+    await interactions.append({
+      suggestionId: id,
+      id: this.deps.newId(),
+      at: now,
+      action: 'create',
+      userEmail: user.email,
+      after: s,
+    });
+    logger.info('suggestion.added_from_email', { messageId: email.messageId, suggestionId: id });
+    return s;
+  }
+
+  /**
+   * Link the email to its manual suggestion (`suggested`, versioned). On a conflict: already linked by the other
+   * click → done; dismissed meanwhile → reject the suggestion and refuse; anything else → `version_conflict` (the
+   * suggestion stays pending and adding again links it).
+   */
+  private async linkManual(email: SourceEmail, suggestion: Suggestion, user: User): Promise<void> {
+    const next: SourceEmail = {
+      ...email,
+      disposition: 'suggested',
+      suggestionIds: [...email.suggestionIds, suggestion.id],
+    };
+    try {
+      await this.deps.emails.update(next, email.version);
+    } catch (e) {
+      if (!(e instanceof VersionConflictError)) throw e;
+      const fresh = await this.getEmail(email.messageId);
+      if (fresh.disposition === 'suggested' && fresh.suggestionIds.includes(suggestion.id)) return;
+      if (fresh.dismissedAt !== undefined) {
+        await this.rejectUnlinked(suggestion, user);
+        throw new ServiceError('invalid_state', 'This email was dismissed meanwhile.');
+      }
+      throw versionConflict();
+    }
+    // A suggestion left by an earlier attempt and already approved or rejected from the inbox: the email is done now.
+    if (suggestion.status === 'published' || suggestion.status === 'rejected') {
+      await resolveSourceEmails(this.deps, suggestion);
+    }
+  }
+
+  /** Reject a manual suggestion whose email was dismissed before it could be linked (best effort, logged). */
+  private async rejectUnlinked(s: Suggestion, user: User): Promise<void> {
+    if (s.status !== 'pending') return;
+    try {
+      const stored = await this.deps.suggestions.update({ ...s, status: 'rejected', updatedAt: this.now() }, s.version);
+      await this.audit('reject', s, stored, user, 'The email was dismissed before it was added to the budget.');
+    } catch (e) {
+      // Changed meanwhile (someone opened it from the inbox): it stays visible there to approve or reject.
+      this.deps.logger.warn('suggestion.unlinked_reject_failed', { suggestionId: s.id, error: describeError(e) });
+    }
+  }
+
+  /** The email's stored text part, for the prefill; '' when there is none or it can't be read (the prefill is optional). */
+  private async textOf(email: SourceEmail): Promise<string> {
+    const key = email.blobKeyText;
+    if (key === undefined || key !== emailBlobKeys(email.messageId).text) return '';
+    try {
+      const body = await this.deps.blobs.get(key);
+      return body === undefined ? '' : decodeUtf8(body);
+    } catch (e) {
+      this.deps.logger.warn('email.prefill_unavailable', { messageId: email.messageId, error: describeError(e) });
+      return '';
+    }
+  }
+
   // ---------- meta, rules, sync ----------
 
   /** Tab schemas plus category and method vocabularies, for building the edit form. */
@@ -439,6 +575,14 @@ export class ReviewService {
       ...(note === undefined ? {} : { note }),
     });
   }
+}
+
+/** A stored suggestion found under an email's manual ID must be that email's manual suggestion (else a hash collision). */
+function checkManual(s: Suggestion, messageId: string): Suggestion {
+  if (s.kind !== 'manual' || !s.sourceMessageIds.includes(messageId)) {
+    throw new Error('manual suggestion ID collision');
+  }
+  return s;
 }
 
 function invalidState(status: string, verb: string): ServiceError {

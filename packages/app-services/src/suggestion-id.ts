@@ -46,10 +46,22 @@ function base32(value: bigint, chars: number): string {
 
 /** The ULID of the suggestion made from event `eventIndex` of message `messageId` received at `internalDate`. */
 export function suggestionIdFor(messageId: string, eventIndex: number, internalDate: number): string {
+  return idFor(`${messageId}#${String(eventIndex)}`, internalDate);
+}
+
+/**
+ * The ULID of the `manual` suggestion made from message `messageId` ("Add to budget", item 5 before Stage 8; ADR-0025).
+ * One per email: a double click or a retry after a crash finds the suggestion an earlier attempt created instead of
+ * making a second one. The `#manual` key never collides with sync's `#<eventIndex>` keys.
+ */
+export function manualSuggestionIdFor(messageId: string, internalDate: number): string {
+  return idFor(`${messageId}#manual`, internalDate);
+}
+
+function idFor(key: string, internalDate: number): string {
   if (!Number.isSafeInteger(internalDate) || internalDate < 0 || internalDate > MAX_TIME) {
     throw new RangeError('internalDate out of ULID range');
   }
-  const key = `${messageId}#${String(eventIndex)}`;
   const hash = (fnv1a64(key, 0xcbf29ce484222325n) << 64n) | fnv1a64(key, 0x84222325cbf29ce4n);
   return base32(BigInt(internalDate), 10) + base32(hash, 16);
 }

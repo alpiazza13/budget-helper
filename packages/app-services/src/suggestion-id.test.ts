@@ -1,6 +1,6 @@
 import { Ulid } from '@budget-helper/contracts';
 import { describe, expect, it } from 'vitest';
-import { suggestionIdFor } from './suggestion-id.js';
+import { manualSuggestionIdFor, suggestionIdFor } from './suggestion-id.js';
 
 const at = Date.UTC(2026, 10, 20, 20);
 
@@ -18,5 +18,15 @@ describe('suggestionIdFor', () => {
   });
   it('sorts by the message’s receive time', () => {
     expect(suggestionIdFor('b', 0, at) < suggestionIdFor('a', 0, at + 1)).toBe(true);
+  });
+});
+
+describe('manualSuggestionIdFor', () => {
+  it('is a valid ULID, stable per message, and never one of sync’s IDs for that message', () => {
+    const id = manualSuggestionIdFor('18c2f0a1b2c3d4e5', at);
+    expect(Ulid.safeParse(id).success).toBe(true);
+    expect(manualSuggestionIdFor('18c2f0a1b2c3d4e5', at)).toBe(id);
+    expect(manualSuggestionIdFor('18c2f0a1b2c3d4e6', at)).not.toBe(id);
+    for (let i = 0; i < 10; i++) expect(suggestionIdFor('18c2f0a1b2c3d4e5', i, at)).not.toBe(id);
   });
 });

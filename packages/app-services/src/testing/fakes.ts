@@ -82,6 +82,8 @@ export class FakeClock implements Clock {
 export class FakeEmails implements EmailsRepo {
   readonly items = new Map<string, SourceEmail>();
   failCreate: ((e: SourceEmail) => Error | undefined) | undefined;
+  /** Called before each update: return an error to simulate a crash, or change `items` to simulate a racing write. */
+  beforeUpdate: ((e: SourceEmail) => Error | undefined) | undefined;
 
   get(id: string) {
     return Promise.resolve(copy(this.items.get(id)));
@@ -97,6 +99,8 @@ export class FakeEmails implements EmailsRepo {
     return Promise.resolve();
   }
   update(next: SourceEmail, expectedVersion: number) {
+    const err = this.beforeUpdate?.(next);
+    if (err) return Promise.reject(err);
     const cur = this.items.get(next.messageId);
     if (!cur) return Promise.reject(new NotFoundError('SourceEmail'));
     if (cur.version !== expectedVersion) return Promise.reject(new VersionConflictError('SourceEmail'));
@@ -428,11 +432,14 @@ export class FakeLock implements LockPort {
 /** Stores bodies as given; sync writes strings. */
 export class FakeBlobs implements BlobPort {
   readonly items = new Map<string, Uint8Array | string>();
+  /** Make `get` fail (a storage outage). */
+  failGet: Error | undefined;
   put(key: string, body: Uint8Array | string) {
     this.items.set(key, body);
     return Promise.resolve();
   }
   get(key: string) {
+    if (this.failGet) return Promise.reject(this.failGet);
     const v = this.items.get(key);
     return Promise.resolve(typeof v === 'string' ? Uint8Array.from(v, (c) => c.charCodeAt(0) & 0xff) : v);
   }

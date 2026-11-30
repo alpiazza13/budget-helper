@@ -1,8 +1,9 @@
-import type { Operation, ParsedEvent, Suggestion } from '@budget-helper/contracts';
+import type { Operation, ParsedEvent, SourceEmail, Suggestion } from '@budget-helper/contracts';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { emailBlobKeys } from './blob-keys.js';
 import { ReviewService, SYNC_COOLDOWN_MS } from './review-service.js';
 import { ServiceError } from './service-error.js';
+import { manualSuggestionIdFor } from './suggestion-id.js';
 import { VOCAB_TTL_MS } from './tab-lists.js';
 import { USER, appendOp, email, sid, spendingRow, suggestion, T0 } from './testing/builders.js';
 import {
@@ -384,6 +385,198 @@ describe('emails', () => {
     const view = await service().viewSuggestion(sid(1));
     expect(view.emails.map((e) => e.messageId)).toEqual(['m1']);
     expect(view.missingMessageIds).toEqual(['gone']);
+  });
+});
+
+describe('add to budget (addFromEmail)', () => {
+  const internalDate = Date.parse('2026-11-29T02:30:00Z'); // still Nov 28 in New York
+  const manualId = () => manualSuggestionIdFor('m1', internalDate);
+
+  async function waitingEmail(over: Partial<SourceEmail> = {}) {
+    const keys = emailBlobKeys('m1');
+    await emails.create(
+      email('m1', {
+        disposition: 'unparsed',
+        subject: 'Fwd: You received $45.00',
+        internalDate,
+        blobKeyText: keys.text,
+        ...over,
+      }),
+    );
+    await blobs.put(keys.text, 'Pal Person sent you $45.00. Ref 123456.');
+  }
+
+  it.each(['unparsed', 'ignored'] as const)(
+    'a %s email becomes a pending manual suggestion, prefilled by code, and leaves Needs attention',
+    async (disposition) => {
+      await waitingEmail({ disposition, parserId: disposition === 'ignored' ? 'venmo' : undefined });
+      await rules.createVersion({ text: 'rules', createdBy: USER.email, createdAt: T0 });
+      const s = await service().addFromEmail('m1', 0, USER);
+      expect(s).toMatchObject({
+        id: manualId(),
+        kind: 'manual',
+        status: 'pending',
+        version: 0,
+        sourceMessageIds: ['m1'],
+        operations: [],
+        aiOperations: [],
+        draft: { date: '2026-11-28', priceCents: 4500 },
+        warnings: [],
+        modelId: 'manual',
+        rulesVersion: 1,
+      });
+      expect(suggestions.items.get(s.id)).toEqual(s);
+      const stored = emails.items.get('m1');
+      expect(stored).toMatchObject({ disposition: 'suggested', suggestionIds: [s.id], version: 1 });
+      expect(stored?.dismissedAt).toBeUndefined();
+      expect((await service().listEmails(disposition, {}, { dismissed: false })).items).toEqual([]);
+      const log = await interactions.listForSuggestion(s.id);
+      expect(log.map((i) => [i.action, i.userEmail])).toEqual([['create', USER.email]]);
+      expect(mail.resolveCalls).toEqual([]); // nothing happens in Gmail until it is approved or rejected
+    },
+  );
+
+  it('prefills only the date when there is no text part, or several amounts', async () => {
+    await emails.create(email('m1', { disposition: 'unparsed', subject: 'Note', internalDate }));
+    expect((await service().addFromEmail('m1', 0, USER)).draft).toEqual({ date: '2026-11-28' });
+    const keys = emailBlobKeys('m2');
+    await emails.create(
+      email('m2', { disposition: 'unparsed', subject: '$1.00', internalDate, blobKeyText: keys.text }),
+    );
+    await blobs.put(keys.text, 'and $2.00');
+    expect((await service().addFromEmail('m2', 0, USER)).draft).toEqual({ date: '2026-11-28' });
+  });
+
+  it('a blob read failure only loses the prefill', async () => {
+    await waitingEmail();
+    blobs.failGet = new Error('disk');
+    const s = await service().addFromEmail('m1', 0, USER);
+    expect(s.draft).toEqual({ date: '2026-11-28', priceCents: 4500 }); // from the subject alone
+    expect(logger.lines.some((l) => l.event === 'email.prefill_unavailable')).toBe(true);
+  });
+
+  it('refuses a dismissed, suggested or unreadable email and a stale version', async () => {
+    await waitingEmail({ dismissedAt: T0 });
+    expect(await codeOf(service().addFromEmail('m1', 0, USER))).toBe('invalid_state');
+    await emails.create(email('m2', { suggestionIds: [sid(1)] }));
+    expect(await codeOf(service().addFromEmail('m2', 0, USER))).toBe('invalid_state');
+    await emails.create(email('m3', { disposition: 'unreadable', subject: '', from: '' }));
+    expect(await codeOf(service().addFromEmail('m3', 0, USER))).toBe('invalid_state');
+    await emails.create(email('m4', { disposition: 'unparsed' }));
+    expect(await codeOf(service().addFromEmail('m4', 3, USER))).toBe('version_conflict');
+    expect(await codeOf(service().addFromEmail('nope', 0, USER))).toBe('not_found');
+    expect(suggestions.items.size).toBe(0);
+  });
+
+  it('a double click makes one suggestion, links the email once and answers both the same', async () => {
+    await waitingEmail();
+    const [a, b] = await Promise.all([service().addFromEmail('m1', 0, USER), service().addFromEmail('m1', 0, USER)]);
+    expect(a.id).toBe(b.id);
+    expect(suggestions.items.size).toBe(1);
+    expect(emails.items.get('m1')).toMatchObject({ suggestionIds: [a.id], version: 1 });
+    expect((await interactions.listForSuggestion(a.id)).filter((i) => i.action === 'create')).toHaveLength(1);
+    // A third click after both finished (old version from the browser): the same answer, nothing new.
+    expect((await service().addFromEmail('m1', 0, USER)).id).toBe(a.id);
+    expect(emails.items.get('m1')?.version).toBe(1);
+  });
+
+  it('a crash between the two writes: the suggestion is pending, the email still waits; adding again links them', async () => {
+    await waitingEmail();
+    emails.beforeUpdate = () => new Error('crash');
+    expect(await codeOf(service().addFromEmail('m1', 0, USER))).toBe('Error: crash');
+    expect(suggestions.items.get(manualId())?.status).toBe('pending');
+    expect(emails.items.get('m1')?.disposition).toBe('unparsed');
+    expect((await service().listEmails('unparsed', {}, { dismissed: false })).items).toHaveLength(1);
+    emails.beforeUpdate = undefined;
+    const s = await service().addFromEmail('m1', 0, USER);
+    expect(s.id).toBe(manualId());
+    expect(suggestions.items.size).toBe(1);
+    expect(emails.items.get('m1')).toMatchObject({ disposition: 'suggested', suggestionIds: [s.id] });
+    expect(await interactions.listForSuggestion(s.id)).toHaveLength(1);
+  });
+
+  it('a crash leftover approved or rejected from the inbox: adding again links it and resolves the email', async () => {
+    mail.resolveAction = 'label';
+    await waitingEmail();
+    emails.beforeUpdate = () => new Error('crash');
+    await codeOf(service().addFromEmail('m1', 0, USER));
+    emails.beforeUpdate = undefined;
+    // The leftover was rejected from the inbox; the email wasn't linked, so it wasn't resolved.
+    const left = suggestions.items.get(manualId());
+    if (!left) throw new Error('no leftover');
+    await service().reject(left.id, left.version, USER);
+    expect(mail.resolveCalls).toEqual([]);
+    const s = await service().addFromEmail('m1', 0, USER);
+    expect(s.status).toBe('rejected');
+    expect(mail.resolveCalls).toEqual(['m1']);
+    expect(emails.items.get('m1')).toMatchObject({
+      disposition: 'suggested',
+      resolved: { at: T0, action: 'label' },
+    });
+  });
+
+  it('Dismiss lands between the two writes: the new suggestion is rejected and the add refused', async () => {
+    await waitingEmail();
+    emails.beforeUpdate = (next) => {
+      const cur = emails.items.get(next.messageId);
+      if (cur && cur.dismissedAt === undefined) {
+        emails.items.set(next.messageId, {
+          ...cur,
+          dismissedAt: T0,
+          dismissedBy: USER.email,
+          version: cur.version + 1,
+        });
+      }
+      return undefined;
+    };
+    expect(await codeOf(service().addFromEmail('m1', 0, USER))).toBe('invalid_state');
+    const s = suggestions.items.get(manualId());
+    expect(s?.status).toBe('rejected');
+    expect(emails.items.get('m1')).toMatchObject({ disposition: 'unparsed', dismissedAt: T0 });
+    const log = await interactions.listForSuggestion(manualId());
+    expect(log.map((i) => i.action)).toEqual(['create', 'reject']);
+    expect(mail.resolveCalls).toEqual([]);
+    // Nothing is left pending in the inbox.
+    expect((await service().listSuggestions('pending', {})).items).toEqual([]);
+  });
+
+  it('Dismiss first: the add is refused before anything is created', async () => {
+    await waitingEmail();
+    await service().dismiss('m1', 0, USER);
+    expect(await codeOf(service().addFromEmail('m1', 1, USER))).toBe('invalid_state');
+    expect(suggestions.items.size).toBe(0);
+  });
+
+  it('Dismiss after the add is refused (the email has a suggestion), and Gmail is not touched', async () => {
+    mail.resolveAction = 'trash';
+    await waitingEmail();
+    await service().addFromEmail('m1', 0, USER);
+    expect(await codeOf(service().dismiss('m1', 1, USER))).toBe('invalid_state');
+    expect(mail.resolveCalls).toEqual([]);
+  });
+
+  it('another change to the email between the writes is a version_conflict; adding again with the fresh version links it', async () => {
+    await waitingEmail();
+    emails.beforeUpdate = (next) => {
+      const cur = emails.items.get(next.messageId);
+      if (cur?.version === 0) emails.items.set(next.messageId, { ...cur, version: 1 });
+      return undefined;
+    };
+    expect(await codeOf(service().addFromEmail('m1', 0, USER))).toBe('version_conflict');
+    expect(suggestions.items.get(manualId())?.status).toBe('pending');
+    emails.beforeUpdate = undefined;
+    expect((await service().addFromEmail('m1', 1, USER)).id).toBe(manualId());
+    expect(emails.items.get('m1')).toMatchObject({ disposition: 'suggested', version: 2 });
+  });
+
+  it('approving it publishes the row and resolves the email by the usual rule', async () => {
+    mail.resolveAction = 'label';
+    await waitingEmail();
+    const s = await service().addFromEmail('m1', 0, USER);
+    // Reject resolves it the same way (approve goes through PublishService, tested there and in the API tests).
+    await service().reject(s.id, s.version, USER);
+    expect(mail.resolveCalls).toEqual(['m1']);
+    expect(emails.items.get('m1')?.resolved).toEqual({ at: T0, action: 'label' });
   });
 });
 
