@@ -28,9 +28,13 @@ describe('FallbackExtraction', () => {
 });
 
 describe('DraftRow', () => {
-  it('needs only a description', () => {
+  it('every field is optional (a manual prefill has only a date and maybe a price), but the object is strict', () => {
     expect(DraftRow.safeParse({ description: 'Lunch' }).success).toBe(true);
-    expect(DraftRow.safeParse({ category: 'Food' }).success).toBe(false);
+    expect(DraftRow.safeParse({ date: '2026-11-28' }).success).toBe(true);
+    expect(DraftRow.safeParse({ priceCents: 4500 }).success).toBe(true);
+    expect(DraftRow.safeParse({}).success).toBe(true);
+    expect(DraftRow.safeParse({ date: '2026-11-28', amount: 1 }).success).toBe(false);
+    expect(DraftRow.safeParse({ description: '' }).success).toBe(false);
     expect(DraftRow.parse({ description: 'Lunch', period: '' }).period).toBeUndefined();
   });
 });
