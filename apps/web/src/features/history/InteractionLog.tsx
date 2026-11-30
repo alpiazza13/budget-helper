@@ -10,6 +10,7 @@ const ACTION_LABEL: Record<InteractionAction, string> = {
   reject: 'Rejected',
   retry: 'Retried',
   dismiss: 'Dismissed',
+  create: 'Added from email',
 };
 
 export function InteractionLog({ interactions }: { interactions: Interaction[] }) {

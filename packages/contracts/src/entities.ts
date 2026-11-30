@@ -123,7 +123,11 @@ export const SourceEmail = z.strictObject({
 });
 export type SourceEmail = z.infer<typeof SourceEmail>;
 
-export const InteractionAction = z.enum(['edit', 'approve', 'reject', 'retry', 'dismiss']);
+/**
+ * `create`: a user made the suggestion from an email ("Add to budget", item 5 before Stage 8). Additive value, no
+ * schema-version bump (ADR-0025).
+ */
+export const InteractionAction = z.enum(['edit', 'approve', 'reject', 'retry', 'dismiss', 'create']);
 export type InteractionAction = z.infer<typeof InteractionAction>;
 
 /** Audit record of one user action on a suggestion (DESIGN §5, F8). `before`/`after` are suggestion snapshots. */

@@ -8,11 +8,14 @@ import { SpendingRow, SpendingTabKey } from './rows.js';
  * A row the AI fallback could only partly fill (Stage 5b, decision D2): e.g. a known sender whose format drifted
  * (description and category only; amounts never come from the AI for known senders) or a note whose amount couldn't
  * be found in the text. The suggestion then has no operations; the user completes the row in the editor (Stage 7a).
+ * Also the prefilled facts of a `manual` suggestion ("Add to budget", item 5 before Stage 8): the email's date and
+ * at most one amount found by code, no description. `description` became optional for that (additive: every stored
+ * draft still reads; no schema-version bump).
  */
 export const DraftRow = z.strictObject({
   tabKey: SpendingTabKey.optional(),
   date: SpendingRow.shape.date.optional(),
-  description: SpendingRow.shape.description,
+  description: SpendingRow.shape.description.optional(),
   category: SpendingRow.shape.category.optional(),
   method: SpendingRow.shape.method.optional(),
   priceCents: SpendingRow.shape.priceCents.optional(),
@@ -38,7 +41,11 @@ export const Warning = z.strictObject({
 });
 export type Warning = z.infer<typeof Warning>;
 
-export const SuggestionKind = z.enum(['purchase', 'venmo_payment', 'reimbursement', 'calcio', 'fallback']);
+/**
+ * `manual`: made by a user from an email in Needs attention ("Add to budget", item 5 before Stage 8): no operations,
+ * filled in the editor. Additive value, no schema-version bump (ADR-0025).
+ */
+export const SuggestionKind = z.enum(['purchase', 'venmo_payment', 'reimbursement', 'calcio', 'fallback', 'manual']);
 export type SuggestionKind = z.infer<typeof SuggestionKind>;
 
 /** State machine in DESIGN §10. */
@@ -57,7 +64,10 @@ export const Suggestion = z.strictObject({
   aiOperations: z.array(Operation),
   /** What will be published; editable while pending. */
   operations: z.array(Operation),
-  /** `fallback` suggestions only: a partial row to complete by hand (then `operations` is empty). Never edited. */
+  /**
+   * `fallback` and `manual` suggestions only: a partial row to complete by hand (then `operations` is empty). Never
+   * edited.
+   */
   draft: DraftRow.optional(),
   opStatus: z.array(OpStatus),
   warnings: z.array(Warning),
