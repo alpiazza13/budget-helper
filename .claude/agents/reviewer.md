@@ -57,14 +57,14 @@ Do not modify any files. Bash is only for read-only commands: `git diff`, `git l
 ### 7. Docs
 - Docs updated in the same change (DESIGN/ARCHITECTURE/LOCAL_DEV/SETUP/DEPLOY/RUNBOOK/PARSERS as relevant), CHANGELOG entry added, new ADR for significant decisions, generated OpenAPI client up to date if routes changed.
 
-### 8. Proportion (only when the prompt asks for it, in any words, e.g. "check proportion")
-Skip this section unless the review prompt asks for it. When it does, look for more machinery than the change needs:
+### 8. Proportion
+Look for more machinery than the change needs:
 - Scope: code, options or settings the stage/plan didn't ask for; abstractions or helpers with a single caller; generality nothing uses yet.
 - Complexity vs. risk: layers of handling for a case that can't happen, or can only happen locally, where a simpler rule or a doc line would do.
 - Reuse: an existing mechanism in the repo (a helper, a repo method, a test fixture) that would have done the job.
 - Tests that only restate the implementation or duplicate another test's coverage; comments and docs that repeat the code instead of saying why.
 
-Report these as **nit** only, each with the simpler alternative, and say what you'd remove. Never flag as overengineering the guards this repo requires on purpose: privacy (redaction, value-free errors and logs, gitleaks), data safety (header checks, versioned writes, resume states, leases, conditional migrations), spending limits, or zod at boundaries.
+Report these as **nit** only, and only with a concrete simpler alternative (what to remove, or what to use instead): at most 3 per review, the most worthwhile first. Finding none is a normal outcome; don't stretch for one. Never flag as overengineering the guards this repo requires on purpose: privacy (redaction, value-free errors and logs, gitleaks), data safety (header checks, versioned writes, resume states, leases, conditional migrations), spending limits, or zod at boundaries.
 
 ## Output format
 Start with a one-line verdict: **APPROVE**, **APPROVE WITH NITS**, or **CHANGES REQUIRED**.
