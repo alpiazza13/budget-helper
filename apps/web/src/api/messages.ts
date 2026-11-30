@@ -48,6 +48,17 @@ export function describeEmailError(e: unknown): string {
   return describeError(e);
 }
 
+/** A refused "Add to budget" (`POST /emails/{id}/suggestion`), in plain words. */
+export function describeAddError(e: unknown): string {
+  if (isApiErrorCode(e, 'version_conflict')) {
+    return 'This email changed since it was loaded (a sync, or another tab). It has been reloaded: try again.';
+  }
+  if (isApiErrorCode(e, 'invalid_state')) {
+    return "This email can't be added: it was dismissed (maybe in another tab), or it already has a suggestion.";
+  }
+  return describeError(e);
+}
+
 const isApiErrorCode = (e: unknown, code: string) => e instanceof ApiRequestError && e.code === code;
 
 const PUBLISH_ERRORS: Record<PublishErrorCode, string> = {

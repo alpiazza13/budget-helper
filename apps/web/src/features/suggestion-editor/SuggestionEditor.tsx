@@ -32,7 +32,13 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
   const tabs = useTabsMeta();
   const canWrite = useCanWrite();
   const now = useNow();
-  const [initial] = useState<OpDraft[]>(() => s.operations.map(fromOperation));
+  // A pending `manual` suggestion ("Add to budget") has no operations yet: it opens with its row already added
+  // (prefilled from `draft`), so the form is ready to fill. That row is the starting point, not an unsaved edit.
+  const [initial] = useState<OpDraft[]>(() =>
+    s.kind === 'manual' && s.status === 'pending' && s.operations.length === 0
+      ? [newAppendDraft(s.draft)]
+      : s.operations.map(fromOperation),
+  );
   const [drafts, setDrafts] = useState<OpDraft[]>(initial);
   const [rejecting, setRejecting] = useState(false);
   const approve = useApprove(s.id);
@@ -75,9 +81,11 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
   };
 
   // Toasts come from the mutation hooks (they survive a remount); here only what this screen does next.
+  // With nothing stored (a manual suggestion's ready-made row, or "Add row"), what's on screen is always sent.
+  const sendOperations = dirty || s.operations.length === 0;
   const onApprove = () => {
     approve.mutate(
-      { version: s.version, ...(dirty && check.operations ? { operations: check.operations } : {}) },
+      { version: s.version, ...(sendOperations && check.operations ? { operations: check.operations } : {}) },
       {
         onSuccess: (out) => {
           if (out.status === 'published') leave();
@@ -119,9 +127,11 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
       {drafts.length === 0 ? (
         <div className="rounded-lg border border-dashed p-4 text-sm">
           <p>
-            {s.draft
-              ? 'The AI could only fill part of this row. Complete it to approve.'
-              : 'Nothing was proposed (for example an unknown card). Add the row by hand, or reject.'}
+            {s.kind === 'manual'
+              ? 'Added from an email; no row was filled in.'
+              : s.draft
+                ? 'The AI could only fill part of this row. Complete it to approve.'
+                : 'Nothing was proposed (for example an unknown card). Add the row by hand, or reject.'}
           </p>
           {pending && canWrite ? (
             <Button

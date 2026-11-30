@@ -19,7 +19,17 @@ const STATUS_LABEL = {
   rejected: 'Rejected',
 } as const;
 
-export function SuggestionPane({ id, nextId }: { id: string; nextId: string | undefined }) {
+export function SuggestionPane({
+  id,
+  nextId,
+  onResolved,
+}: {
+  id: string;
+  /** The inbox: open this one after an approve or reject (`undefined`: back to the list). */
+  nextId?: string | undefined;
+  /** Replaces the inbox's move-on (Needs attention, after "Add to budget"). */
+  onResolved?: () => void;
+}) {
   const detail = useSuggestion(id);
   const navigate = useNavigate();
   const now = useNow();
@@ -71,14 +81,18 @@ export function SuggestionPane({ id, nextId }: { id: string; nextId: string | un
         </ul>
       ) : null}
 
-      <SourceEmails emails={emails} missingMessageIds={missingMessageIds} />
+      {/* A manual suggestion is filled in from its email: show it open. */}
+      <SourceEmails emails={emails} missingMessageIds={missingMessageIds} defaultOpen={s.kind === 'manual'} />
 
       <SuggestionEditor
         key={`${s.id}:${s.version}`}
         suggestion={s}
-        onResolved={() => {
-          void navigate(nextId === undefined ? '/' : `/suggestions/${nextId}`);
-        }}
+        onResolved={
+          onResolved ??
+          (() => {
+            void navigate(nextId === undefined ? '/' : `/suggestions/${nextId}`);
+          })
+        }
       />
 
       <InteractionLog interactions={detail.data.interactions} />

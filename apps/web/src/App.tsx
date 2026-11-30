@@ -49,6 +49,7 @@ export function App() {
             <Route path="/suggestions/:id" element={<InboxPage />} />
             <Route path="/attention" element={<AttentionPage />} />
             <Route path="/attention/emails/:messageId" element={<AttentionPage />} />
+            <Route path="/attention/suggestions/:suggestionId" element={<AttentionPage />} />
             <Route path="/history" element={<HistoryPage />} />
             <Route path="/history/emails/:messageId" element={<HistoryPage />} />
             <Route path="/history/:id" element={<HistoryPage />} />
