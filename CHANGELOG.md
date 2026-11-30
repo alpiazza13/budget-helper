@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- docs(LOCAL_DEV): running against the real sheet takes two commands, `pnpm dev:api --env .env.prod-local` and `pnpm dev:web`. `pnpm dev --env …` never worked, because the flag also reaches Vite, which refuses it (found by the owner).
 - Reviewer agent: a blocking "Security" section (untrusted email text keeps its defence in the browser, the sheet, the AI and logs; route auth and CSRF, moved from Correctness; sign-in and cookies; external links; new dependencies; Stage 9 IAM and secrets).
 - Reviewer agent: an opt-in "Proportion" section (overengineering: scope, complexity vs. risk, reuse, redundant tests and comments; nits only; required privacy, data-safety and spending guards and zod at boundaries exempt). It runs only when the review prompt asks for it (e.g. "check proportion"); `/implement` asks only at the owner's request.
 - fix: every waiting email shows in Needs attention (item 3 before Stage 8, ADR-0024).
