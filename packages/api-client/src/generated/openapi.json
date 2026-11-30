@@ -111,7 +111,8 @@
                     "venmo_payment",
                     "reimbursement",
                     "calcio",
-                    "fallback"
+                    "fallback",
+                    "manual"
                   ]
                 },
                 "status": {
@@ -566,9 +567,6 @@
                       "maxLength": 500
                     }
                   },
-                  "required": [
-                    "description"
-                  ],
                   "additionalProperties": false
                 },
                 "opStatus": {
@@ -872,7 +870,8 @@
                   "venmo_payment",
                   "reimbursement",
                   "calcio",
-                  "fallback"
+                  "fallback",
+                  "manual"
                 ]
               },
               "status": {
@@ -1327,9 +1326,6 @@
                     "maxLength": 500
                   }
                 },
-                "required": [
-                  "description"
-                ],
                 "additionalProperties": false
               },
               "opStatus": {
@@ -1736,7 +1732,8 @@
                     "approve",
                     "reject",
                     "retry",
-                    "dismiss"
+                    "dismiss",
+                    "create"
                   ]
                 },
                 "userEmail": {
@@ -1870,7 +1867,8 @@
               "venmo_payment",
               "reimbursement",
               "calcio",
-              "fallback"
+              "fallback",
+              "manual"
             ]
           },
           "status": {
@@ -2325,9 +2323,6 @@
                 "maxLength": 500
               }
             },
-            "required": [
-              "description"
-            ],
             "additionalProperties": false
           },
           "opStatus": {
@@ -2934,7 +2929,8 @@
                     "venmo_payment",
                     "reimbursement",
                     "calcio",
-                    "fallback"
+                    "fallback",
+                    "manual"
                   ]
                 },
                 "status": {
@@ -3389,9 +3385,6 @@
                       "maxLength": 500
                     }
                   },
-                  "required": [
-                    "description"
-                  ],
                   "additionalProperties": false
                 },
                 "opStatus": {
@@ -5899,6 +5892,124 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SourceEmail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (`validation_failed`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission, or the CSRF header is missing (`forbidden`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such suggestion or email (`not_found`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/emails/{messageId}/suggestion": {
+      "post": {
+        "tags": [
+          "emails"
+        ],
+        "summary": "Add an unparsed or ignored email to the budget",
+        "description": "Creates a pending `manual` suggestion with no operations (its `draft` holds the email’s date and, if the email shows exactly one money amount, that amount) and moves the email to `suggested`, so it leaves Needs attention. Fill it in and approve it like any suggestion. Repeating the call for the same email answers with the same suggestion. `409 invalid_state` if the email is dismissed (also when a Dismiss won the race), unreadable, or already has suggestions.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "required": true,
+            "name": "messageId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The manual suggestion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestion"
                 }
               }
             }

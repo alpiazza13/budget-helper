@@ -22,6 +22,7 @@ describe('generated API contract (packages/api-client/src/generated)', () => {
       '/api/emails/{messageId}',
       '/api/emails/{messageId}/dismiss',
       '/api/emails/{messageId}/raw',
+      '/api/emails/{messageId}/suggestion',
       '/api/health',
       '/api/me',
       '/api/meta/tabs',

@@ -495,6 +495,107 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/emails/{messageId}/suggestion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add an unparsed or ignored email to the budget
+         * @description Creates a pending `manual` suggestion with no operations (its `draft` holds the email’s date and, if the email shows exactly one money amount, that amount) and moves the email to `suggested`, so it leaves Needs attention. Fill it in and approve it like any suggestion. Repeating the call for the same email answers with the same suggestion. `409 invalid_state` if the email is dismissed (also when a Dismiss won the race), unreadable, or already has suggestions.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    messageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        version: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description The manual suggestion */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Suggestion"];
+                    };
+                };
+                /** @description Invalid request (`validation_failed`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No such suggestion or email (`not_found`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -1922,7 +2023,7 @@ export interface components {
                 draft?: {
                     category?: string;
                     date?: string;
-                    description: string;
+                    description?: string;
                     method?: string;
                     period?: string;
                     priceCents?: number;
@@ -1931,7 +2032,7 @@ export interface components {
                 };
                 id: string;
                 /** @enum {string} */
-                kind: "purchase" | "venmo_payment" | "reimbursement" | "calcio" | "fallback";
+                kind: "purchase" | "venmo_payment" | "reimbursement" | "calcio" | "fallback" | "manual";
                 modelId: string;
                 operations: (({
                     row: {
@@ -2215,7 +2316,7 @@ export interface components {
             draft?: {
                 category?: string;
                 date?: string;
-                description: string;
+                description?: string;
                 method?: string;
                 period?: string;
                 priceCents?: number;
@@ -2224,7 +2325,7 @@ export interface components {
             };
             id: string;
             /** @enum {string} */
-            kind: "purchase" | "venmo_payment" | "reimbursement" | "calcio" | "fallback";
+            kind: "purchase" | "venmo_payment" | "reimbursement" | "calcio" | "fallback" | "manual";
             modelId: string;
             operations: (({
                 row: {
@@ -2355,7 +2456,7 @@ export interface components {
             }[];
             interactions: {
                 /** @enum {string} */
-                action: "edit" | "approve" | "reject" | "retry" | "dismiss";
+                action: "edit" | "approve" | "reject" | "retry" | "dismiss" | "create";
                 after?: unknown;
                 /** Format: date-time */
                 at: string;
@@ -2416,7 +2517,7 @@ export interface components {
                 draft?: {
                     category?: string;
                     date?: string;
-                    description: string;
+                    description?: string;
                     method?: string;
                     period?: string;
                     priceCents?: number;
@@ -2425,7 +2526,7 @@ export interface components {
                 };
                 id: string;
                 /** @enum {string} */
-                kind: "purchase" | "venmo_payment" | "reimbursement" | "calcio" | "fallback";
+                kind: "purchase" | "venmo_payment" | "reimbursement" | "calcio" | "fallback" | "manual";
                 modelId: string;
                 operations: (({
                     row: {
@@ -2579,7 +2680,7 @@ export interface components {
                 draft?: {
                     category?: string;
                     date?: string;
-                    description: string;
+                    description?: string;
                     method?: string;
                     period?: string;
                     priceCents?: number;
@@ -2588,7 +2689,7 @@ export interface components {
                 };
                 id: string;
                 /** @enum {string} */
-                kind: "purchase" | "venmo_payment" | "reimbursement" | "calcio" | "fallback";
+                kind: "purchase" | "venmo_payment" | "reimbursement" | "calcio" | "fallback" | "manual";
                 modelId: string;
                 operations: (({
                     row: {
