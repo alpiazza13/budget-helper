@@ -2,8 +2,9 @@ import { AMOUNT, amountCents, oneLine, sentDate, trimMerchant } from './helpers.
 import type { EmailParser } from './types.js';
 
 /**
- * Target Circle Card alerts arrive forwarded by the owner. The body has no transaction date, so the date is when the
- * original alert was sent (from the forwarded header), in New York.
+ * Target Circle Card alerts arrive auto-forwarded from the owner's mailbox (issue #13; earlier, forwarded by hand, which
+ * is still unwrapped to the same sender). The body has no transaction date, so the date is when the original alert was
+ * sent, in New York: the forwarded header for a manual forward, the receive time for an auto-forward.
  */
 export const targetCardParser: EmailParser = {
   id: 'target-card-forwarded',
