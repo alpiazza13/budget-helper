@@ -213,7 +213,11 @@ export class ClaudeSuggester implements SuggesterPort {
         return value;
       } catch (e) {
         const err = classify(e);
-        if (!err.retryable || attempt >= 2) throw err;
+        if (!err.retryable || attempt >= 2) {
+          // The only place the final code is visible: sync's reports print just the error's class name.
+          logger?.warn('ai.failed', { op, attempt, code: err.code });
+          throw err;
+        }
         logger?.warn('ai.retry', { op, code: err.code });
         await new Promise((r) => setTimeout(r, this.opts.retryDelayMs ?? CLAUDE_RETRY_DELAY_MS));
       }

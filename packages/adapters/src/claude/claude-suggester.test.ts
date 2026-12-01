@@ -235,6 +235,26 @@ describe('ClaudeSuggester.enrichPurchase', () => {
     });
   });
 
+  it('logs the final failure code, whether retried or not (sync only reports the class name)', async () => {
+    const logger = capture();
+    const expired = fakeClient([new Anthropic.AuthenticationError(401, undefined, 'bad key: prompt', new Headers())]);
+    await expect(suggester(expired.client, logger).enrichPurchase(card, ctx)).rejects.toMatchObject({
+      code: 'http_401',
+    });
+    expect(logger.lines).toEqual([{ event: 'ai.failed', fields: { op: 'enrich', attempt: 1, code: 'http_401' } }]);
+
+    const retried = capture();
+    const timeout = new Anthropic.APIConnectionTimeoutError();
+    await expect(
+      suggester(fakeClient([timeout, timeout]).client, retried).fallbackExtract(fallback, ctx),
+    ).rejects.toMatchObject({ code: 'timeout' });
+    expect(retried.lines.map((l) => [l.event, l.fields?.code])).toEqual([
+      ['ai.retry', 'timeout'],
+      ['ai.failed', 'timeout'],
+    ]);
+    expect(JSON.stringify([logger.lines, retried.lines])).not.toMatch(/bad key|prompt/);
+  });
+
   it('retries throttling and timeouts once, but not refusals or permission errors', async () => {
     const throttled = new Anthropic.RateLimitError(429, undefined, 'slow down: prompt text', new Headers());
     const ok = json({ description: 'cafe', category: 'Coffee', period: null, confidence: 1 });

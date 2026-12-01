@@ -27,4 +27,4 @@ The suggester already spoke Anthropic's Messages API (Bedrock's Mantle endpoint 
 - **A new long-lived secret** (the API key), with an expiry set in the Console (one year locally). An expired or revoked key makes every AI call fail with `http_401`, and used-up credit or the spend limit probably with `http_400` (unconfirmed until seen): sync carries on with placeholders, as for any AI failure (RUNBOOK).
 - **Cheaper**: at Haiku 5.5's API price ($0.10 / $0.50 per million input / output tokens, ×1.1 for US-only), a call is about $0.0012, so a day at the limit costs about $0.25 (DESIGN §12).
 - **Stage 9 gets simpler**: no Bedrock role for the sync Lambda to assume and no kill switch. The Lambda needs outbound internet (it has it: no VPC) and the key from SSM.
-- Log event names changed from `bedrock.call` / `bedrock.retry` to `ai.call` / `ai.retry`, and the error class from `BedrockSuggesterError` to `ClaudeSuggesterError`.
+- Log event names changed from `bedrock.call` / `bedrock.retry` to `ai.call` / `ai.retry` (plus a new `ai.failed` with the final code), and the error class from `BedrockSuggesterError` to `ClaudeSuggesterError`.
