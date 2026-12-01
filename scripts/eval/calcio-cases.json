@@ -1,8 +1,8 @@
 {
   "cases": [
     {
-      "name": "synthetic/last-night-after-midnight",
-      "text": "Last night, 60 minutes, pickup at the park, lots of new people, scored twice",
+      "name": "synthetic/tonight-after-midnight",
+      "text": "Tonight, 60 minutes, pickup at the park, lots of new people, scored twice",
       "sentAt": "2026-11-13T05:20:00.000Z",
       "expected": {
         "date": "2026-11-12",

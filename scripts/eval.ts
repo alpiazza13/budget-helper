@@ -230,6 +230,7 @@ try {
           console.log(
             `      expected: ${c.expected.date} | ${c.expected.durationMinutes} min | ${c.expected.teamOrEvent} | ${c.expected.notes}`,
           );
+          console.log(`      lead-in:  ${JSON.stringify(value.leadIn)}`);
           console.log(`      warnings: ${draft.warnings.map((w) => w.message ?? w.code).join('; ')}`);
         }
       } catch (e) {
