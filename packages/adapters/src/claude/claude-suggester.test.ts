@@ -147,6 +147,22 @@ describe('createAnthropicClient', () => {
     expect(printed).not.toHaveBeenCalled();
   });
 
+  it('refuses to start while ANTHROPIC_CUSTOM_HEADERS is set (it could replace the key), without echoing it', () => {
+    vi.stubEnv('ANTHROPIC_CUSTOM_HEADERS', 'Authorization: Bearer sk-ant-other-account');
+    const { fetch } = recordingFetch(200, {});
+    let message = '';
+    try {
+      createAnthropicClient({ apiKey: 'sk-ant-test-placeholder', fetch });
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toMatch(/ANTHROPIC_CUSTOM_HEADERS is set/);
+    expect(message).not.toMatch(/other-account|Bearer/);
+    // Blank counts as unset.
+    vi.stubEnv('ANTHROPIC_CUSTOM_HEADERS', '  ');
+    expect(() => createAnthropicClient({ apiKey: 'sk-ant-test-placeholder', fetch })).not.toThrow();
+  });
+
   it('never retries by itself: our suggester owns the one retry', async () => {
     const { calls, fetch } = recordingFetch(429, { type: 'error', error: { type: 'rate_limit_error', message: 'x' } });
     await expect(

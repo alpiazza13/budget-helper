@@ -55,10 +55,17 @@ export const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
  * - SDK logging off, so `ANTHROPIC_LOG=debug` can't print request bodies (prompts with email text; CLAUDE.md rule 8);
  *   failures are reported by our own value-free error;
  * - OpenTelemetry off, so no tracer can record request content.
- * `ANTHROPIC_CUSTOM_HEADERS` is still applied by the SDK (it can't be turned off): it only adds headers.
- * No SDK retries: we retry once ourselves.
+ * `ANTHROPIC_CUSTOM_HEADERS` can't be turned off, and the SDK applies it after its auth header, so it could replace
+ * our key (an `Authorization:` line) and bill another account outside the workspace's cap: the client refuses to start
+ * while it is set. No SDK retries: we retry once ourselves.
  */
 export function createAnthropicClient(opts: { apiKey: string; fetch?: typeof fetch }): MessagesClient {
+  if ((process.env.ANTHROPIC_CUSTOM_HEADERS ?? '').trim() !== '') {
+    // Value-free: never echo the variable, it may hold a credential.
+    throw new Error(
+      'ANTHROPIC_CUSTOM_HEADERS is set in the environment; it could replace the API key. Unset it (RUNBOOK).',
+    );
+  }
   const client = new Anthropic({
     apiKey: opts.apiKey,
     baseURL: ANTHROPIC_BASE_URL,
