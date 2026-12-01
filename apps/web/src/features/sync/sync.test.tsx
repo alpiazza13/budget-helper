@@ -80,7 +80,9 @@ describe('sync chip', () => {
       expect(chip.getAttribute('title')).toMatch(/\(12 min ago\)$/);
       expect(chip.className).toMatch(/warning/);
       if (banner) {
-        expect(await screen.findByRole('alert', { name: 'AI unavailable' })).toHaveTextContent(sentence);
+        const alert = await screen.findByRole('alert', { name: 'AI unavailable' });
+        expect(alert).toHaveTextContent(sentence);
+        expect(alert).toHaveTextContent('Last seen 12 min ago.');
       } else {
         expect(screen.queryByRole('alert', { name: 'AI unavailable' })).toBeNull();
       }
