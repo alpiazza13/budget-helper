@@ -95,7 +95,7 @@ export function aiIssueSentence(issue: AiIssue): string {
           'midnight (New York).';
   }
   if (aiCodeNeedsAction(issue.code)) return `AI unavailable: ${aiFailureCause(issue.code)}. See RUNBOOK.`;
-  return `${String(issue.failures)} AI call(s) failed in the last sync: ${aiFailureCause(issue.code)}.`;
+  return `${String(issue.failures)} AI call(s) failed in a sync: ${aiFailureCause(issue.code)}.`;
 }
 
 /** The warning on a card or Venmo suggestion whose AI call failed (a `needs_review` message, at most 500 chars). */

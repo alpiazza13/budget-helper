@@ -40,7 +40,7 @@ export class ClaudeSuggesterError extends SuggesterError {
   override readonly name = 'ClaudeSuggesterError';
   constructor(code: string, retryable: boolean) {
     super(code, retryable);
-    this.message = `claude call failed: ${code}`;
+    this.message = `claude call failed: ${this.code}`;
   }
 }
 

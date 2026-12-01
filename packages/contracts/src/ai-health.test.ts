@@ -85,7 +85,7 @@ describe('wording', () => {
       'AI unavailable: the API key was rejected (expired or revoked). See RUNBOOK.',
     );
     expect(aiIssueSentence({ at, kind: 'failed', code: 'http_429', failures: 2, skipped: 0 })).toBe(
-      '2 AI call(s) failed in the last sync: an error that usually clears by itself (http_429).',
+      '2 AI call(s) failed in a sync: an error that usually clears by itself (http_429).',
     );
     expect(aiIssueSentence({ at, kind: 'limit', failures: 0, skipped: 5, limit: 'day' })).toMatch(
       /daily AI call limit.*midnight/,

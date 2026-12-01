@@ -1430,6 +1430,9 @@ describe('suggesterErrorCode', () => {
   it('takes the code of a SuggesterError, and only a well-formed one', () => {
     expect(suggesterErrorCode(new SuggesterError('http_401', false))).toBe('http_401');
     expect(suggesterErrorCode(new SuggesterError('Bad Code!', false))).toBe('unexpected');
+    // The constructor itself keeps a malformed code out of the message describeError prints.
+    const odd = new SuggesterError('Invalid key sk-ant-xyz', false);
+    expect([odd.code, odd.message]).toEqual(['unexpected', 'ai call failed: unexpected']);
     expect(suggesterErrorCode(new Error('x'))).toBe('unexpected');
   });
 });
