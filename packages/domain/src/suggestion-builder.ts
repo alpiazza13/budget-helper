@@ -236,7 +236,9 @@ function calcioDraft(event: CalcioLogEvent, enrichment: CalcioEnrichment): Draft
     warnings.push({ code: 'needs_review', message: 'the notes were too long and were cut: check the end' });
   let date = event.sentDate;
   if (ai) {
-    const checked = checkCalcioDate(e.date, { text: event.text, leadIn: e.leadIn, sentDate: event.sentDate });
+    // Only a quote that really is the start of the text may supply a written M/D (else the first 30 characters).
+    const leadIn = cut.cut === 'lead_in' ? e.leadIn : '';
+    const checked = checkCalcioDate(e.date, { text: event.text, leadIn, sentDate: event.sentDate });
     date = checked.date;
     if (checked.warning) warnings.push(checked.warning);
     if (e.durationMinutes === 0) {

@@ -246,6 +246,17 @@ describe('buildDraft', () => {
       ]);
     });
 
+    it('a quote that is not in the text never supplies the written date', () => {
+      const plain: ParsedEvent = { ...event, text: 'Yesterday, 45 minutes, elders match' };
+      const d = buildDraft(plain, ctx, {
+        kind: 'calcio',
+        value: { ...calcio, date: '2026-11-07', leadIn: '11/1, 45 minutes,' },
+        read: 'ai',
+      });
+      expect(d.operations[0]).toMatchObject({ row: { date: '2026-11-07' } });
+      expect(messages(d)).not.toContain('the AI read a different date than the one written: check the date');
+    });
+
     it('a period only from the AI', () => {
       const d = buildDraft(event, ctx, { kind: 'calcio', value: { ...calcio, period: 'Fall league' }, read: 'ai' });
       expect(d.operations[0]).toMatchObject({ row: { period: 'Fall league' } });
