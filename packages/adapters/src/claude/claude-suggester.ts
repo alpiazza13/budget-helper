@@ -159,8 +159,9 @@ export class ClaudeSuggester implements SuggesterPort {
         const r = CalcioExtraction.safeParse({
           date: j.date,
           durationMinutes: j.duration_minutes,
-          teamOrEvent: typeof j.team_or_event === 'string' ? j.team_or_event : '',
-          leadIn: typeof j.lead_in === 'string' ? j.lead_in : '',
+          // Passed as is: a missing lead-in must fail the answer, not read as "no lead-in" (notes would keep it).
+          teamOrEvent: j.team_or_event,
+          leadIn: j.lead_in,
           ...(venueGuess === undefined ? {} : { venueGuess }),
           ...(period === undefined ? {} : { period }),
           confidence: clamp01(Number(j.confidence)),

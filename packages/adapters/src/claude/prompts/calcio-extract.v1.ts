@@ -48,7 +48,10 @@ export const CALCIO_EXTRACT_V1 = {
   render(input: CalcioExtractionRequest, ctx: CalcioContext): string {
     return [
       rulesSection(ctx),
-      section('venues_in_use_most_recent_first', ctx.venues.join('\n')),
+      section(
+        'venues_in_use_most_recent_first',
+        ctx.venues.map((v) => untag(v.replace(/\s+/g, ' ').trim())).join('\n'),
+      ),
       section(
         'log',
         `Sent: ${dateWithWeekday(input.sentDate)} at ${newYorkTime(input.sentAt)}, New York time\n\n${untag(input.text)}`,

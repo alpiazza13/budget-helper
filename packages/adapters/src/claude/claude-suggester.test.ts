@@ -459,6 +459,11 @@ describe('ClaudeSuggester.extractCalcio (Stage 5c)', () => {
     expect(prompt.match(/<owner_rules>/g)).toHaveLength(1);
   });
 
+  it('a missing lead-in or team is invalid, never read as "none"', async () => {
+    const { client } = fakeClient([json({ ...answer, lead_in: undefined }), json({ ...answer, team_or_event: null })]);
+    await expect(suggester(client).extractCalcio(log, calcioCtx)).rejects.toMatchObject({ code: 'invalid_output' });
+  });
+
   it('a malformed date or duration is invalid (retried, then an error)', async () => {
     const { client } = fakeClient([json({ ...answer, date: '11/10' }), json({ ...answer, duration_minutes: -5 })]);
     await expect(suggester(client).extractCalcio(log, calcioCtx)).rejects.toMatchObject({ code: 'invalid_output' });
