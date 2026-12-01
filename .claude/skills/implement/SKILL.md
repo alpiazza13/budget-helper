@@ -33,7 +33,7 @@ Throughout: CLAUDE.md's hard rules apply (privacy, never touch the real spreadsh
 Work out what this task needs from the owner's machine or accounts **before** writing code, and check what you can:
 - Toolchain: `node -v` matches `.nvmrc`; `pnpm -v`; `pnpm install` succeeds; `gitleaks version` (hooks need it).
 - Config: run `pnpm config:check` (prints key status only, never values). Note which of the **missing/invalid** keys this task actually needs. Never print `.env` values; never open `secrets/`.
-- Services the task needs: Docker / DynamoDB Local (`docker compose ps`), Google credentials (Gmail refresh token, service-account key file present — check existence only), Bedrock access, AWS profile, a dev spreadsheet.
+- Services the task needs: Docker / DynamoDB Local (`docker compose ps`), Google credentials (Gmail refresh token, service-account key file present — check existence only), the Anthropic API key (a free Models API call proves it works), AWS profile, a dev spreadsheet.
 - Data the task needs from the owner, e.g. captured email samples for parsers, parsing-rules text.
 - For a bug: only what's needed to reproduce it.
 
@@ -58,7 +58,7 @@ Then **STOP** and wait for approval. If the owner answers questions without expl
 ## Phase 2b — Prerequisites, together with the owner — **STOP**
 Once the decisions are settled, and before any branch or code, go through the prerequisites with the owner one at a time. Re-derive the list first, because the answers may have added or removed some (e.g. a decision that makes sync read the sheet adds the Sheets credentials).
 1. **Do the safe local ones yourself and say so**: things that are local, non-destructive and easy to undo, e.g. `docker compose up -d dynamodb`, `pnpm db:create-tables`. Never do anything destructive (`db:reset`, deleting data) without asking.
-2. **Guide the owner through the rest**, one step per message when a step depends on the one before. For each step: why it's needed (where the value is used), the exact edit or command (e.g. "in `.env`, change `SUGGESTER=bedrock` to `SUGGESTER=fake`; leave `BEDROCK_REGION` as is"), and what they should see afterwards. Edits to `.env` and anything that needs their login or browser are the owner's to do: suggest commands with the `!` prefix (e.g. `! pnpm gmail:authorize`). Then wait.
+2. **Guide the owner through the rest**, one step per message when a step depends on the one before. For each step: why it's needed (where the value is used), the exact edit or command (e.g. "in `.env`, change `SUGGESTER=anthropic` to `SUGGESTER=fake`; leave `ANTHROPIC_MODEL_ID` as is"), and what they should see afterwards. Edits to `.env` and anything that needs their login or browser are the owner's to do: suggest commands with the `!` prefix (e.g. `! pnpm gmail:authorize`). Then wait.
 3. **Verify every prerequisite yourself** once the owner says it's done, and show the result as a table:
    - `pnpm config:check` for key status.
    - Value-free checks of the values that matter, printed only as booleans or counts (e.g. `suggesterIsFake true`, `trashDisabled true`). Write any temporary check script as a dotfile under `scripts/`, run it **from the repo root** (relative paths in `.env`, like the service-account key file, resolve against the working directory), and delete it in the same command. Import only packages that `scripts/package.json` depends on.
