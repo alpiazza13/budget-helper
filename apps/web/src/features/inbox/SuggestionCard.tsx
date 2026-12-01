@@ -1,6 +1,7 @@
 import type { Suggestion } from '@budget-helper/contracts';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
+import { usePartnerReviewLabel } from '../../api/queries';
 import { Badge } from '../../components/ui/badge';
 import { formatCents, formatDate, KIND_LABEL, summarize, TAB_LABEL, WARNING_LABEL } from '../../format';
 import { cn } from '../../lib/utils';
@@ -22,6 +23,9 @@ export function SuggestionCard({
   footer?: ReactNode;
 }) {
   const sum = summarize(s);
+  const partnerLabel = usePartnerReviewLabel();
+  // Only while it waits for the partner; a published or rejected one keeps the flag stored (owner decision D2).
+  const flagged = s.status === 'pending' && s.askPartner !== undefined;
   return (
     <Link
       to={to}
@@ -44,8 +48,9 @@ export function SuggestionCard({
         {sum.more > 0 ? <span>+{sum.more} more</span> : null}
         <span className="ml-auto">{Math.round(s.confidence * 100)}%</span>
       </div>
-      {s.warnings.length > 0 ? (
+      {s.warnings.length > 0 || flagged ? (
         <div className="mt-2 flex flex-wrap gap-1">
+          {flagged ? <Badge variant="secondary">{partnerLabel}</Badge> : null}
           {[...new Set(s.warnings.map((w) => w.code))].map((code) => (
             <Badge key={code} variant="warning">
               {WARNING_LABEL[code]}

@@ -48,6 +48,7 @@ import {
   type Page,
   type PageRequest,
   type RulesRepo,
+  type SuggestionListFilter,
   type SuggestionsRepo,
 } from './ports/persistence.js';
 import type { SyncTrigger } from './ports/sync-trigger.js';
@@ -83,6 +84,11 @@ export interface ReviewSettings {
   cardRoutes: CardRoutes;
   /** `GMAIL_ACCOUNT`, returned by `syncStatus` for "Open in Gmail" links. Never logged. */
   gmailAccount: string;
+  /**
+   * `PARTNER_REVIEW_LABEL` (or `DEFAULT_PARTNER_REVIEW_LABEL`), returned by `syncStatus` for the web app. May contain
+   * the partner's name: never logged.
+   */
+  partnerReviewLabel: string;
 }
 
 export interface SuggestionView {
@@ -107,8 +113,12 @@ export class ReviewService {
   // ---------- suggestions ----------
 
   /** Newest `createdAt` first (the `byStatus` index; IDs sort by email time, not creation time). */
-  listSuggestions(status: SuggestionStatus, page: PageRequest): Promise<Page<Suggestion>> {
-    return this.deps.suggestions.listByStatus(status, page);
+  listSuggestions(
+    status: SuggestionStatus,
+    page: PageRequest,
+    filter: SuggestionListFilter = {},
+  ): Promise<Page<Suggestion>> {
+    return this.deps.suggestions.listByStatus(status, page, filter);
   }
 
   async viewSuggestion(id: string): Promise<SuggestionView> {
@@ -178,6 +188,33 @@ export class ReviewService {
     const stored = await this.update({ ...s, status: 'rejected', updatedAt: this.now() }, s.version);
     await this.audit('reject', s, stored, user, note);
     await resolveSourceEmails(this.deps, stored);
+    return stored;
+  }
+
+  /**
+   * Flag a pending suggestion "Ask partner" (item 4 before Stage 8, ADR-0026), with an optional question. Flagging an
+   * already flagged one replaces the question. The question is the Interaction's note; it is never logged.
+   */
+  async askPartner(id: string, version: number, user: User, question?: string): Promise<Suggestion> {
+    const s = await this.load(id, version);
+    if (s.status !== 'pending') throw invalidState(s.status, 'flagged');
+    const askPartner = { at: this.now(), by: user.email, ...(question === undefined ? {} : { question }) };
+    const stored = await this.update({ ...s, askPartner, updatedAt: this.now() }, s.version);
+    await this.audit('ask_partner', s, stored, user, question);
+    return stored;
+  }
+
+  /** Clear the flag and hand the suggestion back, with an optional reply. It stays pending. */
+  async answerPartner(id: string, version: number, user: User, note?: string): Promise<Suggestion> {
+    const s = await this.load(id, version);
+    if (s.status !== 'pending') throw invalidState(s.status, 'handed back');
+    if (s.askPartner === undefined) {
+      throw new ServiceError('invalid_state', 'This suggestion isn’t flagged.', { status: s.status });
+    }
+    const next: Suggestion = { ...s, updatedAt: this.now() };
+    delete next.askPartner;
+    const stored = await this.update(next, s.version);
+    await this.audit('answer_partner', s, stored, user, note);
     return stored;
   }
 
@@ -532,6 +569,7 @@ export class ReviewService {
       pendingCount: Math.min(pendingCount, MAX_PENDING_COUNT),
       resolveAction: this.deps.mail.resolveAction,
       gmailAccount: this.settings.gmailAccount,
+      partnerReviewLabel: this.settings.partnerReviewLabel,
     };
   }
 

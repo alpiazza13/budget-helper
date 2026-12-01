@@ -92,9 +92,9 @@ pnpm secrets:gitleaks       # writes .gitleaks.private.toml from .env
 pnpm hooks:install          # lefthook pre-commit + commit-msg
 ```
 In GitHub: add a repo secret `PRIVATE_TERMS` so CI can run the same private scan. One term per line:
-- `name: <full name>` for the partner and the owner (each name in it is also matched on its own, accent-aware);
+- `name: <full name>` for the partner and the owner (each name in it is also matched on its own as a whole word, case-insensitive and accent-aware). This already covers a `PARTNER_REVIEW_LABEL` like `Ask <her name>`; if the label uses a nickname or spelling not listed here, add it as its own `name:` line;
 - each card last-4 (4 digits);
-- everything else as an exact value: the partner tab title, each private email, each spreadsheet ID, and optionally the credentials (refresh token, client secrets, JWT secret).
+- everything else as an exact value (case-insensitive): the partner tab title, each private email, each spreadsheet ID, and optionally the credentials (refresh token, client secrets, JWT secret).
 
 Lines starting with `#` are ignored. CI **fails** on pushes and same-repo PRs if the secret is missing or empty; fork and Dependabot PRs (which can't read secrets) scan with the default rules and a warning.
 

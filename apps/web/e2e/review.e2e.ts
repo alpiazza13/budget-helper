@@ -70,3 +70,39 @@ test('reimbursement: pick the original row, approve, and its price goes down', a
   await expect(page.getByText(/^Published: /)).toBeVisible();
   expect(await spendingRow(request, 3)).toMatchObject({ description: 'Dinner at Trattoria', priceCents: 3000 });
 });
+
+test('Ask partner: flag with a question, the filtered list, hand back with an edit, then approve', async ({
+  page,
+  request,
+}) => {
+  // The e2e API sets PARTNER_REVIEW_LABEL to "Ask Partner Name", so the configured label must reach the screen.
+  await signIn(page);
+  await card(page, 'Coffee Spot').click();
+  await page.getByRole('button', { name: 'Ask Partner Name', exact: true }).click();
+  const ask = page.getByRole('dialog', { name: 'Ask Partner Name?' });
+  await ask.getByLabel('Question (optional)').fill('What was this?');
+  await ask.getByRole('button', { name: 'Flag' }).click();
+  await expect(page.getByRole('note', { name: 'Ask Partner Name' })).toContainText('What was this?');
+
+  const list = page.getByRole('region', { name: 'Pending suggestions' });
+  await list.getByRole('button', { name: 'Ask Partner Name (1)' }).click();
+  await expect(page).toHaveURL(/\?ask=partner$/);
+  await expect(list.getByRole('listitem')).toHaveCount(1);
+
+  await page.getByLabel('Description').fill('Coffee with a friend');
+  await page.getByRole('button', { name: 'Done, hand back' }).click();
+  const back = page.getByRole('dialog', { name: 'Hand back?' });
+  await back.getByLabel('Reply (optional)').fill('It was coffee');
+  await back.getByRole('button', { name: 'Hand back' }).click();
+  await expect(page.getByText('Handed back.')).toBeVisible();
+  await expect(list.getByRole('button', { name: 'Ask Partner Name (0)' })).toBeVisible();
+  await expect(list.getByRole('listitem')).toHaveCount(0);
+
+  await page.goto('/');
+  await card(page, 'Coffee with a friend').click();
+  await expect(page.getByText('Question: What was this?')).toBeVisible();
+  await expect(page.getByText('Reply: It was coffee')).toBeVisible();
+  await page.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(page.getByText(/^Published: /)).toBeVisible();
+  expect(await spendingRow(request, 5)).toMatchObject({ description: 'Coffee with a friend', priceCents: 650 });
+});

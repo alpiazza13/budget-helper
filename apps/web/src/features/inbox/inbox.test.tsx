@@ -497,6 +497,7 @@ describe('reject', () => {
           pendingCount: 1,
           resolveAction: 'label',
           gmailAccount: 'inbox@example.com',
+          partnerReviewLabel: 'Ask partner',
         }),
       ),
     );

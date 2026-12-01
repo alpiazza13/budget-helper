@@ -11,6 +11,14 @@ const ACTION_LABEL: Record<InteractionAction, string> = {
   retry: 'Retried',
   dismiss: 'Dismissed',
   create: 'Added from email',
+  // Generic on purpose: the log reads the same whatever PARTNER_REVIEW_LABEL says now (item 4).
+  ask_partner: 'Flagged for the partner',
+  answer_partner: 'Handed back',
+};
+
+const NOTE_LABEL: Partial<Record<InteractionAction, string>> = {
+  ask_partner: 'Question',
+  answer_partner: 'Reply',
 };
 
 export function InteractionLog({ interactions }: { interactions: Interaction[] }) {
@@ -31,7 +39,11 @@ export function InteractionLog({ interactions }: { interactions: Interaction[] }
                   by {i.userEmail} · <time dateTime={i.at}>{timeAgo(i.at, now)}</time>
                 </span>
               </p>
-              {i.note === undefined ? null : <p className="mt-1">Note: {i.note}</p>}
+              {i.note === undefined ? null : (
+                <p className="mt-1">
+                  {NOTE_LABEL[i.action] ?? 'Note'}: {i.note}
+                </p>
+              )}
               {lines.length > 0 ? (
                 <ul className="text-muted-foreground mt-1 list-disc pl-5" aria-label="Changes">
                   {lines.map((l) => (

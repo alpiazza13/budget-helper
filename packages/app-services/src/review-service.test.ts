@@ -56,6 +56,7 @@ const service = () =>
         'bofa:*': { tab: 'partner_spending', method: 'Credit Card' },
       },
       gmailAccount: 'inbox@example.com',
+      partnerReviewLabel: 'Ask Partner Name',
     },
   );
 
@@ -157,6 +158,90 @@ describe('reject', () => {
   it('a missing source email does not fail the reject', async () => {
     await suggestions.create(suggestion(1));
     expect((await service().reject(sid(1), 0, USER)).status).toBe('rejected');
+  });
+});
+
+describe('ask partner', () => {
+  const flagged = async () => (await service().listSuggestions('pending', {}, { askPartner: true })).items;
+  const PARTNER = { ...USER, email: 'partner@example.com' };
+
+  it('flags a pending suggestion with a question, records it, and lists it under the filter only', async () => {
+    await suggestions.create(suggestion(1));
+    await suggestions.create(suggestion(2));
+    const out = await service().askPartner(sid(1), 0, USER, 'What was this?');
+    expect(out.askPartner).toEqual({ at: T0, by: USER.email, question: 'What was this?' });
+    expect(out.status).toBe('pending');
+    expect(out.version).toBe(1);
+    expect(interactions.items[0]).toMatchObject({
+      action: 'ask_partner',
+      userEmail: USER.email,
+      note: 'What was this?',
+    });
+    expect((await flagged()).map((s) => s.id)).toEqual([sid(1)]);
+    expect((await service().listSuggestions('pending', {})).items).toHaveLength(2);
+  });
+
+  it('a question is optional; flagging again replaces it', async () => {
+    await suggestions.create(suggestion(1));
+    const first = await service().askPartner(sid(1), 0, USER);
+    expect(first.askPartner).toEqual({ at: T0, by: USER.email });
+    expect(interactions.items[0]?.note).toBeUndefined();
+    const again = await service().askPartner(sid(1), 1, USER, 'Which dinner?');
+    expect(again.askPartner?.question).toBe('Which dinner?');
+  });
+
+  it('refuses a stale version, a suggestion that isn’t pending, and an unknown one', async () => {
+    await suggestions.create(suggestion(1));
+    await service().askPartner(sid(1), 0, USER);
+    expect(await codeOf(service().askPartner(sid(1), 0, USER))).toBe('version_conflict');
+    for (const status of ['rejected', 'published', 'publishing', 'publish_failed'] as const) {
+      await suggestions.create(suggestion(10, { status }));
+      expect(await codeOf(service().askPartner(sid(10), 0, USER))).toBe('invalid_state');
+      suggestions.items.delete(sid(10));
+    }
+    expect(await codeOf(service().askPartner(sid(99), 0, USER))).toBe('not_found');
+  });
+
+  it('edit and pick-row keep the flag', async () => {
+    sheets.type('spending', 3, spendingRow({ date: '2026-11-14', description: 'Pizza dinner', priceCents: 7289 }));
+    await suggestions.create(reimbursement(1));
+    await service().askPartner(sid(1), 0, USER, 'Which dinner?');
+    const picked = await service().pickRow(sid(1), 1, 0, 3, PARTNER);
+    expect(picked.askPartner?.question).toBe('Which dinner?');
+    const edited = await service().edit(sid(1), 2, picked.operations, PARTNER);
+    expect(edited.askPartner?.question).toBe('Which dinner?');
+  });
+
+  it('hand back clears the flag with an optional reply; the suggestion stays pending', async () => {
+    await suggestions.create(suggestion(1));
+    await service().askPartner(sid(1), 0, USER, 'What was this?');
+    const out = await service().answerPartner(sid(1), 1, PARTNER, 'Coffee with a friend');
+    expect(out.askPartner).toBeUndefined();
+    expect(out.status).toBe('pending');
+    expect((await suggestions.get(sid(1)))?.askPartner).toBeUndefined();
+    expect(interactions.items[1]).toMatchObject({
+      action: 'answer_partner',
+      userEmail: PARTNER.email,
+      note: 'Coffee with a friend',
+    });
+    expect(await flagged()).toEqual([]);
+  });
+
+  it('hand back refuses a suggestion that isn’t flagged or isn’t pending, and a stale version', async () => {
+    await suggestions.create(suggestion(1));
+    expect(await codeOf(service().answerPartner(sid(1), 0, PARTNER))).toBe('invalid_state');
+    await service().askPartner(sid(1), 0, USER);
+    expect(await codeOf(service().answerPartner(sid(1), 0, PARTNER))).toBe('version_conflict');
+    await suggestions.create(suggestion(2, { status: 'rejected', askPartner: { at: T0, by: USER.email } }));
+    expect(await codeOf(service().answerPartner(sid(2), 0, PARTNER))).toBe('invalid_state');
+  });
+
+  it('reject keeps the flag on the stored suggestion (D2) but it leaves the pending list', async () => {
+    await suggestions.create(suggestion(1));
+    await service().askPartner(sid(1), 0, USER);
+    const out = await service().reject(sid(1), 1, PARTNER);
+    expect(out.askPartner).toEqual({ at: T0, by: USER.email });
+    expect(await flagged()).toEqual([]);
   });
 });
 
@@ -686,6 +771,7 @@ describe('sync now', () => {
       pendingCount: 1,
       resolveAction: 'label',
       gmailAccount: 'inbox@example.com',
+      partnerReviewLabel: 'Ask Partner Name',
     });
   });
 });

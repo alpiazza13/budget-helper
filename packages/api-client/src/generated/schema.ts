@@ -967,11 +967,12 @@ export interface paths {
         };
         /**
          * List suggestions
-         * @description By status (default `pending`), newest `createdAt` first. Pass `cursor` back for the next page.
+         * @description By status (default `pending`), newest `createdAt` first. Pass `cursor` back for the next page. `askPartner=true`: only suggestions flagged "Ask partner".
          */
         get: {
             parameters: {
                 query?: {
+                    askPartner?: "true";
                     cursor?: string;
                     limit?: number;
                     status?: "pending" | "publishing" | "published" | "publish_failed" | "rejected";
@@ -1234,6 +1235,108 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/suggestions/{id}/answer-partner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hand back a flagged suggestion
+         * @description Clears the "Ask partner" flag of a pending suggestion, with an optional reply. It stays pending.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        note?: string;
+                        version: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description The suggestion, no longer flagged */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Suggestion"];
+                    };
+                };
+                /** @description Invalid request (`validation_failed`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No such suggestion or email (`not_found`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/suggestions/{id}/approve": {
         parameters: {
             query?: never;
@@ -1306,6 +1409,108 @@ export interface paths {
             };
             responses: {
                 /** @description The suggestion after publishing */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Suggestion"];
+                    };
+                };
+                /** @description Invalid request (`validation_failed`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No valid session (`unauthorized`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Missing permission, or the CSRF header is missing (`forbidden`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No such suggestion or email (`not_found`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Changed by someone else (`version_conflict`), or not allowed in its state (`invalid_state`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Unexpected error (`internal`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/suggestions/{id}/ask-partner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Flag for the partner ("Ask partner")
+         * @description A pending suggestion only, with an optional question; flagging again replaces the question. It stays pending.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        question?: string;
+                        version: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description The flagged suggestion */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -2016,6 +2221,13 @@ export interface components {
                     /** @enum {string} */
                     type: "adjust";
                 })[];
+                askPartner?: {
+                    /** Format: date-time */
+                    at: string;
+                    /** Format: email */
+                    by: string;
+                    question?: string;
+                };
                 confidence: number;
                 /** Format: date-time */
                 createdAt: string;
@@ -2309,6 +2521,13 @@ export interface components {
                 /** @enum {string} */
                 type: "adjust";
             })[];
+            askPartner?: {
+                /** Format: date-time */
+                at: string;
+                /** Format: email */
+                by: string;
+                question?: string;
+            };
             confidence: number;
             /** Format: date-time */
             createdAt: string;
@@ -2456,7 +2675,7 @@ export interface components {
             }[];
             interactions: {
                 /** @enum {string} */
-                action: "edit" | "approve" | "reject" | "retry" | "dismiss" | "create";
+                action: "edit" | "approve" | "reject" | "retry" | "dismiss" | "create" | "ask_partner" | "answer_partner";
                 after?: unknown;
                 /** Format: date-time */
                 at: string;
@@ -2510,6 +2729,13 @@ export interface components {
                     /** @enum {string} */
                     type: "adjust";
                 })[];
+                askPartner?: {
+                    /** Format: date-time */
+                    at: string;
+                    /** Format: email */
+                    by: string;
+                    question?: string;
+                };
                 confidence: number;
                 /** Format: date-time */
                 createdAt: string;
@@ -2673,6 +2899,13 @@ export interface components {
                     /** @enum {string} */
                     type: "adjust";
                 })[];
+                askPartner?: {
+                    /** Format: date-time */
+                    at: string;
+                    /** Format: email */
+                    by: string;
+                    question?: string;
+                };
                 confidence: number;
                 /** Format: date-time */
                 createdAt: string;
@@ -2806,6 +3039,7 @@ export interface components {
             lastRunAt?: string;
             /** Format: date-time */
             lastSuccessAt?: string;
+            partnerReviewLabel: string;
             pendingCount: number;
             /** @enum {string} */
             resolveAction: "none" | "label" | "trash";

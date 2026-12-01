@@ -10,7 +10,19 @@
 import type { Suggestion } from '@budget-helper/contracts';
 import { useRef, useState } from 'react';
 import { describeError } from '../../api/messages';
-import { useApprove, useEdit, useReject, useRetry, useTabsMeta, useWriting } from '../../api/queries';
+import {
+  useAnswerPartner,
+  useApprove,
+  useAskPartner,
+  useEdit,
+  usePartnerReviewLabel,
+  useReject,
+  useRetry,
+  useTabsMeta,
+  useWriting,
+} from '../../api/queries';
+import { AskPartnerDialog } from './AskPartnerDialog';
+import { AskPartnerBanner } from './AskPartnerBanner';
 import { Button } from '../../components/ui/button';
 import { useNow } from '../../lib/use-now';
 import { useCanWrite } from '../auth/me-context';
@@ -45,6 +57,11 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
   const edit = useEdit(s.id);
   const reject = useReject(s.id);
   const retry = useRetry(s.id);
+  const askPartner = useAskPartner(s.id);
+  const answerPartner = useAnswerPartner(s.id);
+  const partnerLabel = usePartnerReviewLabel();
+  const [asking, setAsking] = useState(false);
+  const [answering, setAnswering] = useState(false);
 
   const pending = s.status === 'pending';
   const failed = s.status === 'publish_failed';
@@ -107,6 +124,32 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
       },
     );
   };
+  const onAsk = (question: string) => {
+    askPartner.mutate(
+      { version: s.version, question },
+      {
+        onSettled: () => {
+          setAsking(false);
+        },
+      },
+    );
+  };
+  // Hand back saves unsaved edits first, so the partner never loses what they filled in.
+  const answerBlocked = dirty && check.operations === undefined;
+  const onAnswer = (note: string) => {
+    answerPartner.mutate(
+      { version: s.version, note, ...(dirty && check.operations ? { operations: check.operations } : {}) },
+      {
+        onSuccess: () => {
+          setAnswering(false);
+          leave();
+        },
+        onError: () => {
+          setAnswering(false);
+        },
+      },
+    );
+  };
   const onReject = (note: string) => {
     reject.mutate(
       { version: s.version, note },
@@ -124,6 +167,28 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
 
   return (
     <div className="flex flex-col gap-3">
+      {pending && s.askPartner ? (
+        <div className="flex flex-col gap-2">
+          <AskPartnerBanner flag={s.askPartner} label={partnerLabel} />
+          {canWrite ? (
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || answerBlocked}
+                onClick={() => {
+                  setAnswering(true);
+                }}
+              >
+                Done, hand back
+              </Button>
+              {answerBlocked ? (
+                <span className="text-muted-foreground text-xs">Fix or discard your changes first.</span>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       {drafts.length === 0 ? (
         <div className="rounded-lg border border-dashed p-4 text-sm">
           <p>
@@ -204,6 +269,18 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
                 </Button>
               </>
             ) : null}
+            {s.askPartner === undefined ? (
+              <Button
+                variant="outline"
+                disabled={busy || dirty}
+                title={dirty ? 'Save or discard your changes first.' : undefined}
+                onClick={() => {
+                  setAsking(true);
+                }}
+              >
+                {partnerLabel}
+              </Button>
+            ) : null}
             <Button
               variant="outline"
               className="text-destructive ml-auto"
@@ -238,6 +315,28 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
         </div>
       ) : null}
 
+      <AskPartnerDialog
+        open={asking}
+        onOpenChange={setAsking}
+        onConfirm={onAsk}
+        busy={busy}
+        title={`${partnerLabel}?`}
+        description="The suggestion stays pending and shows in the filtered list until it is handed back."
+        fieldLabel="Question (optional)"
+        placeholder="e.g. What was this?"
+        confirmLabel="Flag"
+      />
+      <AskPartnerDialog
+        open={answering}
+        onOpenChange={setAnswering}
+        onConfirm={onAnswer}
+        busy={busy}
+        title="Hand back?"
+        description={dirty ? 'Your changes are saved first. It stays pending.' : 'It stays pending.'}
+        fieldLabel="Reply (optional)"
+        placeholder="e.g. Coffee with a friend"
+        confirmLabel="Hand back"
+      />
       <UnsavedChangesGuard dirty={dirty} writing={busy} allowLeaving={allowLeaving} />
       <RejectDialog
         open={rejecting}

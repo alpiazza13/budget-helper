@@ -93,6 +93,8 @@ describe('termGroupsFromEnv', () => {
         SELF_EMAILS: 'you@example.com',
         GMAIL_ACCOUNT: 'budget-inbox@example.com',
         CARD_ROUTES: '{"wellsfargo:1111":{"tab":"spending","method":"Autograph Card"},"bofa:*":{}}',
+        // The default label is in the code and docs, so setting it explicitly must not block them.
+        PARTNER_REVIEW_LABEL: 'Ask Partner',
       }),
     );
     expect(result.ruleCount).toBe(0);

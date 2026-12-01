@@ -6,6 +6,7 @@
  */
 import {
   CandidatesResponse,
+  DEFAULT_PARTNER_REVIEW_LABEL,
   EmailDetail,
   EmailPage,
   ParsingRules,
@@ -52,6 +53,8 @@ export const keys = {
   me: ['me'] as const,
   lists: ['suggestions'] as const,
   list: (status: SuggestionStatus) => ['suggestions', status] as const,
+  /** Under `lists`, so approve/reject remove a card from it too and every write re-reads it. */
+  askPartnerList: ['suggestions', 'pending', 'askPartner'] as const,
   detail: (id: string) => ['suggestion', id] as const,
   candidates: (id: string) => ['candidates', id] as const,
   tabs: ['meta', 'tabs'] as const,
@@ -119,6 +122,30 @@ export function useSuggestionList(status: SuggestionStatus, opts: { refetchInter
   });
 }
 
+/** Pending suggestions flagged "Ask partner" (item 4 before Stage 8), newest first. */
+export function useAskPartnerList(opts: { refetchInterval?: number } = {}) {
+  return useInfiniteQuery({
+    queryKey: keys.askPartnerList,
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) =>
+      unwrap(
+        await api.GET('/api/suggestions', {
+          params: {
+            query: {
+              status: 'pending',
+              askPartner: 'true',
+              limit: PAGE_SIZE,
+              ...(pageParam === undefined ? {} : { cursor: pageParam }),
+            },
+          },
+        }),
+        SuggestionPage,
+      ),
+    getNextPageParam: (last) => last.cursor,
+    ...(opts.refetchInterval === undefined ? {} : { refetchInterval: opts.refetchInterval }),
+  });
+}
+
 export function useSuggestion(id: string | undefined) {
   // While a write to this suggestion runs, don't refetch it (e.g. on window focus): a newer version arriving
   // mid-approve would remount the editor under the user (the write's own result updates the cache).
@@ -178,6 +205,11 @@ export function useResolveAction() {
 /** `GMAIL_ACCOUNT` (from the sync status), for "Open in Gmail" links; `undefined` while loading. */
 export function useGmailAccount() {
   return useSyncStatusConfig()?.gmailAccount;
+}
+
+/** `PARTNER_REVIEW_LABEL` (from the sync status): the "Ask partner" flag's label; the default while loading. */
+export function usePartnerReviewLabel(): string {
+  return useSyncStatusConfig()?.partnerReviewLabel ?? DEFAULT_PARTNER_REVIEW_LABEL;
 }
 
 /**
@@ -478,6 +510,83 @@ export function usePickRow(id: string) {
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: keys.detail(id) });
+    },
+  });
+}
+
+/** Flag a pending suggestion "Ask partner", with an optional question (item 4 before Stage 8). */
+export function useAskPartner(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: writeKey(id),
+    mutationFn: async ({ version, question }: { version: number; question?: string }) =>
+      unwrap(
+        await api.POST('/api/suggestions/{id}/ask-partner', {
+          params: { path: { id } },
+          body: { version, ...(question === undefined || question.trim() === '' ? {} : { question: question.trim() }) },
+        }),
+        Suggestion,
+      ),
+    onMutate: async () => {
+      await qc.cancelQueries({ queryKey: keys.detail(id) });
+    },
+    onError: toastError,
+    onSuccess: (s) => {
+      storeSuggestion(qc, s);
+      toast.success('Flagged.');
+    },
+    onSettled: () => {
+      refreshAfterWrite(qc, id);
+    },
+  });
+}
+
+export interface AnswerPartnerVars {
+  version: number;
+  /** Edited operations to save first (PATCH), when the form has unsaved changes. */
+  operations?: Operation[];
+  note?: string;
+}
+
+/**
+ * Hand a flagged suggestion back: saves the form's edits first when there are any (PATCH, then the hand-back with the
+ * saved version), so "Done" never loses what the partner filled in. One write as far as the UI is concerned.
+ */
+export function useAnswerPartner(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: writeKey(id),
+    mutationFn: async ({ version, operations, note }: AnswerPartnerVars) => {
+      let at = version;
+      if (operations !== undefined) {
+        const saved = unwrap(
+          await api.PATCH('/api/suggestions/{id}', {
+            params: { path: { id } },
+            body: { version, operations: operations.map(toWire) },
+          }),
+          Suggestion,
+        );
+        // Not stored in the cache yet: that would remount the editor mid-write. onSettled re-reads it either way.
+        at = saved.version;
+      }
+      return unwrap(
+        await api.POST('/api/suggestions/{id}/answer-partner', {
+          params: { path: { id } },
+          body: { version: at, ...(note === undefined || note.trim() === '' ? {} : { note: note.trim() }) },
+        }),
+        Suggestion,
+      );
+    },
+    onMutate: async () => {
+      await qc.cancelQueries({ queryKey: keys.detail(id) });
+    },
+    onError: toastError,
+    onSuccess: (s) => {
+      storeSuggestion(qc, s);
+      toast.success('Handed back.');
+    },
+    onSettled: () => {
+      refreshAfterWrite(qc, id);
     },
   });
 }

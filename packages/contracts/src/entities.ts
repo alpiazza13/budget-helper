@@ -125,9 +125,19 @@ export type SourceEmail = z.infer<typeof SourceEmail>;
 
 /**
  * `create`: a user made the suggestion from an email ("Add to budget", item 5 before Stage 8). Additive value, no
- * schema-version bump (ADR-0025).
+ * schema-version bump (ADR-0025). `ask_partner` / `answer_partner`: a suggestion flagged for the partner and handed
+ * back ("Ask partner", item 4); the question or reply is the `note`. Additive values, no bump (ADR-0026).
  */
-export const InteractionAction = z.enum(['edit', 'approve', 'reject', 'retry', 'dismiss', 'create']);
+export const InteractionAction = z.enum([
+  'edit',
+  'approve',
+  'reject',
+  'retry',
+  'dismiss',
+  'create',
+  'ask_partner',
+  'answer_partner',
+]);
 export type InteractionAction = z.infer<typeof InteractionAction>;
 
 /** Audit record of one user action on a suggestion (DESIGN §5, F8). `before`/`after` are suggestion snapshots. */
