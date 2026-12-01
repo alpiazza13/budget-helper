@@ -25,6 +25,7 @@ export const TABS = {
       dateFormat: 'M/D/YYYY',
       categories: ['Groceries', 'Dining', 'Transit'],
       methods: ['Card A', 'Card B', 'Venmo'],
+      locations: [],
     },
     {
       tabKey: 'partner_spending',
@@ -32,6 +33,7 @@ export const TABS = {
       dateFormat: 'M/D/YYYY',
       categories: ['Groceries', 'Dining'],
       methods: ['Card C', 'Venmo'],
+      locations: [],
     },
     {
       tabKey: 'calcio',
@@ -39,6 +41,7 @@ export const TABS = {
       dateFormat: 'M/D/YY',
       categories: [],
       methods: [],
+      locations: ['Field B', 'Field A'],
     },
   ],
 };

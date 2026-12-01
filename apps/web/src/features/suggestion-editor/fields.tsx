@@ -1,5 +1,5 @@
-// Labelled form fields for the editor: text inputs and strict pick-from-a-list selects.
-import { useId, type ReactNode } from 'react';
+// Labelled form fields for the editor: text inputs and pick-from-a-list selects (strict unless `allowNew`).
+import { useId, useState, type ReactNode } from 'react';
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../components/ui/select';
@@ -64,13 +64,22 @@ export function TextField({
   );
 }
 
-/** A strict pick: only `options` can be chosen. A current value not among them shows as unpicked. */
+/** The "+ New…" item's value: never a real option (a control character can't come from the sheet's trimmed text). */
+const NEW_VALUE = '\u0000new';
+
+/**
+ * A pick from a list. By default strict: only `options` can be chosen, and a current value not among them shows as
+ * unpicked. With `allowNew` (calcio's Location only, Stage 5c: that column isn't a dropdown in the sheet) the list
+ * ends with "+ <allowNew>", which turns the field into a text box with a "Back to list" link, and a current value not
+ * in the list (a new venue, or the AI's guess) shows as itself, marked "new".
+ */
 export function PickField({
   value,
   options,
   onChange,
   placeholder = 'Pick one',
   labels,
+  allowNew,
   ...props
 }: FieldProps & {
   value: string;
@@ -79,11 +88,56 @@ export function PickField({
   placeholder?: string;
   /** Display text per option, when it differs from the value (e.g. tab keys → "Partner spending"). */
   labels?: Partial<Record<string, string>>;
+  /** Allow typing a value not in the list; the text of the item that does it, e.g. "New location…". */
+  allowNew?: string;
 }) {
   const id = useId();
+  const [typing, setTyping] = useState(false);
+  const isNew = allowNew !== undefined && value.trim() !== '' && !options.includes(value);
+  const shown = isNew ? [...options, value] : options;
+  if (allowNew !== undefined && typing) {
+    return (
+      <FieldShell id={id} {...props}>
+        <div className="flex items-center gap-2">
+          <Input
+            id={id}
+            value={value}
+            autoFocus
+            disabled={props.disabled}
+            aria-invalid={props.error ? true : undefined}
+            aria-describedby={props.error ? `${id}-error` : undefined}
+            onChange={(e) => {
+              onChange(e.target.value);
+            }}
+          />
+          <button
+            type="button"
+            className="text-primary shrink-0 text-xs underline-offset-2 hover:underline"
+            disabled={props.disabled}
+            onClick={() => {
+              setTyping(false);
+            }}
+          >
+            Back to list
+          </button>
+        </div>
+      </FieldShell>
+    );
+  }
   return (
     <FieldShell id={id} {...props}>
-      <Select value={options.includes(value) ? value : ''} onValueChange={onChange} disabled={props.disabled ?? false}>
+      <Select
+        value={shown.includes(value) ? value : ''}
+        onValueChange={(v) => {
+          if (v === NEW_VALUE) {
+            setTyping(true);
+            onChange('');
+          } else {
+            onChange(v);
+          }
+        }}
+        disabled={props.disabled ?? false}
+      >
         <SelectTrigger
           id={id}
           aria-invalid={props.error ? true : undefined}
@@ -92,11 +146,17 @@ export function PickField({
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
         <SelectContent>
-          {options.map((o) => (
+          {shown.map((o) => (
             <SelectItem key={o} value={o}>
               {labels?.[o] ?? o}
+              {isNew && o === value ? <span className="text-muted-foreground ml-1 text-xs">(new)</span> : null}
             </SelectItem>
           ))}
+          {allowNew === undefined ? null : (
+            <SelectItem value={NEW_VALUE} className="border-t">
+              + {allowNew}
+            </SelectItem>
+          )}
         </SelectContent>
       </Select>
     </FieldShell>
