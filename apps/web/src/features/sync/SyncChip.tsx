@@ -74,7 +74,9 @@ export function SyncChip() {
       s.lastAiIssue !== undefined ||
       !s.lastSuccessAt ||
       now - Date.parse(s.lastSuccessAt) > STALE_MS;
-    const ai = s.lastAiIssue === undefined ? undefined : aiIssueSentence(s.lastAiIssue);
+    // With when it happened: the issue stays until a run makes AI calls, which may be a while after it (review nit).
+    const ai =
+      s.lastAiIssue === undefined ? undefined : `${aiIssueSentence(s.lastAiIssue)} (${timeAgo(s.lastAiIssue.at, now)})`;
     title = [s.lastError, ai].filter((t) => t !== undefined).join('\n') || undefined;
   }
   const aiSuffix = aiChipSuffix(s?.initialized === true ? s.lastAiIssue : undefined);

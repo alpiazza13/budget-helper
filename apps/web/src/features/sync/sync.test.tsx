@@ -77,6 +77,7 @@ describe('sync chip', () => {
         expect(chip).toHaveTextContent(`Synced 12 min ago · 0 pending · ${suffix}`);
       });
       expect(chip.getAttribute('title')).toMatch(sentence);
+      expect(chip.getAttribute('title')).toMatch(/\(12 min ago\)$/);
       expect(chip.className).toMatch(/warning/);
       if (banner) {
         expect(await screen.findByRole('alert', { name: 'AI unavailable' })).toHaveTextContent(sentence);
