@@ -40,5 +40,5 @@ Create them with `scripts/ssm-put.ts` (reads from a local file you then delete).
 - GitHub Actions `deploy.yml`: on tag `v*` or manual dispatch, assume an AWS role via GitHub OIDC (no stored AWS keys), run `cdk deploy --all --require-approval never` behind a GitHub Environment with required reviewer.
 
 ## Rollback
-- Lambda code: redeploy the previous tag.
+- Lambda code: redeploy the previous tag. Record schemas are strict, so code older than an additive field can't read items written with it (ADR-0015): e.g. rolling back past item 7 before Stage 8 (`feature-ai-health`) means first removing `lastAiIssue` from the Meta `sync#gmail` item (or sync stops on a validation error) and `noSuggestion` from the SourceEmails written since (or those emails fail to load).
 - Data: DynamoDB point-in-time recovery is **off** by default (it costs money); enable it if the data ever matters beyond the sheet (the sheet is the system of record for budget rows).
