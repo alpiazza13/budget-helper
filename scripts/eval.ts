@@ -14,6 +14,7 @@ import { parseArgs } from 'node:util';
 import { PROMPT_VERSIONS } from '@budget-helper/adapters';
 import {
   AI_CALCIO_VENUES,
+  loadCalcioLocations,
   readTabLists,
   type LogFields,
   type Logger,
@@ -26,8 +27,6 @@ import {
   fallbackDraft,
   fallbackRequest,
   isAccountSecurityMail,
-  localDateOf,
-  recentLocations,
   unwrapForwarded,
 } from '@budget-helper/domain';
 import { REPO_ROOT } from './lib/env-file.js';
@@ -130,12 +129,17 @@ async function context(): Promise<SuggestionContext> {
 
 /** The calcio tab's past-year venues, most recently used first (as sync gives the AI). */
 async function calcioVenues(): Promise<string[]> {
-  const sheets = createSheets(env);
-  const next = await sheets.findNextEmptyRow('calcio');
-  const fromRow = Math.max(2, next - LOOKBACK);
-  const rows = next - 1 >= fromRow ? await sheets.readRows('calcio', { fromRow, toRow: next - 1 }) : [];
-  const valid = rows.flatMap((r) => (r.result.ok ? [r.result.row] : []));
-  return recentLocations(valid, localDateOf(new Date())).slice(0, AI_CALCIO_VENUES);
+  const venues = await loadCalcioLocations(
+    {
+      // No cache: read the sheet fresh, write nothing.
+      meta: { getVocab: () => Promise.resolve(undefined), putVocab: () => Promise.resolve() },
+      sheets: createSheets(env),
+      clock: { now: () => new Date() },
+      logger,
+    },
+    { logPrefix: 'eval', describe: (e) => (e instanceof Error ? e.name : 'error') },
+  );
+  return venues.slice(0, AI_CALCIO_VENUES);
 }
 
 async function published(): Promise<Suggestion[]> {
