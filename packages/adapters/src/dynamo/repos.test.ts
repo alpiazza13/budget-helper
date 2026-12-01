@@ -217,6 +217,15 @@ describe.skipIf(!available)('DynamoDB repositories (DynamoDB Local)', () => {
       const p2 = await repos.suggestions.listByStatus('pending', { limit: 2, cursor: p1.cursor }, { askPartner: true });
       expect(p2.items.map((s) => s.id)).toEqual([olderFlagged.id]);
       expect(p2.cursor).toBeUndefined();
+      // One at a time: each page's cursor is the last kept match, so nothing is skipped.
+      const walked: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const p = await repos.suggestions.listByStatus('pending', { limit: 1, cursor }, { askPartner: true });
+        walked.push(...p.items.map((s) => s.id));
+        cursor = p.cursor;
+      } while (cursor !== undefined);
+      expect(walked).toEqual([nov.id, newerFlagged.id, olderFlagged.id]);
       // Unfiltered listing unchanged.
       expect((await repos.suggestions.listByStatus('pending', { limit: 100 })).items.length).toBeGreaterThanOrEqual(63);
     });

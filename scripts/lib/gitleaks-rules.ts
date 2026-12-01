@@ -112,7 +112,8 @@ export function termGroupsFromEnv(env: Readonly<Record<string, string | undefine
     },
     { id: 'private-self-name', description: 'Owner name', kind: 'name', terms: splitList(env.SELF_NAMES) },
     {
-      // The whole label as typed (it may hold a nickname missing from PARTNER_NAMES). The default is a placeholder.
+      // The whole label as typed, matched only as a whole: a nickname in it that isn't in PARTNER_NAMES is caught on
+      // its own only if it is also listed there or in PRIVATE_TERMS (LOCAL_DEV). The default is a placeholder.
       id: 'private-partner-review-label',
       description: 'PARTNER_REVIEW_LABEL (use the default "Ask partner" in code and docs)',
       kind: 'literal',

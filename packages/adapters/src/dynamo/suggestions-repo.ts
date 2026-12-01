@@ -65,14 +65,8 @@ export class DynamoSuggestionsRepo implements SuggestionsRepo {
       page.cursor,
       ByStatusCursor.refine((c) => c.status === status),
     );
-    const askPartner = filter.askPartner === true;
-    // DynamoDB applies `Limit` before the filter, so a filtered listing repeats the query (each asking for only what's
-    // still missing) until the page is full, the index ends, or ASK_PARTNER_SCAN_LIMIT items were read ("Ask
-    // partner", item 4 before Stage 8: the pending list is small, so in practice the page is exact).
-    const items: Suggestion[] = [];
-    let scanned = 0;
-    do {
-      const out = await this.ctx.doc.send(
+    const query = (Limit: number, ExclusiveStartKey: Item | undefined, FilterExpression?: string) =>
+      this.ctx.doc.send(
         new QueryCommand({
           TableName: this.table,
           IndexName: 'byStatus',
@@ -80,15 +74,35 @@ export class DynamoSuggestionsRepo implements SuggestionsRepo {
           ExpressionAttributeNames: { '#s': 'status' },
           ExpressionAttributeValues: { ':s': SuggestionStatus.parse(status) },
           ScanIndexForward: false,
-          Limit: limit - items.length,
-          ExclusiveStartKey: startKey,
-          ...(askPartner && { FilterExpression: 'attribute_exists(askPartner)' }),
+          Limit,
+          ExclusiveStartKey,
+          ...(FilterExpression === undefined ? {} : { FilterExpression }),
         }),
       );
-      items.push(...(out.Items ?? []).map(from));
+    if (filter.askPartner !== true) {
+      const out = await query(limit, startKey);
+      const cursor = encodeCursor(out.LastEvaluatedKey);
+      return { items: (out.Items ?? []).map(from), ...(cursor !== undefined && { cursor }) };
+    }
+    // "Ask partner" (item 4 before Stage 8). DynamoDB applies `Limit` before the filter, so each query reads up to
+    // what's left of ASK_PARTNER_SCAN_LIMIT and the first `limit` matches are kept; the cursor is then the last kept
+    // item's index key, so no match is skipped. Usually one query; more only past DynamoDB's 1 MB page.
+    const items: Suggestion[] = [];
+    let scanned = 0;
+    while (items.length < limit && scanned < ASK_PARTNER_SCAN_LIMIT) {
+      const out = await query(ASK_PARTNER_SCAN_LIMIT - scanned, startKey, 'attribute_exists(askPartner)');
       scanned += out.ScannedCount ?? 0;
+      const matches = (out.Items ?? []).map(from);
+      const room = limit - items.length;
+      items.push(...matches.slice(0, room));
+      if (matches.length > room) {
+        const last = items[items.length - 1];
+        startKey = last && { id: last.id, status: last.status, createdAt: last.createdAt };
+        break;
+      }
       startKey = out.LastEvaluatedKey;
-    } while (askPartner && startKey !== undefined && items.length < limit && scanned < ASK_PARTNER_SCAN_LIMIT);
+      if (startKey === undefined) break;
+    }
     const cursor = encodeCursor(startKey);
     return { items, ...(cursor !== undefined && { cursor }) };
   }
