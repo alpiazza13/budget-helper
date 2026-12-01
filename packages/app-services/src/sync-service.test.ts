@@ -6,6 +6,7 @@ import {
   AI_CAP_WARNING,
   GIVE_UP_AFTER_MS,
   MAX_MESSAGE_RUNS,
+  REIMBURSEMENT_SCAN_LIMIT,
   SHEET_LOOKBACK_ROWS,
   SYNC_LOCK,
   SYNC_LOCK_TTL_MS,
@@ -794,6 +795,17 @@ describe('SyncService.run', () => {
       expect(all()[0]?.operations[0]).toMatchObject({ row: { location: 'Field M' } });
     });
 
+    it('a failed memory read after the AI call: the tab’s venue, no retry, one AI call', async () => {
+      sheets.rows.set('calcio', [{ date: '2026-11-12', priceCents: 0, location: 'Field B', notes: 'elders' }]);
+      memory.latest = () => Promise.reject(new Error('dynamo down'));
+      suggester.calcioAnswer = answer;
+      listing([log()]);
+      const summary = await service().run();
+      expect(all()[0]?.operations[0]).toMatchObject({ row: { location: 'Field B' } });
+      expect(summary).toMatchObject({ aiCalls: 1, cursorAdvanced: true, suggestionsCreated: 1 });
+      expect(suggester.calcioCalls).toHaveLength(1);
+    });
+
     it('no venue known: the guess, flagged', async () => {
       suggester.calcioAnswer = { ...answer, venueGuess: 'Field Z' };
       listing([log()]);
@@ -859,6 +871,64 @@ describe('SyncService.run', () => {
           .find((s) => s.sourceMessageIds[0] === 'm1')
           ?.warnings.map((w) => w.code),
       ).toEqual(['possible_duplicate']);
+    });
+
+    it('pages the published listing and stops at 60 days; a failed listing only leaves that evidence out', async () => {
+      sheets.rows.set('spending', [{ date: '2026-11-20', priceCents: 3644 }]);
+      const recent = publishedReimbursement('2026-11-21', 3645);
+      const old = { ...publishedReimbursement('2026-08-01', 3645), id: '01JF0000000000000000000098' };
+      await suggestions.create(recent);
+      await suggestions.create(old);
+      const pages: (string | undefined)[] = [];
+      suggestions.listByStatus = (status, page) => {
+        pages.push(page?.cursor);
+        if (status !== 'published') return Promise.resolve({ items: [] });
+        // One per page, newest first, like the real index's pages.
+        return Promise.resolve(
+          page?.cursor === undefined ? { items: [recent], cursor: 'p2' } : { items: [old], cursor: 'p3' },
+        );
+      };
+      listing([wf('m1', '$72.89')]);
+      await service().run();
+      expect(
+        all()
+          .find((s) => s.sourceMessageIds[0] === 'm1')
+          ?.warnings.map((w) => w.code),
+      ).toEqual(['possible_duplicate']);
+      // Stopped at the old one: page p3 was never asked for.
+      expect(pages).not.toContain('p3');
+
+      suggestions.listByStatus = (status) =>
+        status === 'published' ? Promise.reject(new Error('down')) : Promise.resolve({ items: [] });
+      listing([wf('m2', '$72.89')]);
+      const summary = await service().run();
+      expect(summary).toMatchObject({ suggestionsCreated: 1 });
+      expect(logger.lines.some((l) => l.event === 'sync.duplicate_check.reimbursements_unavailable')).toBe(true);
+    });
+
+    it('stops after REIMBURSEMENT_SCAN_LIMIT suggestions', async () => {
+      let served = 0;
+      suggestions.listByStatus = (status, page) => {
+        if (status !== 'published') return Promise.resolve({ items: [] });
+        const items = Array.from({ length: 100 }, (_, i) => ({
+          ...publishedReimbursement('2026-11-21', 100),
+          id: `01JF00000000000000000${String(served + i).padStart(5, '0')}`,
+        }));
+        served += items.length;
+        return Promise.resolve({ items, cursor: `c${page?.cursor ?? ''}x` });
+      };
+      listing([wf('m1', '$72.89')]);
+      await service().run();
+      expect(served).toBeLessThanOrEqual(REIMBURSEMENT_SCAN_LIMIT + 100);
+    });
+
+    it('one warning when the exact check already flagged the same append (a pending suggestion)', async () => {
+      sheets.rows.set('spending', [{ date: '2026-11-20', priceCents: 3644 }]);
+      sheets.rows.set('partner_spending', [{ date: '2026-11-20', priceCents: 3645, method: 'Venmo' }]);
+      listing([wf('m1', '$72.89'), wf('m2', '$72.89')]);
+      await service().run();
+      const second = all().find((s) => s.sourceMessageIds[0] === 'm2');
+      expect(second?.warnings.filter((w) => w.code === 'possible_duplicate')).toHaveLength(1);
     });
 
     it('not without a known reimbursement, nor for an old published one', async () => {
