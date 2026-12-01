@@ -129,15 +129,15 @@ const fields = {
   BLOB_S3_BUCKET: nonEmpty.optional(),
 
   // AI
-  /** `bedrock` = AI on; `off` = AI off (production without Bedrock); `fake` = the same placeholders, for dev/tests. */
-  SUGGESTER: z.enum(['bedrock', 'off', 'fake']),
-  BEDROCK_REGION: z
-    .string()
-    .regex(/^[a-z]{2}(-[a-z]+)+-\d$/, 'must be an AWS region')
-    .optional(),
-  BEDROCK_MODEL_ID: nonEmpty.optional(),
-  /** AWS profile for Bedrock calls only (a role the budget kill switch can deny; SETUP §4). Defaults to AWS_PROFILE. */
-  BEDROCK_AWS_PROFILE: nonEmpty.optional(),
+  /**
+   * `anthropic` = AI on (Claude through Anthropic's API, ADR-0027); `off` = AI off (production without AI); `fake` =
+   * the same placeholders, for dev/tests. The former `bedrock` is refused like any unknown value.
+   */
+  SUGGESTER: z.enum(['anthropic', 'off', 'fake']),
+  /** The API key of the `budget-helper` workspace (SETUP §4). Secret. */
+  ANTHROPIC_API_KEY: nonEmpty.optional(),
+  /** e.g. `claude-haiku-5-5`. */
+  ANTHROPIC_MODEL_ID: nonEmpty.optional(),
 
   // Sync now
   /** The sync Lambda that "Sync now" invokes (AWS, Stage 9a). Unset locally: the API runs sync in-process. */
@@ -171,6 +171,7 @@ export const SECRET_KEYS = [
   'GMAIL_REFRESH_TOKEN',
   'LOGIN_OAUTH_CLIENT_SECRET',
   'SESSION_JWT_SECRET',
+  'ANTHROPIC_API_KEY',
 ] as const satisfies readonly ConfigKey[];
 
 /**
@@ -200,8 +201,8 @@ export const ENV_KEY_PATTERN = /^[A-Z][A-Z0-9_]*$/;
 const conditional: readonly { key: ConfigKey; when: (c: Record<string, unknown>) => boolean; reason: string }[] = [
   { key: 'BLOB_FS_DIR', when: (c) => c.BLOB_STORE === 'fs', reason: 'required when BLOB_STORE=fs' },
   { key: 'BLOB_S3_BUCKET', when: (c) => c.BLOB_STORE === 's3', reason: 'required when BLOB_STORE=s3' },
-  { key: 'BEDROCK_REGION', when: (c) => c.SUGGESTER === 'bedrock', reason: 'required when SUGGESTER=bedrock' },
-  { key: 'BEDROCK_MODEL_ID', when: (c) => c.SUGGESTER === 'bedrock', reason: 'required when SUGGESTER=bedrock' },
+  { key: 'ANTHROPIC_API_KEY', when: (c) => c.SUGGESTER === 'anthropic', reason: 'required when SUGGESTER=anthropic' },
+  { key: 'ANTHROPIC_MODEL_ID', when: (c) => c.SUGGESTER === 'anthropic', reason: 'required when SUGGESTER=anthropic' },
 ];
 
 export const ConfigSchema = z.object(fields).superRefine((c, ctx) => {
@@ -376,7 +377,7 @@ function loadSubset<T>(schema: z.ZodType<T>, keys: readonly ConfigKey[], env: Ra
 
 /**
  * The keys the data CLIs (`db:*`, `migrate`, `users:*`, `meta:unlock`) need. They validate only these, so they work
- * before Google login, Sheets or Bedrock are set up.
+ * before Google login, Sheets or the AI are set up.
  */
 export const DATA_CONFIG_KEYS = [
   'AWS_REGION',
@@ -429,7 +430,7 @@ export function loadSheetsConfig(env: RawEnv): SheetsConfig {
 
 /**
  * What `pnpm sync` / `sync:init` need: data, Gmail, Sheets (the duplicate check and the AI's examples read the tabs),
- * identity and routing, and the suggester (`BEDROCK_*` are required only with `SUGGESTER=bedrock`). Not the login keys
+ * identity and routing, and the suggester (`ANTHROPIC_*` are required only with `SUGGESTER=anthropic`). Not the login keys
  * (Stage 6a).
  */
 export const SYNC_CONFIG_KEYS = [
@@ -443,9 +444,8 @@ export const SYNC_CONFIG_KEYS = [
   'CALCIO_SUBJECT_REGEX',
   'CARD_ROUTES',
   'SUGGESTER',
-  'BEDROCK_REGION',
-  'BEDROCK_MODEL_ID',
-  'BEDROCK_AWS_PROFILE',
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_MODEL_ID',
 ] as const satisfies readonly ConfigKey[];
 export const SyncConfigSchema = subsetSchema(SYNC_CONFIG_KEYS);
 export type SyncConfig = z.infer<typeof SyncConfigSchema>;

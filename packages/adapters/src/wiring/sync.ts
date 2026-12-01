@@ -8,7 +8,7 @@
  */
 import { isAbsolute, resolve } from 'node:path';
 import { SyncService, type Clock, type Logger, type SuggesterPort } from '@budget-helper/app-services';
-import { BedrockSuggester, createBedrockClient } from '../bedrock/bedrock-suggester.js';
+import { ClaudeSuggester, createAnthropicClient } from '../claude/claude-suggester.js';
 import type { DataConfig, SheetsConfig, SyncConfig } from '../config.js';
 import { createGmailAdapter, type GmailAdapter } from '../google/gmail-adapter.js';
 import { readServiceAccountKeyFile } from '../google/service-account.js';
@@ -20,14 +20,9 @@ import { FakeSuggester } from '../suggester/fake-suggester.js';
 
 const under = (base: string, p: string) => (isAbsolute(p) ? p : resolve(base, p));
 
-/** The AWS profile Bedrock calls are signed with: BEDROCK_AWS_PROFILE, else AWS_PROFILE, else the default chain. */
-export const bedrockProfileOf = (config: Pick<SyncConfig, 'BEDROCK_AWS_PROFILE' | 'AWS_PROFILE'>) =>
-  config.BEDROCK_AWS_PROFILE ?? config.AWS_PROFILE;
-
 /**
- * The suggester from config: `off` / `fake` (no AI, no network; recorded as that model ID), or Claude on Bedrock
- * signed with `BEDROCK_AWS_PROFILE` (the kill-switch role, SETUP §4) or else `AWS_PROFILE`. SSO: run
- * `aws sso login --profile <name>` when the session has expired.
+ * The suggester from config: `off` / `fake` (no AI, no network; recorded as that model ID), or Claude through
+ * Anthropic's API with `ANTHROPIC_API_KEY` (the `budget-helper` workspace, SETUP §4).
  */
 export function createSuggester(
   config: SyncConfig,
@@ -35,16 +30,12 @@ export function createSuggester(
   kind: SyncConfig['SUGGESTER'] = config.SUGGESTER,
 ): SuggesterPort {
   if (kind === 'fake' || kind === 'off') return new FakeSuggester(kind);
-  if (config.BEDROCK_REGION === undefined || config.BEDROCK_MODEL_ID === undefined) {
-    // loadSyncConfig already requires both with SUGGESTER=bedrock; `pnpm eval` asks for Bedrock regardless.
-    throw new Error('BEDROCK_REGION and BEDROCK_MODEL_ID must be set in the env file to use Bedrock');
+  if (config.ANTHROPIC_API_KEY === undefined || config.ANTHROPIC_MODEL_ID === undefined) {
+    // loadSyncConfig already requires both with SUGGESTER=anthropic; `pnpm eval` asks for the AI regardless.
+    throw new Error('ANTHROPIC_API_KEY and ANTHROPIC_MODEL_ID must be set in the env file to use the AI');
   }
-  const profile = bedrockProfileOf(config);
-  const client = createBedrockClient({
-    region: config.BEDROCK_REGION,
-    ...(profile === undefined ? {} : { profile }),
-  });
-  return new BedrockSuggester({ client, modelId: config.BEDROCK_MODEL_ID, logger });
+  const client = createAnthropicClient({ apiKey: config.ANTHROPIC_API_KEY });
+  return new ClaudeSuggester({ client, modelId: config.ANTHROPIC_MODEL_ID, logger });
 }
 
 /** A Sheets adapter with the key file resolved against `baseDir`. One per run or request (header cache). */

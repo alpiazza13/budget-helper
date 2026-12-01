@@ -1,14 +1,13 @@
 /**
- * `SUGGESTER=bedrock` (Stage 5b, ADR-0019): Claude on Amazon Bedrock through Anthropic's Bedrock SDK (the Messages
- * API in the AWS account, signed with the AWS profile; no API key). Structured outputs (`output_config.format`)
- * shape the answer, and the contracts' zod schemas validate it.
+ * `SUGGESTER=anthropic` (Stage 5b, ADR-0027): Claude through Anthropic's API (the Messages API, authenticated with
+ * `ANTHROPIC_API_KEY`), processed in the US only (`inference_geo: 'us'`). Structured outputs
+ * (`output_config.format`) shape the answer, and the contracts' zod schemas validate it.
  *
  * One retry per call, for anything a retry can fix (throttling, 5xx, timeouts, an answer that fails validation);
- * then it throws `BedrockSuggesterError`, and the sync service uses placeholders + `needs_review` (enrichment) or
+ * then it throws `ClaudeSuggesterError`, and the sync service uses placeholders + `needs_review` (enrichment) or
  * leaves the email in "Needs attention" (fallback). Prompts and completions are never logged, only token counts,
  * stop reasons and error codes (CLAUDE.md rule 8).
  */
-import { AnthropicBedrockMantle } from '@anthropic-ai/bedrock-sdk';
 import Anthropic from '@anthropic-ai/sdk';
 import type { Logger, SuggesterPort, SuggestionContext } from '@budget-helper/app-services';
 import { FallbackExtraction, LocalDate, PurchaseEnrichment, type CalcioExtraction } from '@budget-helper/contracts';
@@ -22,32 +21,36 @@ export interface MessagesClient {
   messages: { create(params: Anthropic.MessageCreateParamsNonStreaming): Promise<Anthropic.Message> };
 }
 
-export const BEDROCK_TIMEOUT_MS = 30_000;
-export const BEDROCK_RETRY_DELAY_MS = 1_000;
+export const CLAUDE_TIMEOUT_MS = 30_000;
+export const CLAUDE_RETRY_DELAY_MS = 1_000;
 /** Room for adaptive thinking plus a small JSON answer. */
 const MAX_TOKENS = 4_096;
 /** These are short, routine judgments (DESIGN §12: Haiku-class). */
 const EFFORT = 'low' as const;
+/** Email text is processed in the US only (owner decision D4; billed at 1.1x). */
+export const INFERENCE_GEO = 'us';
 /** The prompt versions in use, for eval reports. */
 export const PROMPT_VERSIONS = [ENRICH_PURCHASE_V1.id, FALLBACK_EXTRACT_V1.id] as const;
 
 /** A value-free failure: `code` is e.g. `invalid_output`, `refusal`, `http_429`, `timeout`. */
-export class BedrockSuggesterError extends Error {
-  override readonly name = 'BedrockSuggesterError';
+export class ClaudeSuggesterError extends Error {
+  override readonly name = 'ClaudeSuggesterError';
   constructor(
     readonly code: string,
     readonly retryable: boolean,
   ) {
-    super(`bedrock call failed: ${code}`);
+    super(`claude call failed: ${code}`);
   }
 }
 
-/** The Mantle client for `region`, signed with the named AWS profile (SSO or keys); no SDK retries (we retry once). */
-export function createBedrockClient(opts: { region: string; profile?: string; fetch?: typeof fetch }): MessagesClient {
-  const client = new AnthropicBedrockMantle({
-    awsRegion: opts.region,
-    ...(opts.profile === undefined ? {} : { awsProfile: opts.profile }),
-    timeout: BEDROCK_TIMEOUT_MS,
+/**
+ * The Anthropic API client with the key passed explicitly, so the SDK never falls back to another credential on the
+ * machine (an `ANTHROPIC_API_KEY` in the shell, or a CLI login profile). No SDK retries: we retry once ourselves.
+ */
+export function createAnthropicClient(opts: { apiKey: string; fetch?: typeof fetch }): MessagesClient {
+  const client = new Anthropic({
+    apiKey: opts.apiKey,
+    timeout: CLAUDE_TIMEOUT_MS,
     maxRetries: 0,
     ...(opts.fetch === undefined ? {} : { fetch: opts.fetch }),
   });
@@ -55,24 +58,25 @@ export function createBedrockClient(opts: { region: string; profile?: string; fe
 }
 
 /** Map anything thrown by the SDK (or our parsing) to a value-free error. Never keeps the message: it may echo input. */
-function classify(e: unknown): BedrockSuggesterError {
-  if (e instanceof BedrockSuggesterError) return e;
-  if (e instanceof Anthropic.APIConnectionTimeoutError) return new BedrockSuggesterError('timeout', true);
-  if (e instanceof Anthropic.APIConnectionError) return new BedrockSuggesterError('connection', true);
+function classify(e: unknown): ClaudeSuggesterError {
+  if (e instanceof ClaudeSuggesterError) return e;
+  if (e instanceof Anthropic.APIConnectionTimeoutError) return new ClaudeSuggesterError('timeout', true);
+  if (e instanceof Anthropic.APIConnectionError) return new ClaudeSuggesterError('connection', true);
   if (e instanceof Anthropic.APIError) {
     // `instanceof` on the generic class gives `any` type parameters: narrow the status by hand.
     const raw: unknown = e.status;
     const status = typeof raw === 'number' ? raw : 0;
-    return new BedrockSuggesterError(`http_${status}`, status === 408 || status === 429 || status >= 500);
+    // 529 is the API's "overloaded": retryable like any 5xx.
+    return new ClaudeSuggesterError(`http_${status}`, status === 408 || status === 429 || status >= 500);
   }
-  return new BedrockSuggesterError('unexpected', false);
+  return new ClaudeSuggesterError('unexpected', false);
 }
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, Number.isFinite(n) ? n : 0));
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const optString = (v: unknown) => (typeof v === 'string' && v.trim() !== '' ? v : undefined);
 
-export interface BedrockSuggesterOptions {
+export interface ClaudeSuggesterOptions {
   client: MessagesClient;
   modelId: string;
   logger?: Logger;
@@ -80,12 +84,12 @@ export interface BedrockSuggesterOptions {
   retryDelayMs?: number;
 }
 
-export class BedrockSuggester implements SuggesterPort {
+export class ClaudeSuggester implements SuggesterPort {
   readonly modelId: string;
   readonly usesAi = true;
   private readonly calcio = new FakeSuggester();
 
-  constructor(private readonly opts: BedrockSuggesterOptions) {
+  constructor(private readonly opts: ClaudeSuggesterOptions) {
     this.modelId = opts.modelId;
   }
 
@@ -156,31 +160,34 @@ export class BedrockSuggester implements SuggesterPort {
           system,
           messages: [{ role: 'user', content: user }],
           output_config: { effort: EFFORT, format: { type: 'json_schema', schema: format.schema } },
+          inference_geo: INFERENCE_GEO,
         });
-        logger?.info('bedrock.call', {
+        logger?.info('ai.call', {
           op,
           attempt,
           stopReason: res.stop_reason ?? 'none',
           inputTokens: res.usage.input_tokens,
           outputTokens: res.usage.output_tokens,
+          // Where it actually ran, as the API reports it (confirms US-only on the first real call).
+          ...(typeof res.usage.inference_geo === 'string' ? { inferenceGeo: res.usage.inference_geo } : {}),
         });
-        if (res.stop_reason === 'refusal') throw new BedrockSuggesterError('refusal', false);
-        if (res.stop_reason === 'max_tokens') throw new BedrockSuggesterError('max_tokens', true);
+        if (res.stop_reason === 'refusal') throw new ClaudeSuggesterError('refusal', false);
+        if (res.stop_reason === 'max_tokens') throw new ClaudeSuggesterError('max_tokens', true);
         const text = res.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
         let json: unknown;
         try {
           json = JSON.parse(text);
         } catch {
-          throw new BedrockSuggesterError('invalid_json', true);
+          throw new ClaudeSuggesterError('invalid_json', true);
         }
         const value = format.parse(json);
-        if (value === undefined) throw new BedrockSuggesterError('invalid_output', true);
+        if (value === undefined) throw new ClaudeSuggesterError('invalid_output', true);
         return value;
       } catch (e) {
         const err = classify(e);
         if (!err.retryable || attempt >= 2) throw err;
-        logger?.warn('bedrock.retry', { op, code: err.code });
-        await new Promise((r) => setTimeout(r, this.opts.retryDelayMs ?? BEDROCK_RETRY_DELAY_MS));
+        logger?.warn('ai.retry', { op, code: err.code });
+        await new Promise((r) => setTimeout(r, this.opts.retryDelayMs ?? CLAUDE_RETRY_DELAY_MS));
       }
     }
   }

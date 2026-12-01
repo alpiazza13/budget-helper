@@ -6,7 +6,7 @@
  * and the next one still happens.
  *
  * Needs a starting cursor first: `pnpm sync:init --from-now` or `--since YYYY-MM-DD`. `SUGGESTER=fake` works offline;
- * `SUGGESTER=bedrock` calls Claude on Bedrock with `AWS_PROFILE` (`--verbose` also prints token counts per call).
+ * `SUGGESTER=anthropic` calls Claude through Anthropic's API (`--verbose` also prints token counts per call).
  * Nothing is done in Gmail while `GMAIL_RESOLVE_ACTION=none` (it prints `sync.would_resolve messageId=…`).
  */
 import { parseArgs } from 'node:util';

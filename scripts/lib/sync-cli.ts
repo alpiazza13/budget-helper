@@ -115,7 +115,7 @@ export function formatSummary(s: SyncSummary): string[] {
   }
   if (s.aiFailures > 0) {
     lines.push(
-      `  ${s.aiFailures} AI call(s) failed: placeholders used, or the email left in Needs attention (RUNBOOK: Bedrock)`,
+      `  ${s.aiFailures} AI call(s) failed: placeholders used, or the email left in Needs attention (RUNBOOK: AI call(s) failed)`,
     );
   }
   if (s.resolved > 0) lines.push(`  resolved ${s.resolved} linked copy(ies) in Gmail`);

@@ -24,6 +24,6 @@ export * from './google/service-account.js';
 export * from './google/gmail-adapter.js';
 export * from './google/sheets-adapter.js';
 export * from './suggester/fake-suggester.js';
-export * from './bedrock/bedrock-suggester.js';
+export * from './claude/claude-suggester.js';
 export * from './wiring/sync.js';
 export * from './wiring/sync-trigger.js';
