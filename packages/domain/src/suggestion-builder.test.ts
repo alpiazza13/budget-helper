@@ -7,8 +7,8 @@ import {
 } from '@budget-helper/contracts';
 import { describe, expect, it } from 'vitest';
 import { buildParserRegistry, parseMessage } from './parsers/registry.js';
+import { UNKNOWN_VENUE } from './calcio.js';
 import {
-  UNKNOWN_VENUE,
   VENMO_METHOD,
   buildDraft,
   enrichmentRequest,
@@ -40,7 +40,7 @@ const calcio: CalcioExtraction = {
   date: '2026-11-08',
   durationMinutes: 45,
   teamOrEvent: 'elders',
-  notes: 'won 3-1',
+  leadIn: '11/8, 45 minutes,',
   confidence: 0.4,
 };
 
@@ -48,7 +48,7 @@ const calcio: CalcioExtraction = {
 function draftOf(event: ParsedEvent) {
   const req = enrichmentRequest(event, ctx);
   const answer: Enrichment | undefined =
-    req === undefined ? undefined : req.kind === 'calcio' ? { kind: 'calcio', value: calcio } : enrichment;
+    req === undefined ? undefined : req.kind === 'calcio' ? { kind: 'calcio', value: calcio, read: 'ai' } : enrichment;
   return buildDraft(event, ctx, answer);
 }
 
@@ -186,18 +186,89 @@ describe('buildDraft', () => {
     expect(req).toMatchObject({ kind: 'purchase', request: { source: 'venmo', counterparty: 'friend' } });
   });
 
-  it('calcio: price 0, the venue flagged when unknown or guessed', () => {
+  describe('calcio', () => {
     const event: ParsedEvent = {
       type: 'calcio_log',
-      text: 'x',
+      text: '11/8, 45 minutes, elders match, we won 3-1, had some guest\nplayers',
       sentAt: '2026-11-09T00:14:25.000Z',
       sentDate: '2026-11-08',
     };
-    const unknown = buildDraft(event, ctx, { kind: 'calcio', value: calcio });
-    expect(unknown.warnings[0]?.code).toBe('needs_review');
-    const guessed = buildDraft(event, ctx, { kind: 'calcio', value: { ...calcio, venueGuess: 'Park' } });
-    expect(guessed.operations[0]).toMatchObject({ row: { location: 'Park', priceCents: 0, durationMinutes: 45 } });
-    expect(guessed.warnings[0]?.code).toBe('needs_review');
+    const messages = (d: ReturnType<typeof buildDraft>) => d.warnings.map((w) => w.message);
+
+    it('a venue from memory: no warning, the notes cut from the text, the team remembered', () => {
+      const d = buildDraft(event, ctx, {
+        kind: 'calcio',
+        value: calcio,
+        read: 'ai',
+        venue: { location: 'Pier 40', date: '2026-11-01', source: 'memory' },
+      });
+      expect(d.operations[0]).toEqual({
+        type: 'append',
+        tabKey: 'calcio',
+        row: {
+          date: '2026-11-08',
+          durationMinutes: 45,
+          location: 'Pier 40',
+          priceCents: 0,
+          notes: 'elders match, we won 3-1, had some guest players',
+        },
+      });
+      expect(d.warnings).toEqual([]);
+      expect(d.calcioTeam).toBe('elders');
+    });
+
+    it('price 0, the venue flagged when unknown or guessed', () => {
+      const unknown = buildDraft(event, ctx, { kind: 'calcio', value: calcio, read: 'ai' });
+      expect(messages(unknown)).toEqual(['no venue known: fill in the location']);
+      expect(unknown.operations[0]).toMatchObject({ row: { location: UNKNOWN_VENUE } });
+      const guessed = buildDraft(event, ctx, { kind: 'calcio', value: { ...calcio, venueGuess: 'Park' }, read: 'ai' });
+      expect(guessed.operations[0]).toMatchObject({ row: { location: 'Park', priceCents: 0, durationMinutes: 45 } });
+      expect(messages(guessed)).toEqual(['the venue is a guess: check it']);
+    });
+
+    it('flags a lead-in that is not the start of the text, and keeps the whole text', () => {
+      const d = buildDraft(event, ctx, { kind: 'calcio', value: { ...calcio, leadIn: '11/8, 45 min,' }, read: 'ai' });
+      expect(d.operations[0]).toMatchObject({ row: { notes: event.text.replace(/\s+/g, ' ') } });
+      expect(messages(d)).toContain("couldn't separate the date and duration from the notes: trim them from the notes");
+    });
+
+    it('checks the date and duration the AI read', () => {
+      const d = buildDraft(event, ctx, {
+        kind: 'calcio',
+        value: { ...calcio, date: '2026-11-07', durationMinutes: 50 },
+        read: 'ai',
+      });
+      expect(d.operations[0]).toMatchObject({ row: { date: '2026-11-08', durationMinutes: 50 } });
+      expect(messages(d)).toEqual([
+        'the AI read a different date than the one written: check the date',
+        "the duration isn't written in the log: check it",
+        'no venue known: fill in the location',
+      ]);
+    });
+
+    it('a period only from the AI', () => {
+      const d = buildDraft(event, ctx, { kind: 'calcio', value: { ...calcio, period: 'Fall league' }, read: 'ai' });
+      expect(d.operations[0]).toMatchObject({ row: { period: 'Fall league' } });
+    });
+
+    it('placeholders: send date, no duration, the whole text, no team; no date or duration checks', () => {
+      const d = buildDraft(event, ctx, {
+        kind: 'calcio',
+        value: { date: '2026-11-08', durationMinutes: 0, teamOrEvent: '', leadIn: '', confidence: 0 },
+        read: 'placeholder',
+      });
+      expect(d.operations[0]).toMatchObject({
+        row: { date: '2026-11-08', durationMinutes: 0, notes: event.text.replace(/\s+/g, ' ') },
+      });
+      expect(messages(d)).toEqual(['no venue known: fill in the location']);
+      expect(d.calcioTeam).toBeUndefined();
+    });
+
+    it('asks with the text redacted (names), never the original', () => {
+      const named: ParsedEvent = { ...event, text: '11/8, 45 minutes, elders with Partner Name' };
+      const req = enrichmentRequest(named, ctx);
+      expect(req?.kind === 'calcio' && req.request.text).toBe('11/8, 45 minutes, elders with [partner]');
+    });
   });
 
   it('throws if a requested enrichment is missing', () => {

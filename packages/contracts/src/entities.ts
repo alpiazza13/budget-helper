@@ -266,6 +266,11 @@ export const VocabCache = z.strictObject({
   categories: z.array(z.string()),
   categorySource: CategorySource,
   methods: z.array(z.string()).optional(),
+  /**
+   * `vocab#calcio` only (Stage 5c): the Location list, the past year's venues most recently used first. That item's
+   * `categories` is empty. Additive, no schema bump.
+   */
+  locations: z.array(z.string()).optional(),
   fetchedAt: IsoDateTime,
 });
 export type VocabCache = z.infer<typeof VocabCache>;

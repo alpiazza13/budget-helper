@@ -105,6 +105,12 @@ export const Suggestion = z.strictObject({
   publishError: z.string().optional(),
   /** Flagged for the partner ("Ask partner"); absent when not flagged. */
   askPartner: AskPartner.optional(),
+  /**
+   * `calcio` only: the team or event the AI read from the log (e.g. `elders`), normalized. Publishing remembers the
+   * approved row under `calcio-team#<team>`, so the next log for that team gets its venue (DESIGN §9). Additive, no
+   * schema bump.
+   */
+  calcioTeam: z.string().trim().min(1).max(100).optional(),
 });
 
 /**

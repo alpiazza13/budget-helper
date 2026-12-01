@@ -95,6 +95,11 @@ describe('SpendingRow (strict, for writes) vs SheetSpendingRow (lenient, for rea
 });
 
 describe('CalcioRow vs SheetCalcioRow', () => {
+  it('calcio notes may be up to 5,000 characters (owner decision, Stage 5c)', () => {
+    expect(CalcioRow.safeParse({ ...calcioRow, notes: 'x'.repeat(5000) }).success).toBe(true);
+    expect(CalcioRow.safeParse({ ...calcioRow, notes: 'x'.repeat(5001) }).success).toBe(false);
+  });
+
   it('accepts empty notes and requires location only when writing', () => {
     expect(CalcioRow.safeParse({ ...calcioRow, notes: '' }).success).toBe(true);
     expect(CalcioRow.safeParse({ ...calcioRow, location: '' }).success).toBe(false);

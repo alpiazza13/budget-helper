@@ -102,3 +102,8 @@ export function aiIssueSentence(issue: AiIssue): string {
 export function aiUnavailableWarningMessage(code: string | undefined): string {
   return `the AI could not suggest a description or category, so these are placeholders: ${aiFailureCause(code)}`;
 }
+
+/** The same for a calcio log whose AI call failed (Stage 5c): the row holds the send date and the whole text. */
+export function aiUnavailableCalcioWarningMessage(code: string | undefined): string {
+  return `the AI could not read this log, so the date, duration and notes are placeholders: ${aiFailureCause(code)}`;
+}

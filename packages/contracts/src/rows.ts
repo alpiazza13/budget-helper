@@ -11,6 +11,11 @@ export type SpendingTabKey = z.infer<typeof SpendingTabKey>;
 
 /** Text cells are trimmed. Rows the app writes are capped; rows read from the sheet are not (see below). */
 const MAX_TEXT = 500;
+/**
+ * Calcio Notes hold the whole log minus its lead-in, and logs run long: about 1 in 10 of the owner's past rows is over
+ * 500 characters, the longest about 2,400 (owner decision, Stage 5c). Sheets allows 50,000 per cell.
+ */
+export const MAX_CALCIO_NOTES = 5000;
 const blankToUndefined = (v: string) => (v === '' ? undefined : v);
 
 const text = z.string().trim().max(MAX_TEXT);
@@ -60,7 +65,7 @@ export const CalcioRow = z.strictObject({
   location: requiredText,
   priceCents: Cents,
   /** May be empty: the notes are what's left after removing the date and duration from the email. */
-  notes: text,
+  notes: z.string().trim().max(MAX_CALCIO_NOTES),
   period,
 });
 export type CalcioRow = z.infer<typeof CalcioRow>;

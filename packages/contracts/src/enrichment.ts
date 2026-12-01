@@ -20,7 +20,11 @@ export const PurchaseEnrichment = z.strictObject({
 });
 export type PurchaseEnrichment = z.infer<typeof PurchaseEnrichment>;
 
-/** Fields of a calcio log (DESIGN §9). The venue normally comes from memory (Stage 5c); `venueGuess` is the AI's. */
+/**
+ * Fields of a calcio log (DESIGN §9). The venue normally comes from memory (`calcioVenue`); `venueGuess` is the AI's.
+ * The AI never writes the notes: it quotes the lead-in (`leadIn`) and code cuts it off the owner's own text
+ * (`calcioNotes`, owner decision D1, Stage 5c), so the notes are always the owner's words.
+ */
 export const CalcioExtraction = z.strictObject({
   /** Resolved against the send time in New York ("yesterday" → the day before the New York send date). */
   date: LocalDate,
@@ -31,8 +35,11 @@ export const CalcioExtraction = z.strictObject({
     .max(24 * 60),
   /** e.g. "elders", "rangers"; '' when none is named. */
   teamOrEvent: text,
-  notes: text,
+  /** The leading date and duration words exactly as written, e.g. `Yesterday 11/10, 45 minutes,`; '' when none. */
+  leadIn: text,
   venueGuess: text.min(1).optional(),
+  /** Only when the parsing rules say what a calcio period is; blank otherwise. */
+  period: text.optional(),
   confidence: z.number().min(0).max(1),
 });
 export type CalcioExtraction = z.infer<typeof CalcioExtraction>;

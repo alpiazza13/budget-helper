@@ -19,7 +19,18 @@ import type {
   VenmoPaymentEvent,
   Warning,
 } from '@budget-helper/contracts';
+import {
+  UNKNOWN_VENUE,
+  calcioNotes,
+  capNotes,
+  checkCalcioDate,
+  durationInText,
+  normalizeTeam,
+  type CalcioExtractionRequest,
+  type VenueHit,
+} from './calcio.js';
 import { venmoDedupeKey } from './dedupe.js';
+import { redactForAi } from './redact.js';
 import {
   classifyCounterparty,
   routeCard,
@@ -38,8 +49,6 @@ export interface BuildContext {
 
 /** Method label of every Venmo row (DESIGN §8). */
 export const VENMO_METHOD = 'Venmo';
-/** Location written for a calcio row whose venue is unknown (always flagged for review). */
-export const UNKNOWN_VENUE = 'unknown';
 
 /** The tab each person's spending goes to. */
 export const TAB_OF: Readonly<Record<Party, SpendingTabKey>> = { self: 'spending', partner: 'partner_spending' };
@@ -65,12 +74,22 @@ export type PurchaseEnrichmentRequest =
       date: LocalDate;
     };
 
-export type CalcioExtractionRequest = Pick<CalcioLogEvent, 'text' | 'sentAt' | 'sentDate'>;
-
 export type EnrichmentRequest =
   { kind: 'purchase'; request: PurchaseEnrichmentRequest } | { kind: 'calcio'; request: CalcioExtractionRequest };
 
-export type Enrichment = { kind: 'purchase'; value: PurchaseEnrichment } | { kind: 'calcio'; value: CalcioExtraction };
+/**
+ * A calcio log's answer. `read`: `ai` when the AI read the log (its date, duration and lead-in are checked), or
+ * `placeholder` when it wasn't asked or failed (the send date, no duration, the whole text as notes; the service adds
+ * the reason). `venue`: the team's venue from memory or the tab (`calcioVenue`), looked up after the AI named the team.
+ */
+export interface CalcioEnrichment {
+  kind: 'calcio';
+  value: CalcioExtraction;
+  read: 'ai' | 'placeholder';
+  venue?: VenueHit;
+}
+
+export type Enrichment = { kind: 'purchase'; value: PurchaseEnrichment } | CalcioEnrichment;
 
 export interface Draft {
   kind: SuggestionKind;
@@ -81,6 +100,8 @@ export interface Draft {
   warnings: Warning[];
   confidence: number;
   dedupeKey?: string;
+  /** Calcio only: the normalized team the AI read (`normalizeTeam`), remembered with the approved row. */
+  calcioTeam?: string;
 }
 
 // ---------- Venmo ----------
@@ -194,14 +215,44 @@ function cardDraft(event: CardPurchaseEvent, ctx: BuildContext, enrichment: Purc
   };
 }
 
-function calcioDraft(extraction: CalcioExtraction): Draft {
+/**
+ * A calcio row (DESIGN §9): price 0; notes are the owner's text minus the quoted lead-in; the date and duration are
+ * checked against the text when the AI read the log; the venue comes from `enrichment.venue` (memory or the tab), else
+ * the AI's guess or `unknown`, both flagged.
+ */
+function calcioDraft(event: CalcioLogEvent, enrichment: CalcioEnrichment): Draft {
+  const e = enrichment.value;
   const warnings: Warning[] = [];
-  // Stage 5c looks the venue up in calcio memory; until then the location is always a guess.
-  warnings.push({
-    code: 'needs_review',
-    message:
-      extraction.venueGuess === undefined ? 'no venue known: fill in the location' : 'the venue is a guess: check it',
-  });
+  const ai = enrichment.read === 'ai';
+  const cut = calcioNotes(event.text, ai ? e.leadIn : '');
+  if (cut.cut === 'failed') {
+    warnings.push({
+      code: 'needs_review',
+      message: "couldn't separate the date and duration from the notes: trim them from the notes",
+    });
+  }
+  const capped = capNotes(cut.notes);
+  if (capped.cut)
+    warnings.push({ code: 'needs_review', message: 'the notes were too long and were cut: check the end' });
+  let date = event.sentDate;
+  if (ai) {
+    const checked = checkCalcioDate(e.date, { text: event.text, leadIn: e.leadIn, sentDate: event.sentDate });
+    date = checked.date;
+    if (checked.warning) warnings.push(checked.warning);
+    if (e.durationMinutes === 0) {
+      warnings.push({ code: 'needs_review', message: 'no duration found: fill it in' });
+    } else if (!durationInText(event.text, e.durationMinutes)) {
+      warnings.push({ code: 'needs_review', message: "the duration isn't written in the log: check it" });
+    }
+  }
+  const venue = enrichment.venue?.location;
+  if (venue === undefined) {
+    warnings.push({
+      code: 'needs_review',
+      message: e.venueGuess === undefined ? 'no venue known: fill in the location' : 'the venue is a guess: check it',
+    });
+  }
+  const team = ai ? normalizeTeam(e.teamOrEvent) : undefined;
   return {
     kind: 'calcio',
     operations: [
@@ -209,16 +260,18 @@ function calcioDraft(extraction: CalcioExtraction): Draft {
         type: 'append',
         tabKey: 'calcio',
         row: {
-          date: extraction.date,
-          durationMinutes: extraction.durationMinutes,
-          location: extraction.venueGuess ?? UNKNOWN_VENUE,
+          date,
+          durationMinutes: ai ? e.durationMinutes : 0,
+          location: venue ?? e.venueGuess ?? UNKNOWN_VENUE,
           priceCents: 0,
-          notes: extraction.notes,
+          notes: capped.notes,
+          ...(ai && e.period !== undefined && e.period !== '' ? { period: e.period } : {}),
         },
       },
     ],
     warnings,
-    confidence: extraction.confidence,
+    confidence: e.confidence,
+    ...(team === undefined ? {} : { calcioTeam: team }),
   };
 }
 
@@ -290,7 +343,15 @@ export function enrichmentRequest(event: ParsedEvent, ctx: BuildContext): Enrich
       };
     }
     case 'calcio_log':
-      return { kind: 'calcio', request: { text: event.text, sentAt: event.sentAt, sentDate: event.sentDate } };
+      return {
+        kind: 'calcio',
+        request: {
+          // Redacted like the fallback's text (owner decision D1): the notes are cut from the original by code.
+          text: redactForAi(event.text, { selfNames: ctx.identity.selfNames, partnerNames: ctx.identity.partnerNames }),
+          sentAt: event.sentAt,
+          sentDate: event.sentDate,
+        },
+      };
   }
 }
 
@@ -307,6 +368,6 @@ export function buildDraft(event: ParsedEvent, ctx: BuildContext, enrichment?: E
       return venmoDraft(event, ctx, purchase);
     case 'calcio_log':
       if (enrichment?.kind !== 'calcio') throw new Error('buildDraft: the calcio extraction is missing');
-      return calcioDraft(enrichment.value);
+      return calcioDraft(event, enrichment);
   }
 }
