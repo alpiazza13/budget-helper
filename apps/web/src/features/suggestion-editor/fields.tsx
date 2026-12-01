@@ -3,6 +3,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../components/ui/select';
+import { Textarea } from '../../components/ui/textarea';
 import { cn } from '../../lib/utils';
 
 interface FieldProps {
@@ -54,6 +55,36 @@ export function TextField({
         inputMode={inputMode}
         placeholder={placeholder}
         disabled={props.disabled}
+        aria-invalid={props.error ? true : undefined}
+        aria-describedby={props.error ? `${id}-error` : undefined}
+        onChange={(e) => {
+          onChange(e.target.value);
+        }}
+      />
+    </FieldShell>
+  );
+}
+
+/**
+ * Multi-line text (calcio Notes, Stage 5c: logs run to thousands of characters). Starts at about 3 lines, grows with
+ * the text (`field-sizing: content`) up to about 12, then scrolls.
+ */
+export function TextAreaField({
+  value,
+  onChange,
+  ...props
+}: FieldProps & {
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  const id = useId();
+  return (
+    <FieldShell id={id} {...props}>
+      <Textarea
+        id={id}
+        value={value}
+        disabled={props.disabled}
+        className="max-h-72 overflow-y-auto"
         aria-invalid={props.error ? true : undefined}
         aria-describedby={props.error ? `${id}-error` : undefined}
         onChange={(e) => {

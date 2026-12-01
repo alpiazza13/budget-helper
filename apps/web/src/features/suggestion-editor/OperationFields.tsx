@@ -6,7 +6,7 @@
  */
 import { TabKey, type TabMeta } from '@budget-helper/contracts';
 import { formatCents, formatDate, TAB_LABEL } from '../../format';
-import { PickField, TextField } from './fields';
+import { PickField, TextAreaField, TextField } from './fields';
 import {
   changeTab,
   choicesFor,
@@ -211,12 +211,12 @@ function CalcioInputs({
         disabled={disabled}
         onChange={set('price')}
       />
-      <TextField
+      <TextAreaField
         label="Notes"
         value={f.notes}
         error={errors['notes']}
         disabled={disabled}
-        className="sm:col-span-2"
+        className="sm:col-span-2 lg:col-span-3"
         onChange={set('notes')}
       />
       <TextField

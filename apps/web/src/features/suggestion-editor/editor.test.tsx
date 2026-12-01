@@ -321,6 +321,27 @@ describe('calcio Location (Stage 5c)', () => {
     });
   });
 
+  it('Notes is a multi-line box, and what is typed there is approved', async () => {
+    const s = calcio('Field B');
+    serveOne(s);
+    const approvals = approvalsOf(s);
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    const notes = await screen.findByRole('textbox', { name: 'Notes' });
+    expect(notes.tagName).toBe('TEXTAREA');
+    await user.type(notes, ', scored twice');
+    await user.click(screen.getByRole('button', { name: 'Approve with changes' }));
+    await waitFor(() => {
+      expect(approvals).toEqual([
+        {
+          version: 0,
+          operations: [
+            { type: 'append', tabKey: 'calcio', row: { ...calcioRow, notes: 'elders match, scored twice' } },
+          ],
+        },
+      ]);
+    });
+  });
+
   it('only Location offers a new value: Category, Method and Tab stay strict', async () => {
     serveOne(suggestion());
     const { user } = renderApp(`/suggestions/${ID1}`);
