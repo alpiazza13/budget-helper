@@ -177,7 +177,7 @@ Two PRs: a usable review loop first, then everything else.
 - Stage 9a: bundle Lambdas from their entries (`src/e2e/` and `test-helpers.ts` compile into `apps/api/dist`).
 
 ## Fixes and enhancements before Stage 8
-**Progress:** done: 1 (`fix-sheet-text-quote`), 2 (`feature-sheet-dropdowns`), 6 (`feature-resolve-action`), 3 (`fix-needs-attention-emails`), 5 (`feature-add-from-email`). Still to do: 4 any time. *Keep this line up to date: the PR that finishes an item moves it to "done" here.*
+**Progress:** done: 1 (`fix-sheet-text-quote`), 2 (`feature-sheet-dropdowns`), 6 (`feature-resolve-action`), 3 (`fix-needs-attention-emails`), 5 (`feature-add-from-email`), 4 (`feature-ask-partner`). All done. *Keep this line up to date: the PR that finishes an item moves it to "done" here.*
 
 Found while verifying Stage 7a (items 1–2) and Stage 7b (items 3–6). Each is its own branch and PR from an up-to-date `main` (`fix-…` / `feature-…`, `/implement`), after the Stage 7a PR is merged, and done before the Stage 8 dogfooding week starts. Order after item 2: 6, then 3, then 5; item 4 any time.
 
@@ -234,6 +234,16 @@ Found while verifying Stage 7a (items 1–2) and Stage 7b (items 3–6). Each is
    - *Proposal (settle in the feature's plan):* a pending suggestion can be flagged "Ask partner" with an optional question; the card keeps a badge and stays pending; the inbox gets a filter chip "Ask partner (N)" listing only flagged ones; the partner edits and approves, or clicks "Done" to clear the flag and hand it back. Flag and unflag are recorded as Interactions.
    - *Decide in the plan:* one fixed label or user-named labels; whether approving clears the flag; whether the partner may approve or only edit and hand back; adding her account (`pnpm users:add` with `read,write`).
    - Adds a field to the stored Suggestion, so a schema version bump and a migration (ADR-0015). The partner can only reach the app on the owner's laptop until Stage 9, but it's built before then so it's ready.
+
+   *Built* (`feature-ask-partner`, [ADR-0026](adr/0026-ask-partner-flag.md)). Owner decisions:
+   - D1: one fixed flag, but its **label is configurable**: optional private key `PARTNER_REVIEW_LABEL` (≤ 40 characters, one line, default "Ask partner"), which may contain the partner's name. Sent to signed-in users on `GET /sync/status` (`partnerReviewLabel`), never logged, turned into a gitleaks rule.
+   - D2: approve and reject leave the flag stored; only pending flagged suggestions are listed.
+   - D3: the partner has `read,write` like everyone and may approve; "Done, hand back" clears the flag with an optional reply.
+   - D4: the flagged list filters the `byStatus` index (`GET /suggestions?askPartner=true`), no new GSI.
+   - D5: **no schema-version bump and no migration**, a deviation from the line above: the field and the Interaction actions `ask_partner` / `answer_partner` are additive (same precedent as `dismissedBy`, `unreadable`, `manual`). Rolling back with flagged suggestions stored fails to read them (ADR-0026 says what to do first).
+   - D6: the partner bookmarks `/?ask=partner`.
+
+   Additions: "Done, hand back" saves unsaved edits first; flagging is disabled while the form has unsaved edits (the flag changes the version). From review: each page of the flagged list is one query reading up to 1000 items, keeping the first `limit` matches.
 5. **Feature: add an email to the budget from Needs attention** (`feature-add-from-email`; owner request, Stage 7b verification). After item 3, since both change which emails count as waiting.
    - *Why:* today an unrecognized or ignored email that belongs in the budget has to be typed into the sheet by hand and then dismissed (Stage 7b). The owner wants to do it in the app, with the same form and the same safe publishing as any suggestion.
    - *Example:* a forwarded Zelle email, "You received $45.00 from Pal Person", sits under Not recognized. The owner clicks **Add to budget**, fills in the row (tab, date, description, category, method, price) and approves; the row lands in the sheet like any other, and the email leaves Needs attention without a separate Dismiss.
