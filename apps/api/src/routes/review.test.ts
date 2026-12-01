@@ -293,8 +293,14 @@ describe('ask partner', () => {
   });
 
   it('the last AI issue comes with the sync status (item 7 before Stage 8)', async () => {
-    const lastAiIssue = { at: '2026-12-01T14:00:00.000Z', kind: 'failed', code: 'http_401', failures: 2, skipped: 0 };
-    t.stores.meta.cursor = { historyId: '1', lastAiIssue: { ...lastAiIssue, kind: 'failed' } };
+    const lastAiIssue = {
+      at: '2026-12-01T14:00:00.000Z',
+      kind: 'failed' as const,
+      code: 'http_401',
+      failures: 2,
+      skipped: 0,
+    };
+    t.stores.meta.cursor = { historyId: '1', lastAiIssue };
     expect(await (await get('/api/sync/status')).json()).toMatchObject({ lastAiIssue });
   });
 });
