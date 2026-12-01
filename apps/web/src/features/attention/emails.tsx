@@ -3,7 +3,7 @@
  * (Needs attention and History, Stage 7b). Every email must be seen by the owner (owner rule, Stage 7b), so an email
  * leaves Needs attention only by Dismiss, or by "Add to budget" (item 5 before Stage 8), which makes it a suggestion.
  */
-import type { GaveUpStep, SourceEmail } from '@budget-helper/contracts';
+import { aiFailureCause, type GaveUpStep, type NoSuggestion, type SourceEmail } from '@budget-helper/contracts';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { isApiError } from '../../api/client';
@@ -53,6 +53,26 @@ export function gmailMessageUrl(messageId: string, account: string): string {
   );
 }
 
+/** The reason sync recorded for an unparsed email (`noSuggestion`, item 7 before Stage 8), as a sentence. */
+function noSuggestionWhy(n: NoSuggestion | undefined): string | undefined {
+  switch (n?.reason) {
+    case undefined:
+      return undefined;
+    case 'not_budget':
+      return 'The AI read it and found nothing for the budget.';
+    case 'ai_off':
+      return 'The AI is off (SUGGESTER=off or fake), so it wasn’t read.';
+    case 'account_security':
+      return 'It looks like account-security mail (a sign-in alert or a code), so it was never sent to the AI.';
+    case 'ai_limit':
+      return 'The AI call limit was reached, so it wasn’t read.';
+    case 'ai_failed':
+      return `The AI couldn’t read it: ${aiFailureCause(n.aiCode)}.`;
+    case 'processing_error':
+      return 'Something went wrong while processing it.';
+  }
+}
+
 /** Why this email has no suggestion, in plain words (the stored email keeps only its parser, not a reason code). */
 export function whyNoSuggestion(e: SourceEmail): string {
   if (e.disposition === 'unreadable') {
@@ -67,10 +87,15 @@ export function whyNoSuggestion(e: SourceEmail): string {
       : `Ignored by the app${parser === undefined ? '' : ` (${parser})`}.`;
   }
   if (e.disposition === 'unparsed') {
+    const start =
+      parser === undefined ? 'Not recognized.' : `From a known sender (${parser}), but its format wasn’t recognized.`;
+    const why = noSuggestionWhy(e.noSuggestion);
+    if (why !== undefined) return `${start} ${why}`;
+    // Emails stored before the reason was recorded (item 7 before Stage 8).
     return parser === undefined
       ? 'Not recognized. The AI found nothing for the budget, or wasn’t asked (account-security mail, the daily ' +
           'AI limit, or the AI unavailable).'
-      : `From a known sender (${parser}), but its format wasn’t recognized.`;
+      : start;
   }
   return 'Has suggestions: approve or reject them in the inbox.';
 }

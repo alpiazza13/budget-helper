@@ -13,6 +13,7 @@ import { isStuckPublishing } from '../../lib/publish-result';
 import { useNow } from '../../lib/use-now';
 import { PublishProblems } from '../inbox/PublishProblems';
 import { SuggestionPane } from '../suggestion-editor/SuggestionPane';
+import { AiIssueBanner } from '../sync/AiIssueBanner';
 import { EmailPane, EmailRow } from './emails';
 
 const REFRESH_MS = 60_000;
@@ -50,6 +51,7 @@ export function AttentionPage() {
       back={{ to: '/attention', label: 'Needs attention' }}
       list={
         <>
+          <AiIssueBanner />
           <PublishProblems selectedId={undefined} />
           {SECTIONS.map((sec) => (
             <EmailSection

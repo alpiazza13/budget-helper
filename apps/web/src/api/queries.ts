@@ -207,6 +207,11 @@ export function useGmailAccount() {
   return useSyncStatusConfig()?.gmailAccount;
 }
 
+/** The last sync run's AI problem, if not cleared since (item 7 before Stage 8); kept fresh by the Sync chip's poll. */
+export function useLastAiIssue() {
+  return useSyncStatusConfig()?.lastAiIssue;
+}
+
 /** `PARTNER_REVIEW_LABEL` (from the sync status): the "Ask partner" flag's label; the default while loading. */
 export function usePartnerReviewLabel(): string {
   return useSyncStatusConfig()?.partnerReviewLabel ?? DEFAULT_PARTNER_REVIEW_LABEL;
