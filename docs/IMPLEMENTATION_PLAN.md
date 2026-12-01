@@ -118,7 +118,7 @@ Three PRs. Together they reach the original goal: `pnpm sync` against the real i
 - ~~Reimbursement candidate finder (pure ranking in domain per DESIGN §8; data fetching in a service). Exposed by the API in Stage 6b.~~ Built in Stage 6b (owner decision D1): `rankCandidates`, `ReviewService.candidates`.
 - Duplicate check, reimbursed rows (owner decision, Stage 5a walkthrough): rows are kept net of reimbursements, so an already-entered, already-reimbursed purchase no longer matches its alert's amount and the exact-match `possible_duplicate` misses it. Also flag a card append when its tab has a row on the same date whose price equals the alert amount minus a known Venmo reimbursement into that tab (within the 21-day window). Example: alert $72.89, partner's Venmo reimbursement $36.45, sheet row $36.44 → `possible_duplicate`. Share the matching with the candidate finder (one pure domain module); update DESIGN §6.
 
-**Prerequisites**: Stage 5b done (the `feature-anthropic-api` PR merged); `SUGGESTER=anthropic` with a working key (SETUP §4b). No Bedrock access needed any more (ADR-0027).
+**Prerequisites**: Stage 5b done (the `feature-anthropic-api` PR merged) and item 7 of [Fixes and enhancements before Stage 8](#fixes-and-enhancements-before-stage-8) (`feature-ai-health`) merged; `SUGGESTER=anthropic` with a working key (SETUP §4b). No Bedrock access needed any more (ADR-0027).
 
 **Done when**: the calcio fixtures become calcio suggestions with the right date, duration and venue (memory hit) or a flagged guess; candidate ranking puts the expected row first for reimbursement test cases; a purchase whose reimbursed (net) row is already in the sheet is flagged `possible_duplicate` (test with the $72.89 / $36.45 / $36.44 case).
 
@@ -184,9 +184,9 @@ Two PRs: a usable review loop first, then everything else.
 - Stage 9a: bundle Lambdas from their entries (`src/e2e/` and `test-helpers.ts` compile into `apps/api/dist`).
 
 ## Fixes and enhancements before Stage 8
-**Progress:** done: 1 (`fix-sheet-text-quote`), 2 (`feature-sheet-dropdowns`), 6 (`feature-resolve-action`), 3 (`fix-needs-attention-emails`), 5 (`feature-add-from-email`), 4 (`feature-ask-partner`). All done. *Keep this line up to date: the PR that finishes an item moves it to "done" here.*
+**Progress:** done: 1 (`fix-sheet-text-quote`), 2 (`feature-sheet-dropdowns`), 6 (`feature-resolve-action`), 3 (`fix-needs-attention-emails`), 5 (`feature-add-from-email`), 4 (`feature-ask-partner`). To do: 7 (`feature-ai-health`), right after the Stage 5b PR (#28) and before Stage 5c. *Keep this line up to date: the PR that finishes an item moves it to "done" here.*
 
-Found while verifying Stage 7a (items 1–2) and Stage 7b (items 3–6). Each is its own branch and PR from an up-to-date `main` (`fix-…` / `feature-…`, `/implement`), after the Stage 7a PR is merged, and done before the Stage 8 dogfooding week starts. Order after item 2: 6, then 3, then 5; item 4 any time.
+Found while verifying Stage 7a (items 1–2) and Stage 7b (items 3–6). Each is its own branch and PR from an up-to-date `main` (`fix-…` / `feature-…`, `/implement`), after the Stage 7a PR is merged, and done before the Stage 8 dogfooding week starts. Order after item 2: 6, then 3, then 5; item 4 any time. Item 7 was found while verifying Stage 5b on the Anthropic API.
 
 1. **Bug: the app's Category and Method lose their dropdown chip** (`fix-sheet-text-quote`).
    - *What happens:* text cells are written with a leading apostrophe (`textCell` in `packages/domain/src/tabs.ts`, DESIGN §10) so `USER_ENTERED` never turns email text into a formula or a date. Sheets hides the apostrophe in the cell but keeps it as a "forced text" marker: it shows in the formula bar (`'Venmo`), and the spending tabs' **Table** Dropdown columns (Category, Method) don't take such an entry as a dropdown choice, so the row has no chip color.
@@ -313,6 +313,16 @@ Found while verifying Stage 7a (items 1–2) and Stage 7b (items 3–6). Each is
    - *Unverified until a live run* (LOCAL_DEV "Live Google tests", before Stage 8):
      - Gmail's answer to `-label:processed` while the label is missing. Covered by the live test.
      - `messages.modify` with a user label plus `removeLabelIds: ['UNREAD']`, and `labels.create` returning 409 for an existing name. Seen in the first `label` run: Stage 8 step 1 below.
+7. **Feature: show AI health in the app** (`feature-ai-health`; owner decision B, Stage 5b verification). Build it right after the Stage 5b PR (#28) is merged, before Stage 5c.
+   - *What happens today:* when every AI call fails (the API key expired or was revoked: `http_401`; the credit or the workspace's $5 limit ran out: probably `http_400`; DESIGN §12), sync carries on by design, so the app never says so. Card and Venmo suggestions get the warning "the AI could not suggest a description or category: these are placeholders" without the reason; an unparsed email gets no suggestion and looks exactly like one the AI judged "not budget-related"; the Sync chip stays green, because the run itself succeeded. Only the terminal (`N AI call(s) failed`) and the logs (`sync.ai.enrich_failed … http_401`) show it.
+   - *Example:* the key reaches its one-year expiry. For a week, every card alert arrives as `SQ *BLUE BOTTLE #12 · Uncategorized`, and the owner's notes sit in Needs attention, with nothing pointing at the key.
+   - *Proposal (settle in the feature's plan):*
+     - Sync records the last AI failure on the sync cursor, e.g. `lastAiError {at, code, failures}` (value-free codes only, like `lastError`), and clears it after a run whose AI calls succeeded. It is an additive field on the strict `SyncCursor`, so decide no-bump vs. bump (precedent: `floodAllowed`, ADR-0015).
+     - `GET /sync/status` returns it; the Sync chip turns amber with a plain sentence per code: `http_401` → "AI unavailable: the API key was rejected (expired or revoked). See RUNBOOK."; `http_400` → "check the Anthropic credit balance and the workspace's spend limit"; others (429, 5xx, timeouts) → "some AI calls failed in the last sync". Also show the day's AI limit when reached (`aiLimit`)?
+     - The placeholder warning on a suggestion names the reason in the same words.
+     - Unchanged: sync never fails a run or loses an email because the AI is down.
+   - *Tests:* sync sets and clears the field (a run with failures, then a run with a success; a run with no AI calls leaves it as is); the status endpoint; the chip's wording per code; nothing value-bearing in the stored field.
+   - Touches the sync cursor (data safety) and an API route (`pnpm gen:openapi`): reviewed as such. RUNBOOK's AI rows then point at the chip.
 
 ## Stage 8 — Local dogfooding and cut-over
 Mostly an operational checklist, not a PR. The only code is the optional `memory:backfill` (a small PR if wanted); `sync:init --from-now` lands in Stage 5a.
