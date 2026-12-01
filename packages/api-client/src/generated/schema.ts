@@ -2166,6 +2166,11 @@ export interface components {
                 ingestedAt: string;
                 internalDate: number;
                 messageId: string;
+                noSuggestion?: {
+                    aiCode?: string;
+                    /** @enum {string} */
+                    reason: "not_budget" | "ai_off" | "account_security" | "ai_limit" | "ai_failed" | "processing_error";
+                };
                 parserId?: string;
                 resolved?: {
                     /** @enum {string} */
@@ -2375,6 +2380,11 @@ export interface components {
                 ingestedAt: string;
                 internalDate: number;
                 messageId: string;
+                noSuggestion?: {
+                    aiCode?: string;
+                    /** @enum {string} */
+                    reason: "not_budget" | "ai_off" | "account_security" | "ai_limit" | "ai_failed" | "processing_error";
+                };
                 parserId?: string;
                 resolved?: {
                     /** @enum {string} */
@@ -2466,6 +2476,11 @@ export interface components {
             ingestedAt: string;
             internalDate: number;
             messageId: string;
+            noSuggestion?: {
+                aiCode?: string;
+                /** @enum {string} */
+                reason: "not_budget" | "ai_off" | "account_security" | "ai_limit" | "ai_failed" | "processing_error";
+            };
             parserId?: string;
             resolved?: {
                 /** @enum {string} */
@@ -3032,6 +3047,17 @@ export interface components {
             /** Format: email */
             gmailAccount: string;
             initialized: boolean;
+            lastAiIssue?: {
+                /** Format: date-time */
+                at: string;
+                code?: string;
+                failures: number;
+                /** @enum {string} */
+                kind: "failed" | "limit";
+                /** @enum {string} */
+                limit?: "run" | "day";
+                skipped: number;
+            };
             lastError?: string;
             /** Format: date-time */
             lastRequestedAt?: string;

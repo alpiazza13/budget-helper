@@ -774,6 +774,12 @@ describe('sync now', () => {
       partnerReviewLabel: 'Ask Partner Name',
     });
   });
+
+  it('status: the last AI issue, when the cursor has one (item 7 before Stage 8)', async () => {
+    const lastAiIssue = { at: T0, kind: 'failed' as const, code: 'http_401', failures: 2, skipped: 0 };
+    meta.cursor = { historyId: '5', lastRunAt: T0, lastSuccessAt: T0, lastAiIssue };
+    expect(await service().syncStatus()).toMatchObject({ lastAiIssue });
+  });
 });
 
 describe('tabs and rules', () => {

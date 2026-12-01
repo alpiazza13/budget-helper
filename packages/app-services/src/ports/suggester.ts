@@ -7,15 +7,35 @@
  * never log prompts or completions (CLAUDE.md rule 8). A method that still fails throws: the sync service then falls
  * back to placeholder fields with `needs_review` (enrichment) or leaves the email in "Needs attention" (fallback).
  */
-import type {
-  CalcioExtraction,
-  FallbackExtraction,
-  MemoryEntry,
-  PurchaseEnrichment,
-  SheetSpendingRow,
-  SpendingTabKey,
+import {
+  AiErrorCode,
+  type CalcioExtraction,
+  type FallbackExtraction,
+  type MemoryEntry,
+  type PurchaseEnrichment,
+  type SheetSpendingRow,
+  type SpendingTabKey,
 } from '@budget-helper/contracts';
 import type { CalcioExtractionRequest, FallbackRequest, PurchaseEnrichmentRequest } from '@budget-helper/domain';
+
+/**
+ * A value-free suggester failure (the `GoogleApiError` pattern): `code` such as `http_401`, `http_429`, `timeout`,
+ * `invalid_output`, never the provider's message. Adapters throw subclasses (`ClaudeSuggesterError`), so the sync
+ * service can record the code (`SyncCursor.lastAiIssue`, `SourceEmail.noSuggestion`) without importing an adapter.
+ */
+export class SuggesterError extends Error {
+  override readonly name: string = 'SuggesterError';
+  /** The given code if it is a bare code (`AiErrorCode`), else `unexpected`: the message and the stored code agree. */
+  readonly code: string;
+  constructor(
+    code: string,
+    readonly retryable: boolean,
+  ) {
+    const safe = AiErrorCode.safeParse(code).success ? code : 'unexpected';
+    super(`ai call failed: ${safe}`);
+    this.code = safe;
+  }
+}
 
 /** What the AI gets besides the request itself (DESIGN §12 "Prompt contents"). Gathered by the sync service. */
 export interface SuggestionContext {

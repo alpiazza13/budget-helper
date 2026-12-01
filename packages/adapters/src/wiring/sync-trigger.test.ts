@@ -23,6 +23,9 @@ describe('InProcessSyncTrigger', () => {
       suggestionsCreated: 1,
       notStored: 0,
       cursorAdvanced: true,
+      aiCalls: 2,
+      aiFailures: 2,
+      aiFailureCode: 'http_401',
     } as SyncSummary);
     await trigger.running;
     expect(lines.at(-1)).toEqual({
@@ -34,6 +37,10 @@ describe('InProcessSyncTrigger', () => {
         suggestionsCreated: 1,
         notStored: 0,
         cursorAdvanced: true,
+        // AI health (item 7 before Stage 8); `aiLimit` only when a limit was reached.
+        aiCalls: 2,
+        aiFailures: 2,
+        aiFailureCode: 'http_401',
       },
     });
   });

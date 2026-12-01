@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import type { LogFields, Logger, SuggestionContext } from '@budget-helper/app-services';
+import { SuggesterError, type LogFields, type Logger, type SuggestionContext } from '@budget-helper/app-services';
 import type { FallbackRequest, PurchaseEnrichmentRequest } from '@budget-helper/domain';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -242,6 +242,14 @@ describe('ClaudeSuggester.enrichPurchase', () => {
       code: 'http_401',
     });
     expect(logger.lines).toEqual([{ event: 'ai.failed', fields: { op: 'enrich', attempt: 1, code: 'http_401' } }]);
+    // A SuggesterError, so sync records the code without importing this adapter (item 7 before Stage 8).
+    const thrown: unknown = await suggester(
+      fakeClient([new Anthropic.AuthenticationError(401, undefined, 'x', new Headers())]).client,
+    )
+      .enrichPurchase(card, ctx)
+      .catch((e: unknown) => e);
+    expect(thrown).toBeInstanceOf(SuggesterError);
+    expect(thrown).toBeInstanceOf(ClaudeSuggesterError);
 
     const retried = capture();
     const timeout = new Anthropic.APIConnectionTimeoutError();

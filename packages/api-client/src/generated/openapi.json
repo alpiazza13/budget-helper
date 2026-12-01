@@ -2804,6 +2804,30 @@
                   ],
                   "additionalProperties": false
                 },
+                "noSuggestion": {
+                  "type": "object",
+                  "properties": {
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "not_budget",
+                        "ai_off",
+                        "account_security",
+                        "ai_limit",
+                        "ai_failed",
+                        "processing_error"
+                      ]
+                    },
+                    "aiCode": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9_]{1,40}$"
+                    }
+                  },
+                  "required": [
+                    "reason"
+                  ],
+                  "additionalProperties": false
+                },
                 "ingestedAt": {
                   "type": "string",
                   "format": "date-time"
@@ -2964,6 +2988,30 @@
                   "runs",
                   "step",
                   "code"
+                ],
+                "additionalProperties": false
+              },
+              "noSuggestion": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "not_budget",
+                      "ai_off",
+                      "account_security",
+                      "ai_limit",
+                      "ai_failed",
+                      "processing_error"
+                    ]
+                  },
+                  "aiCode": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9_]{1,40}$"
+                  }
+                },
+                "required": [
+                  "reason"
                 ],
                 "additionalProperties": false
               },
@@ -3913,6 +3961,30 @@
             ],
             "additionalProperties": false
           },
+          "noSuggestion": {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "not_budget",
+                  "ai_off",
+                  "account_security",
+                  "ai_limit",
+                  "ai_failed",
+                  "processing_error"
+                ]
+              },
+              "aiCode": {
+                "type": "string",
+                "pattern": "^[a-z0-9_]{1,40}$"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "additionalProperties": false
+          },
           "ingestedAt": {
             "type": "string",
             "format": "date-time"
@@ -3959,6 +4031,48 @@
           },
           "lastError": {
             "type": "string"
+          },
+          "lastAiIssue": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "failed",
+                  "limit"
+                ]
+              },
+              "code": {
+                "type": "string",
+                "pattern": "^[a-z0-9_]{1,40}$"
+              },
+              "failures": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "skipped": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "limit": {
+                "type": "string",
+                "enum": [
+                  "run",
+                  "day"
+                ]
+              }
+            },
+            "required": [
+              "at",
+              "kind",
+              "failures",
+              "skipped"
+            ],
+            "additionalProperties": false
           },
           "lastRequestedAt": {
             "type": "string",

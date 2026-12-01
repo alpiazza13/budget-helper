@@ -45,6 +45,11 @@ export function summaryFields(s: SyncSummary) {
     suggestionsCreated: s.suggestionsCreated,
     notStored: s.notStored,
     cursorAdvanced: s.cursorAdvanced,
+    // AI health (item 7 before Stage 8): counts and a value-free code only.
+    aiCalls: s.aiCalls,
+    aiFailures: s.aiFailures,
+    ...(s.aiFailureCode === undefined ? {} : { aiFailureCode: s.aiFailureCode }),
+    ...(s.aiLimit === undefined ? {} : { aiLimit: s.aiLimit }),
   };
 }
 

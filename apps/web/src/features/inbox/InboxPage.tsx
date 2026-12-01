@@ -11,6 +11,7 @@ import { useAskPartnerList, usePartnerReviewLabel, useSuggestionList } from '../
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { SuggestionPane } from '../suggestion-editor/SuggestionPane';
+import { AiIssueBanner } from '../sync/AiIssueBanner';
 import { PublishProblems } from './PublishProblems';
 import { SuggestionCard } from './SuggestionCard';
 
@@ -39,6 +40,7 @@ export function InboxPage() {
         aria-label="Pending suggestions"
         className={cn('min-h-0 overflow-y-auto border-r p-3', id !== undefined && 'hidden md:block')}
       >
+        <AiIssueBanner />
         <PublishProblems selectedId={id} />
         <h2 className="mb-2 flex items-baseline gap-2 text-sm font-semibold">
           Inbox{' '}

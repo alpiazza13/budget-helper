@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AiIssue } from './ai-health.js';
 import { EmailDisposition, Interaction, ParsingRules, ResolveAction, SourceEmail } from './entities.js';
 import { DataRowNumber, Operation } from './operations.js';
 import { IsoDateTime, Ulid } from './primitives.js';
@@ -159,6 +160,8 @@ export const SyncStatus = z.strictObject({
   lastRunAt: IsoDateTime.optional(),
   lastSuccessAt: IsoDateTime.optional(),
   lastError: z.string().optional(),
+  /** The last run's AI problem, if not cleared since (the Sync chip turns amber; item 7 before Stage 8). */
+  lastAiIssue: AiIssue.optional(),
   /** The last "Sync now". */
   lastRequestedAt: IsoDateTime.optional(),
   pendingCount: z.number().int().min(0),

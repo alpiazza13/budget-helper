@@ -122,6 +122,50 @@ describe('Needs attention', () => {
     expect(await within(pane).findByText(new RegExp(text))).toBeInTheDocument();
   });
 
+  it.each([
+    [
+      { reason: 'ai_failed', aiCode: 'http_401' },
+      'Not recognized. The AI couldn’t read it: the API key was rejected (expired or revoked).',
+    ],
+    [
+      { reason: 'ai_failed', aiCode: 'timeout' },
+      'The AI couldn’t read it: an error that usually clears by itself (timeout).',
+    ],
+    [{ reason: 'ai_limit' }, 'The AI call limit was reached, so it wasn’t read.'],
+    [{ reason: 'not_budget' }, 'The AI read it and found nothing for the budget.'],
+    [{ reason: 'account_security' }, 'never sent to the AI'],
+    [{ reason: 'ai_off' }, 'The AI is off'],
+    [{ reason: 'processing_error' }, 'Something went wrong while processing it.'],
+  ] as const)(
+    'says why an unrecognized email has no suggestion (%o; item 7 before Stage 8)',
+    async (noSuggestion, text) => {
+      const e = sourceEmail({ noSuggestion });
+      serve([e]);
+      renderApp(`/attention/emails/${e.messageId}`);
+      const pane = await screen.findByRole('article', { name: 'Open email' });
+      expect(within(pane).getByText(text, { exact: false })).toBeInTheDocument();
+    },
+  );
+
+  it('a known sender whose fallback failed says both', async () => {
+    const e = sourceEmail({ parserId: 'venmo', noSuggestion: { reason: 'ai_failed', aiCode: 'http_400' } });
+    serve([e]);
+    renderApp(`/attention/emails/${e.messageId}`);
+    const pane = await screen.findByRole('article', { name: 'Open email' });
+    expect(
+      within(pane).getByText(
+        /^From a known sender \(Venmo\), but its format wasn’t recognized\. The AI couldn’t read it: check the Anthropic credit/,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('an email stored before the reason was recorded keeps the general sentence', async () => {
+    serve([receipt]);
+    renderApp(`/attention/emails/${receipt.messageId}`);
+    const pane = await screen.findByRole('article', { name: 'Open email' });
+    expect(within(pane).getByText(/or wasn’t asked \(account-security mail/)).toBeInTheDocument();
+  });
+
   it('puts the email back and says why when the API refuses (version_conflict)', async () => {
     serve([receipt]);
     server.use(

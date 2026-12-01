@@ -1,7 +1,10 @@
 /**
  * Sync status chip + "Sync now" (ARCHITECTURE §7, §9). Polls `/api/sync/status` every minute, every 5 s for two
  * minutes after "Sync now". When a run finishes (`lastRunAt` changes), the suggestion lists are re-read.
+ * Amber when the last run failed, the last success is over 2 h old, or the last AI problem isn't cleared yet
+ * (`lastAiIssue`, item 7 before Stage 8: "· AI unavailable", "· AI errors" or "· AI limit reached").
  */
+import { aiCodeNeedsAction, aiIssueSentence, type AiIssue } from '@budget-helper/contracts';
 import { useQueryClient } from '@tanstack/react-query';
 import { RefreshCwIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -16,6 +19,13 @@ import { useNow } from '../../lib/use-now';
 import { useCanWrite } from '../auth/me-context';
 
 const STALE_MS = 2 * 60 * 60_000;
+
+/** The chip's short AI note (item 7 before Stage 8); the full sentence is in the chip's tooltip. */
+function aiChipSuffix(issue: AiIssue | undefined): string | undefined {
+  if (issue === undefined) return undefined;
+  if (issue.kind === 'limit') return 'AI limit reached';
+  return aiCodeNeedsAction(issue.code) ? 'AI unavailable' : 'AI errors';
+}
 const FAST_POLL_MS = 5_000;
 const FAST_POLL_FOR_MS = 2 * 60_000;
 
@@ -59,15 +69,24 @@ export function SyncChip() {
     warn = true;
   } else if (s) {
     label = s.lastSuccessAt ? `Synced ${timeAgo(s.lastSuccessAt, now)}` : 'Never synced';
-    warn = s.lastError !== undefined || !s.lastSuccessAt || now - Date.parse(s.lastSuccessAt) > STALE_MS;
-    title = s.lastError;
+    warn =
+      s.lastError !== undefined ||
+      s.lastAiIssue !== undefined ||
+      !s.lastSuccessAt ||
+      now - Date.parse(s.lastSuccessAt) > STALE_MS;
+    // With when it happened: the issue stays until a run makes AI calls, which may be a while after it (review nit).
+    const ai =
+      s.lastAiIssue === undefined ? undefined : `${aiIssueSentence(s.lastAiIssue)} (${timeAgo(s.lastAiIssue.at, now)})`;
+    title = [s.lastError, ai].filter((t) => t !== undefined).join('\n') || undefined;
   }
+  const aiSuffix = aiChipSuffix(s?.initialized === true ? s.lastAiIssue : undefined);
 
   return (
     <div className="flex items-center gap-2">
       <Badge variant={warn ? 'warning' : 'secondary'} title={title} data-testid="sync-chip">
         {label}
         {s ? ` · ${s.pendingCount} pending` : ''}
+        {aiSuffix === undefined ? '' : ` · ${aiSuffix}`}
       </Badge>
       <Button
         variant="outline"

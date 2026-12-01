@@ -565,6 +565,7 @@ export class ReviewService {
       ...(cursor?.lastRunAt === undefined ? {} : { lastRunAt: cursor.lastRunAt }),
       ...(cursor?.lastSuccessAt === undefined ? {} : { lastSuccessAt: cursor.lastSuccessAt }),
       ...(cursor?.lastError === undefined ? {} : { lastError: cursor.lastError }),
+      ...(cursor?.lastAiIssue === undefined ? {} : { lastAiIssue: cursor.lastAiIssue }),
       ...(request === undefined ? {} : { lastRequestedAt: request.requestedAt }),
       pendingCount: Math.min(pendingCount, MAX_PENDING_COUNT),
       resolveAction: this.deps.mail.resolveAction,
