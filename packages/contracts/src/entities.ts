@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AiIssue, NoSuggestion } from './ai-health.js';
 import { IsoDateTime, LocalDate, Ulid } from './primitives.js';
 import { CalcioRow, SpendingRow, SpendingTabKey, TabKey } from './rows.js';
 
@@ -119,6 +120,12 @@ export const SourceEmail = z.strictObject({
    * are the `unreadable` disposition and the optional `threadId`: no schema-version bump (ADR-0024).
    */
   gaveUp: EmailGaveUp.optional(),
+  /**
+   * Why an `unparsed` email has no suggestion, set by sync (item 7 before Stage 8): e.g. the AI call failed with
+   * `http_401`. A reason code and an error code only. Additive optional field, no schema-version bump (owner
+   * decision D2, ADR-0015).
+   */
+  noSuggestion: NoSuggestion.optional(),
   ingestedAt: IsoDateTime,
 });
 export type SourceEmail = z.infer<typeof SourceEmail>;
@@ -227,6 +234,11 @@ export const SyncCursor = z.strictObject({
    * keep processing that same backlog instead of tripping again, until the cursor advances (then it is dropped).
    */
   floodAllowed: z.literal(true).optional(),
+  /**
+   * The last run's AI problem (failures or a limit reached), shown by the Sync chip (item 7 before Stage 8). Codes
+   * and counts only. Additive optional field, no schema-version bump (owner decision D2, ADR-0015).
+   */
+  lastAiIssue: AiIssue.optional(),
 });
 export type SyncCursor = z.infer<typeof SyncCursor>;
 
