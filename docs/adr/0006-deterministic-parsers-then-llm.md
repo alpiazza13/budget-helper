@@ -1,6 +1,6 @@
 # ADR-0006: Deterministic parsers for facts; LLM (Amazon Bedrock) for judgment
 
-- Status: accepted; the API choice (Converse + forced tool use) is superseded by [ADR-0019](0019-anthropic-bedrock-sdk-structured-outputs.md)
+- Status: accepted; the API choice (Converse + forced tool use) is superseded by [ADR-0019](0019-anthropic-bedrock-sdk-structured-outputs.md), and the provider (Bedrock) by [ADR-0027](0027-anthropic-api-direct.md): Claude through Anthropic's API
 - Date: 2026-11-20
 
 ## Context

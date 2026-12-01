@@ -1,8 +1,14 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { LogFields, Logger, SuggestionContext } from '@budget-helper/app-services';
 import type { FallbackRequest, PurchaseEnrichmentRequest } from '@budget-helper/domain';
-import { describe, expect, it } from 'vitest';
-import { BedrockSuggester, BedrockSuggesterError, type MessagesClient } from './bedrock-suggester.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  ClaudeSuggester,
+  ClaudeSuggesterError,
+  UnsafeAnthropicEnvError,
+  createAnthropicClient,
+  type MessagesClient,
+} from './claude-suggester.js';
 
 // Synthetic values only (CLAUDE.md rule 1).
 const ctx: SuggestionContext = {
@@ -70,15 +76,107 @@ function capture(): Logger & { lines: { event: string; fields?: LogFields | unde
 }
 
 const suggester = (client: MessagesClient, logger?: Logger) =>
-  new BedrockSuggester({ client, modelId: 'test-model', retryDelayMs: 0, ...(logger ? { logger } : {}) });
+  new ClaudeSuggester({ client, modelId: 'test-model', retryDelayMs: 0, ...(logger ? { logger } : {}) });
 
-describe('BedrockSuggester', () => {
+describe('ClaudeSuggester', () => {
   it('counts as AI, so sync applies the AI limits to it', () => {
     expect(suggester(fakeClient([]).client).usesAi).toBe(true);
   });
+
+  it('asks for US-only processing on every request (owner decision D4)', async () => {
+    const { client, requests } = fakeClient([
+      json({ description: 'cafe', category: 'Coffee', period: null, confidence: 1 }),
+      json({ relevant: false, confidence: 0.9 }),
+    ]);
+    await suggester(client).enrichPurchase(card, ctx);
+    await suggester(client).fallbackExtract(fallback, ctx);
+    expect(requests.map((r) => r.inference_geo)).toEqual(['us', 'us']);
+  });
 });
 
-describe('BedrockSuggester.enrichPurchase', () => {
+describe('createAnthropicClient', () => {
+  /** A fetch that answers every request with `status` and records what was sent. */
+  function recordingFetch(status: number, body: unknown) {
+    const calls: { url: string; headers: Headers }[] = [];
+    const fetch = (input: string | URL | Request, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      calls.push({ url, headers: new Headers(init?.headers) });
+      return Promise.resolve(
+        new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }),
+      );
+    };
+    return { calls, fetch };
+  }
+  const params: Anthropic.MessageCreateParamsNonStreaming = {
+    model: 'test-model',
+    max_tokens: 16,
+    messages: [{ role: 'user', content: 'hi' }],
+  };
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("sends the configured key to Anthropic's host, ignoring the shell's key, base URL and debug logging", async () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-from-the-shell');
+    vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'token-from-the-shell');
+    vi.stubEnv('ANTHROPIC_BASE_URL', 'https://gateway.example.com');
+    vi.stubEnv('ANTHROPIC_LOG', 'debug');
+    const printed = vi.fn();
+    for (const level of ['debug', 'info', 'warn', 'error', 'log'] as const) {
+      vi.spyOn(console, level).mockImplementation(printed);
+    }
+    const { calls, fetch } = recordingFetch(200, {
+      id: 'msg_test',
+      type: 'message',
+      role: 'assistant',
+      model: 'test-model',
+      content: [],
+      stop_reason: 'end_turn',
+      stop_sequence: null,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    });
+    await createAnthropicClient({ apiKey: 'sk-ant-test-placeholder', fetch }).messages.create(params);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toMatch(/^https:\/\/api\.anthropic\.com\/v1\/messages/);
+    // This SDK release sends the key as `authorization`; older ones used `x-api-key`. Either way, it's ours.
+    const sent = `${calls[0]?.headers.get('x-api-key') ?? ''} ${calls[0]?.headers.get('authorization') ?? ''}`;
+    expect(sent).toContain('sk-ant-test-placeholder');
+    expect(sent).not.toMatch(/from-the-shell/);
+    // ANTHROPIC_LOG=debug would print the request body (the prompt): nothing is printed.
+    expect(printed).not.toHaveBeenCalled();
+  });
+
+  it('refuses to start while ANTHROPIC_CUSTOM_HEADERS is set (it could replace the key), without echoing it', () => {
+    vi.stubEnv('ANTHROPIC_CUSTOM_HEADERS', 'Authorization: Bearer sk-ant-other-account');
+    const { fetch } = recordingFetch(200, {});
+    let error: unknown;
+    try {
+      createAnthropicClient({ apiKey: 'sk-ant-test-placeholder', fetch });
+    } catch (e) {
+      error = e;
+    }
+    // Named: sync's error reports print only the class name of errors they don't know.
+    expect(error).toBeInstanceOf(UnsafeAnthropicEnvError);
+    expect(error).toMatchObject({ name: 'UnsafeAnthropicEnvError' });
+    expect((error as Error).message).toMatch(/ANTHROPIC_CUSTOM_HEADERS is set/);
+    expect((error as Error).message).not.toMatch(/other-account|Bearer/);
+    // Blank counts as unset.
+    vi.stubEnv('ANTHROPIC_CUSTOM_HEADERS', '  ');
+    expect(() => createAnthropicClient({ apiKey: 'sk-ant-test-placeholder', fetch })).not.toThrow();
+  });
+
+  it('never retries by itself: our suggester owns the one retry', async () => {
+    const { calls, fetch } = recordingFetch(429, { type: 'error', error: { type: 'rate_limit_error', message: 'x' } });
+    await expect(
+      createAnthropicClient({ apiKey: 'sk-ant-test-placeholder', fetch }).messages.create(params),
+    ).rejects.toBeInstanceOf(Anthropic.RateLimitError);
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe('ClaudeSuggester.enrichPurchase', () => {
   it('asks with structured output, rules, vocabulary and examples, and validates the answer', async () => {
     const { client, requests } = fakeClient([
       json({ description: 'blue bottle', category: 'Coffee', period: null, confidence: 0.9 }),
@@ -125,16 +223,36 @@ describe('BedrockSuggester.enrichPurchase', () => {
     const out = await suggester(client, logger).enrichPurchase(card, ctx);
     expect(out).toMatchObject({ description: 'cafe', confidence: 1 });
     expect(requests).toHaveLength(2);
-    expect(logger.lines.map((l) => l.event)).toEqual(['bedrock.call', 'bedrock.retry', 'bedrock.call']);
+    expect(logger.lines.map((l) => l.event)).toEqual(['ai.call', 'ai.retry', 'ai.call']);
   });
 
   it('gives up after one retry with a value-free error', async () => {
     const { client } = fakeClient([{ content: [{ type: 'text', text: 'not json', citations: null }] }, json({})]);
     await expect(suggester(client).enrichPurchase(card, ctx)).rejects.toMatchObject({
-      name: 'BedrockSuggesterError',
+      name: 'ClaudeSuggesterError',
       code: 'invalid_output',
-      message: 'bedrock call failed: invalid_output',
+      message: 'claude call failed: invalid_output',
     });
+  });
+
+  it('logs the final failure code, whether retried or not (sync only reports the class name)', async () => {
+    const logger = capture();
+    const expired = fakeClient([new Anthropic.AuthenticationError(401, undefined, 'bad key: prompt', new Headers())]);
+    await expect(suggester(expired.client, logger).enrichPurchase(card, ctx)).rejects.toMatchObject({
+      code: 'http_401',
+    });
+    expect(logger.lines).toEqual([{ event: 'ai.failed', fields: { op: 'enrich', attempt: 1, code: 'http_401' } }]);
+
+    const retried = capture();
+    const timeout = new Anthropic.APIConnectionTimeoutError();
+    await expect(
+      suggester(fakeClient([timeout, timeout]).client, retried).fallbackExtract(fallback, ctx),
+    ).rejects.toMatchObject({ code: 'timeout' });
+    expect(retried.lines.map((l) => [l.event, l.fields?.code])).toEqual([
+      ['ai.retry', 'timeout'],
+      ['ai.failed', 'timeout'],
+    ]);
+    expect(JSON.stringify([logger.lines, retried.lines])).not.toMatch(/bad key|prompt/);
   });
 
   it('retries throttling and timeouts once, but not refusals or permission errors', async () => {
@@ -154,7 +272,18 @@ describe('BedrockSuggester.enrichPurchase', () => {
     expect(denied.requests).toHaveLength(1);
 
     const refused = fakeClient([{ stop_reason: 'refusal' }]);
-    await expect(suggester(refused.client).enrichPurchase(card, ctx)).rejects.toBeInstanceOf(BedrockSuggesterError);
+    await expect(suggester(refused.client).enrichPurchase(card, ctx)).rejects.toBeInstanceOf(ClaudeSuggesterError);
+
+    // The API's "overloaded" is retried like any 5xx.
+    const overloaded = new Anthropic.InternalServerError(529, undefined, 'overloaded', new Headers());
+    expect(await suggester(fakeClient([overloaded, ok]).client).enrichPurchase(card, ctx)).toMatchObject({
+      description: 'cafe',
+    });
+
+    // A revoked or expired key, or no credit left: not retried.
+    const unauthorized = fakeClient([new Anthropic.AuthenticationError(401, undefined, 'bad key', new Headers())]);
+    await expect(suggester(unauthorized.client).enrichPurchase(card, ctx)).rejects.toMatchObject({ code: 'http_401' });
+    expect(unauthorized.requests).toHaveLength(1);
     expect(refused.requests).toHaveLength(1);
   });
 
@@ -174,9 +303,21 @@ describe('BedrockSuggester.enrichPurchase', () => {
       outputTokens: 5,
     });
   });
+
+  it('logs where the request ran when the API reports it', async () => {
+    const { client } = fakeClient([
+      {
+        ...json({ description: 'cafe', category: 'Coffee', period: null, confidence: 1 }),
+        usage: { input_tokens: 10, output_tokens: 5, inference_geo: 'us' } as Anthropic.Usage,
+      },
+    ]);
+    const logger = capture();
+    await suggester(client, logger).enrichPurchase(card, ctx);
+    expect(logger.lines[0]?.fields).toMatchObject({ inferenceGeo: 'us' });
+  });
 });
 
-describe('BedrockSuggester.fallbackExtract', () => {
+describe('ClaudeSuggester.fallbackExtract', () => {
   const answer = {
     relevant: true,
     tab: 'spending',

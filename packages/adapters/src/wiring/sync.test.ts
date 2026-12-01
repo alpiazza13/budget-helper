@@ -3,15 +3,25 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import type { SheetsConfig } from '../config.js';
+import type { SheetsConfig, SyncConfig } from '../config.js';
 import { fakeGoogle } from '../google/fake-google.js';
-import { bedrockProfileOf, sheetsAdapterFactory } from './sync.js';
+import { createSuggester, sheetsAdapterFactory } from './sync.js';
 
-describe('bedrockProfileOf', () => {
-  it('prefers the Bedrock-only profile (the kill-switch role), then AWS_PROFILE', () => {
-    expect(bedrockProfileOf({ BEDROCK_AWS_PROFILE: 'bedrock-role', AWS_PROFILE: 'admin' })).toBe('bedrock-role');
-    expect(bedrockProfileOf({ AWS_PROFILE: 'admin' })).toBe('admin');
-    expect(bedrockProfileOf({})).toBeUndefined();
+describe('createSuggester', () => {
+  const logger = { info() {}, warn() {}, error() {} };
+  const config = (over: Partial<SyncConfig>) => ({ SUGGESTER: 'off', ...over }) as SyncConfig;
+
+  it('builds no AI for off and fake, whatever keys are set', () => {
+    expect(createSuggester(config({ SUGGESTER: 'off' }), logger)).toMatchObject({ modelId: 'off', usesAi: false });
+    expect(createSuggester(config({ SUGGESTER: 'fake' }), logger)).toMatchObject({ modelId: 'fake', usesAi: false });
+  });
+
+  it('builds Claude with the configured model, and refuses without a key (e.g. `pnpm eval` with AI off)', () => {
+    const ai = config({ ANTHROPIC_API_KEY: 'sk-ant-test-placeholder', ANTHROPIC_MODEL_ID: 'test-model' });
+    expect(createSuggester(ai, logger, 'anthropic')).toMatchObject({ modelId: 'test-model', usesAi: true });
+    expect(() => createSuggester(config({ ANTHROPIC_MODEL_ID: 'test-model' }), logger, 'anthropic')).toThrow(
+      /ANTHROPIC_API_KEY and ANTHROPIC_MODEL_ID must be set/,
+    );
   });
 });
 

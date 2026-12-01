@@ -1,6 +1,6 @@
 /**
  * `SUGGESTER=off` / `SUGGESTER=fake` (ARCHITECTURE §1, LOCAL_DEV "Safety defaults"): deterministic placeholders for
- * the judgment fields, with no AI at all: `off` is AI-off production (e.g. before Bedrock access is granted), `fake`
+ * the judgment fields, with no AI at all: `off` is AI-off production (e.g. with no Anthropic API key), `fake`
  * is for offline dev and tests. No network, no cost. Amounts, dates, tabs and methods are never the
  * suggester's anyway, so suggestions made with it have real facts and placeholder words. The fallback always answers
  * "not budget-related", so unparsed emails wait in "Needs attention" as without the AI.

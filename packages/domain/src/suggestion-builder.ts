@@ -228,7 +228,7 @@ export const PLACEHOLDER_CATEGORY = 'Uncategorized';
 /**
  * Deterministic judgment fields for a request: the merchant text or Venmo note as the description (`Venmo` for an
  * empty note), category `Uncategorized`, no period, confidence 0. Used by the fake suggester and, flagged
- * `needs_review`, when the AI can't answer, so a Bedrock outage never loses a known-sender email (DESIGN §12).
+ * `needs_review`, when the AI can't answer, so an AI outage never loses a known-sender email (DESIGN §12).
  */
 export function placeholderEnrichment(request: PurchaseEnrichmentRequest): PurchaseEnrichment {
   const raw = request.source === 'card' ? request.merchantRaw : request.note;

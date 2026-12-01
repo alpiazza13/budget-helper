@@ -35,53 +35,36 @@ Needs `GMAIL_OAUTH_CLIENT_ID`, `GMAIL_OAUTH_CLIENT_SECRET` and `GMAIL_ACCOUNT` i
    4. **AWS accounts** → your account → **Assign users or groups** → your user with that permission set.
    5. Dashboard → copy the **AWS access portal URL** (the IPv4-only one, `https://d-…awsapps.com/start`).
 2. Configure the CLI profile `budget-helper`: `aws configure sso --profile budget-helper` (session name `budget-helper`, the portal URL, the Identity Center region, the account and `AdministratorAccess`, default region = `AWS_REGION`, output `json`). Set `AWS_PROFILE=budget-helper` in `.env`. Sessions expire after some hours: `aws sso login --profile budget-helper` renews them.
-3. **Bedrock**: in `BEDROCK_REGION`, open Bedrock → Model catalog → **Claude Haiku 5.5** and request access (Anthropic's short use-case form). New or little-used accounts may get *"Your account is not authorized to perform this action"*: open a free **Account and billing** support case asking for Anthropic model access on Bedrock (state the region, the model and the use case); AWS answers within a few business days. Set `BEDROCK_MODEL_ID=us.anthropic.claude-haiku-5-5` (US-only inference profile; ADR-0019). If the first real call reports the model ID as unknown (`http_400`/`http_404`), try the bare `anthropic.claude-haiku-5-5`.
-   Confirm the current Bedrock data-privacy statement (no training on, or sharing of, prompts and completions) and note the date you checked here, with the source and the exact wording.
+3. **Billing guardrail**: create an AWS Budget of $5/month with an email alert now. Don't wait for Stage 9. (AI spending isn't on the AWS bill: it is capped in the Anthropic Console, §4b.)
+4. **Leftovers from the Bedrock setup** (only if you followed this section before 2026-12-01, when the AI moved to Anthropic's API, ADR-0027). Delete them in this order, since the budget action points at the role and the policy: Budgets → your $5 budget → *Actions* → delete the action (keep the budget and its alert); IAM → Roles → delete `budget-helper-bedrock` and `budget-helper-budgets-actions`; IAM → Policies → delete `budget-helper-bedrock-kill-switch` (if AWS says it's attached, the action fired at some point: check the bill first); remove `[profile budget-helper-bedrock]` from `~/.aws/config` and the `BEDROCK_*` lines from `.env`. `aws sts get-caller-identity --profile budget-helper-bedrock` should then fail with "profile not found". (Done by the owner on 2026-12-01.)
 
-   **Last checked: 2026-11-23** (by the owner), [Amazon Bedrock FAQs → Security](https://aws.amazon.com/bedrock/faqs/#security--banojj):
-   > **Will AWS and third-party model providers use customer inputs to or outputs from Amazon Bedrock to train Amazon Nova, Amazon Titan or any third-party models?**
-   >
-   > No, AWS and the third-party model providers will not use any inputs to or outputs from Amazon Bedrock to train Amazon Nova, Amazon Titan, or any third-party models.
-   >
-   > **Are user inputs and model outputs made available to third-party model providers?**
-   >
-   > No. Users' inputs and model outputs are not shared with any model providers.
-4. **Billing guardrail**: create an AWS Budget of $5/month with an email alert now. Don't wait for Stage 9.
-5. **Bedrock kill switch** (optional, recommended): when the budget is exceeded, AWS denies the role that Bedrock calls use, so AI spending stops on its own, without anyone acting. The code's own limits (100 AI calls per sync run, 100 per day; DESIGN §12) limit the rate; this limits the total. Billing data lags by some hours, so it fires a little after the threshold is crossed. Replace `<ACCOUNT_ID>` (12 digits, top right of the console) and `<AWS_REGION>`; never commit them.
-   1. **Role for Bedrock calls.** IAM → Roles → Create role → *Custom trust policy*:
-      ```json
-      { "Version": "2012-10-17", "Statement": [{ "Effect": "Allow",
-          "Principal": { "AWS": "arn:aws:iam::<ACCOUNT_ID>:root" }, "Action": "sts:AssumeRole",
-          "Condition": { "ArnLike": { "aws:PrincipalArn":
-            "arn:aws:iam::<ACCOUNT_ID>:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_AdministratorAccess_*" } } }] }
-      ```
-      Add no permissions on that screen; name it `budget-helper-bedrock`. Then, on the role → *Add permissions* → *Create inline policy* (JSON), named `bedrock-invoke`:
-      ```json
-      { "Version": "2012-10-17", "Statement": [{ "Effect": "Allow",
-          "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "bedrock-mantle:*"], "Resource": "*" }] }
-      ```
-      The console may warn that it doesn't recognize `bedrock-mantle` (the endpoint the SDK uses signs requests as that service; ADR-0019). Save anyway: the first real call shows whether the role is enough.
-   2. **Profile.** Add to `~/.aws/config`:
-      ```ini
-      [profile budget-helper-bedrock]
-      role_arn = arn:aws:iam::<ACCOUNT_ID>:role/budget-helper-bedrock
-      source_profile = budget-helper
-      region = <AWS_REGION>
-      ```
-      Check: `aws sts get-caller-identity --profile budget-helper-bedrock` prints an `assumed-role/budget-helper-bedrock/…` ARN. Then set `BEDROCK_AWS_PROFILE=budget-helper-bedrock` in `.env`: only Bedrock calls use it, everything else keeps `AWS_PROFILE`.
-   3. **Deny policy.** IAM → Policies → Create policy (JSON), named `budget-helper-bedrock-kill-switch`:
-      ```json
-      { "Version": "2012-10-17", "Statement": [{ "Effect": "Deny", "Action": "*", "Resource": "*" }] }
-      ```
-      Don't attach it to anything yourself: the budget action does that.
-   4. **Service role for AWS Budgets.** IAM → Roles → Create role → *AWS service* → **Budgets** → attach the AWS-managed policy `AWSBudgetsActionsWithAWSResourceControlAccess` → name it `budget-helper-budgets-actions`.
-   5. **Budget action.** Billing and Cost Management → Budgets → your $5 budget → *Actions* → add an action:
-      - threshold: 100% of the budgeted amount, actual cost;
-      - action type: *IAM policy* → `budget-helper-bedrock-kill-switch` → apply to the role `budget-helper-bedrock`;
-      - IAM role for the action: `budget-helper-budgets-actions`;
-      - run automatically: **Yes**; notify your usual email.
+## 4b. Anthropic API (the AI)
+The suggester calls Claude through Anthropic's API ([ADR-0027](adr/0027-anthropic-api-direct.md)). Billing is prepaid in the Anthropic Console, separate from AWS.
+1. **Account**: sign up or sign in at [console.anthropic.com](https://console.anthropic.com) (a personal organization is fine).
+2. **Prepaid credit, the hard cap**: Settings → Billing → buy credit ($10, owner decision D3) and make sure **auto-reload is off**. When the credit runs out every AI call fails, and sync carries on with placeholders (RUNBOOK). At normal use (10–20 emails a day, about $0.0012 a call; DESIGN §12) $10 lasts a year or more.
+3. **Workspace**: Settings → Workspaces → *Create workspace* `budget-helper` → its *Limits* → a monthly spend limit of **$5**, rate limits left at their defaults. The workspace keeps this app's keys and usage apart from anything else in the organization.
+4. **API key**: API keys → *Create key* in the `budget-helper` workspace, named after where it runs (`budget-helper-local` here; Stage 9 gets its own `budget-helper-prod`, so revoking one never breaks the other), with an expiry (one year locally; set a calendar reminder a week before). It is shown once: paste it into `.env` as `ANTHROPIC_API_KEY=…` (never into a chat, an issue or a commit), with `ANTHROPIC_MODEL_ID=claude-haiku-5-5`. Then `pnpm config:check` and `pnpm secrets:gitleaks` (the key gets a private gitleaks rule). Turn the AI on with `SUGGESTER=anthropic`, or leave `off` until you want it.
+   - Check the key without spending anything: the Models API (`GET https://api.anthropic.com/v1/models/claude-haiku-5-5`) answers 200 for a working key and costs no tokens. Done during the `feature-anthropic-api` setup (2026-12-01).
+   - Identity federation (short-lived tokens instead of a key) doesn't work from a laptop, which has no cloud identity; it is a Stage 9a option for the sync Lambda.
+5. **Data handling**: confirm Anthropic's current terms (no training on API inputs and outputs; how long they are kept) and note here the date you checked, with the source and the exact wording. Every request asks for US-only processing (`inference_geo: us`, owner decision D4).
 
-   When it fires, every Bedrock call fails with `http_403`: card and Venmo suggestions get placeholders, unparsed emails wait in Needs attention. To undo it after checking the bill: Budgets → your budget → *Action history* → reverse the action (RUNBOOK).
+   **Last checked: 2026-12-01** (by the owner).
+
+   [Commercial Terms of Service → B. Customer Content](https://www.anthropic.com/legal/commercial-terms):
+   > As between the parties and to the extent permitted by applicable law, Anthropic agrees that Customer (a) retains all rights to its Inputs, and (b) owns its Outputs. Anthropic disclaims any rights it receives to the Customer Content under these Terms. Subject to Customer's compliance with these Terms, Anthropic hereby assigns to Customer its right, title and interest (if any) in and to Outputs. Anthropic may not train models on Customer Content from Services. "Inputs" means submissions to the Services by Customer or its Users and "Outputs" means responses generated by the Services to Inputs (Inputs and Outputs together are "Customer Content").
+
+   [Privacy Center → How long do you store my organization's data?](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data), "Standard Retention Timeframe":
+   > For Anthropic API users, we automatically delete inputs and outputs on our backend within 30 days of receipt or generation, except:
+   >
+   > When you use a service with longer retention under your control (e.g. Files API)
+   >
+   > When you and we have agreed otherwise (e.g. zero data retention agreement)
+   >
+   > If we need to retain them for longer to enforce our Usage Policy (UP)
+   >
+   > In compliance with the law
+
+   The app uses no service with longer retention (no Files API). Earlier, on Bedrock, the equivalent check was against the Amazon Bedrock FAQs (2026-11-23; see this file's history).
 
 ## 5. Local secrets and private rules
 Requires gitleaks on PATH (`brew install gitleaks`; see LOCAL_DEV prerequisites).
@@ -94,7 +77,7 @@ pnpm hooks:install          # lefthook pre-commit + commit-msg
 In GitHub: add a repo secret `PRIVATE_TERMS` so CI can run the same private scan. One term per line:
 - `name: <full name>` for the partner and the owner (each name in it is also matched on its own as a whole word, case-insensitive and accent-aware). This already covers a `PARTNER_REVIEW_LABEL` like `Ask <her name>`; if the label uses a nickname or spelling not listed here, add it as its own `name:` line;
 - each card last-4 (4 digits);
-- everything else as an exact value (case-insensitive): the partner tab title, each private email, each spreadsheet ID, and optionally the credentials (refresh token, client secrets, JWT secret).
+- everything else as an exact value (case-insensitive): the partner tab title, each private email, each spreadsheet ID, and optionally the credentials (refresh token, client secrets, JWT secret, Anthropic API key).
 
 Lines starting with `#` are ignored. CI **fails** on pushes and same-repo PRs if the secret is missing or empty; fork and Dependabot PRs (which can't read secrets) scan with the default rules and a warning.
 

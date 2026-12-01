@@ -6,6 +6,7 @@ import {
   DATA_CONFIG_KEYS,
   GMAIL_CONFIG_KEYS,
   PRIVATE_KEYS,
+  SECRET_KEYS,
   SHEETS_CONFIG_KEYS,
   SYNC_CONFIG_KEYS,
   checkConfig,
@@ -56,9 +57,9 @@ const validEnv = (): Record<string, string> => ({
   BLOB_STORE: 'fs',
   BLOB_FS_DIR: './.data/blobs',
   BLOB_S3_BUCKET: '',
-  SUGGESTER: 'bedrock',
-  BEDROCK_REGION: 'us-east-1',
-  BEDROCK_MODEL_ID: 'model-sentinel',
+  SUGGESTER: 'anthropic',
+  ANTHROPIC_API_KEY: 'sk-ant-sentinel-key',
+  ANTHROPIC_MODEL_ID: 'model-sentinel',
   LIVE_TESTS: '0',
 });
 
@@ -107,14 +108,35 @@ describe('config', () => {
       reason: 'required when BLOB_STORE=s3',
     });
     // Reported even when unrelated keys are missing (zod skips object refinements in that case).
-    const partial = { ...validEnv(), BEDROCK_MODEL_ID: '', GMAIL_REFRESH_TOKEN: '' };
-    expect(statusOf(partial, 'BEDROCK_MODEL_ID')).toEqual({
-      key: 'BEDROCK_MODEL_ID',
+    const partial = { ...validEnv(), ANTHROPIC_API_KEY: '', GMAIL_REFRESH_TOKEN: '' };
+    expect(statusOf(partial, 'ANTHROPIC_API_KEY')).toEqual({
+      key: 'ANTHROPIC_API_KEY',
       status: 'missing',
-      reason: 'required when SUGGESTER=bedrock',
+      reason: 'required when SUGGESTER=anthropic',
     });
-    const fake = { ...validEnv(), SUGGESTER: 'fake', BEDROCK_MODEL_ID: '', BEDROCK_REGION: '' };
+    const fake = { ...validEnv(), SUGGESTER: 'fake', ANTHROPIC_API_KEY: '', ANTHROPIC_MODEL_ID: '' };
     expect(isConfigOk(checkConfig(fake))).toBe(true);
+  });
+
+  it('refuses the former SUGGESTER=bedrock, and reports leftover BEDROCK_* lines as unknown (ADR-0027)', () => {
+    const old = { ...validEnv(), SUGGESTER: 'bedrock' };
+    expect(statusOf(old, 'SUGGESTER')).toEqual({
+      key: 'SUGGESTER',
+      status: 'invalid',
+      reason: 'expected one of "anthropic", "off", "fake"',
+    });
+    const leftover = { ...validEnv(), BEDROCK_REGION: 'us-east-1', BEDROCK_MODEL_ID: 'x', BEDROCK_AWS_PROFILE: 'p' };
+    const statuses = checkConfig(leftover, Object.keys(leftover));
+    expect(statuses.filter((s) => s.key.startsWith('BEDROCK_'))).toEqual([
+      { key: 'BEDROCK_REGION', status: 'unknown' },
+      { key: 'BEDROCK_MODEL_ID', status: 'unknown' },
+      { key: 'BEDROCK_AWS_PROFILE', status: 'unknown' },
+    ]);
+    expect(isConfigOk(statuses)).toBe(true);
+  });
+
+  it('treats the Anthropic API key as a secret (a gitleaks rule is generated for it)', () => {
+    expect(SECRET_KEYS).toContain('ANTHROPIC_API_KEY');
   });
 
   it.each([
@@ -203,7 +225,10 @@ describe('config', () => {
     const output = [...reports, error].join('\n');
     for (const value of [...Object.values(env), ...Object.values(bad)]) {
       // Enum values the report names as allowed options (e.g. `none` in "none|label|trash") aren't leaked input.
-      if (value.length < 4 || ['test', 'false', 'fs', 'bedrock', 'partner', 'none', 'America/New_York'].includes(value))
+      if (
+        value.length < 4 ||
+        ['test', 'false', 'fs', 'anthropic', 'partner', 'none', 'America/New_York'].includes(value)
+      )
         continue;
       expect(output).not.toContain(value);
     }
@@ -265,19 +290,19 @@ describe('loadGmailConfig / loadSheetsConfig', () => {
     expect(message).not.toContain('sentinel');
   });
 
-  it('loadSyncConfig works without the login keys, and needs Bedrock keys only with SUGGESTER=bedrock', () => {
+  it('loadSyncConfig works without the login keys, and needs the Anthropic keys only with SUGGESTER=anthropic', () => {
     const sync = loadSyncConfig(only(SYNC_CONFIG_KEYS));
     expect(SYNC_CONFIG_KEYS).not.toContain('LOGIN_OAUTH_CLIENT_ID');
     expect(sync.CARD_ROUTES).toBeTypeOf('object');
     expect(sync.CALCIO_SUBJECT_REGEX).toBeInstanceOf(RegExp);
-    expect(sync.SUGGESTER).toBe('bedrock');
-    expect(sync.BEDROCK_MODEL_ID).toBeTypeOf('string');
+    expect(sync.SUGGESTER).toBe('anthropic');
+    expect(sync.ANTHROPIC_MODEL_ID).toBeTypeOf('string');
 
-    const fake = { ...only(SYNC_CONFIG_KEYS), SUGGESTER: 'fake', BEDROCK_MODEL_ID: '', BEDROCK_REGION: '' };
+    const fake = { ...only(SYNC_CONFIG_KEYS), SUGGESTER: 'fake', ANTHROPIC_API_KEY: '', ANTHROPIC_MODEL_ID: '' };
     expect(loadSyncConfig(fake).SUGGESTER).toBe('fake');
-    // AI off in production: no Bedrock keys needed either.
+    // AI off in production: no Anthropic keys needed either.
     expect(loadSyncConfig({ ...fake, SUGGESTER: 'off' }).SUGGESTER).toBe('off');
-    expect(() => loadSyncConfig({ ...only(SYNC_CONFIG_KEYS), BEDROCK_MODEL_ID: '' })).toThrow(/BEDROCK_MODEL_ID/);
+    expect(() => loadSyncConfig({ ...only(SYNC_CONFIG_KEYS), ANTHROPIC_API_KEY: '' })).toThrow(/ANTHROPIC_API_KEY/);
   });
 
   it('loadApiConfig needs the sync, runtime and login keys (not LIVE_TESTS), and reports only those, without values', () => {

@@ -16,7 +16,7 @@ import {
 import type { LogFields, Logger, SyncService } from '@budget-helper/app-services';
 import { REPO_ROOT, readEnvFile } from './env-file.js';
 
-export { bedrockProfileOf, createSuggester } from '@budget-helper/adapters';
+export { createSuggester } from '@budget-helper/adapters';
 
 export interface SyncEnv {
   config: SyncConfig;

@@ -773,7 +773,7 @@ export class SyncService {
 
   /**
    * The AI's judgment fields for a row. If the suggester fails (after its own retry), the deterministic placeholders
-   * are used and the suggestion is flagged, so a Bedrock outage or throttle never loses a known-sender email.
+   * are used and the suggestion is flagged, so an AI outage or throttle never loses a known-sender email.
    */
   private async enrich(
     request: PurchaseEnrichmentRequest,

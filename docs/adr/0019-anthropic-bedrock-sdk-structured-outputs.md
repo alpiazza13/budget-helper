@@ -1,6 +1,6 @@
 # ADR-0019: Claude on Bedrock through Anthropic's Bedrock SDK, with structured outputs
 
-- Status: accepted
+- Status: superseded by [ADR-0027](0027-anthropic-api-direct.md) (Bedrock access was refused; structured outputs, effort and the one retry carry over)
 - Date: 2026-11-23
 
 ## Context

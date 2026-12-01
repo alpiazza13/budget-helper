@@ -17,7 +17,8 @@ const fills: Record<string, string> = {
   LOGIN_OAUTH_CLIENT_ID: 'sentinel-login-client',
   LOGIN_OAUTH_CLIENT_SECRET: 'sentinel-login-secret',
   SESSION_JWT_SECRET: Buffer.alloc(48, 9).toString('base64'),
-  BEDROCK_MODEL_ID: 'sentinel-model-id',
+  ANTHROPIC_API_KEY: 'sk-ant-sentinel-key-value',
+  ANTHROPIC_MODEL_ID: 'sentinel-model-id',
 };
 
 function syntheticEnv(overrides: Record<string, string | null> = {}): string {

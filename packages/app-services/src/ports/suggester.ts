@@ -1,6 +1,6 @@
 /*
  * The suggester (ARCHITECTURE §2): fills the judgment fields of a suggestion. Implemented by the deterministic
- * `FakeSuggester` (`SUGGESTER=fake`) and `BedrockSuggester` (Stage 5b). It never decides amounts, dates, routing or
+ * `FakeSuggester` (`SUGGESTER=fake`) and `ClaudeSuggester` (Stage 5b). It never decides amounts, dates, routing or
  * accounts of emails a parser handles: those come from the parsers and the domain (CLAUDE.md rule 4). For unparsed
  * emails, `fallbackExtract` proposes a whole row, but its amount is a quote that the domain checks against the email
  * text (`fallbackDraft`). Implementations validate their output with the contracts' zod schemas, retry once, and
@@ -32,7 +32,7 @@ export interface SuggestionContext {
 }
 
 export interface SuggesterPort {
-  /** Recorded on every suggestion (`modelId`), e.g. `fake` or a Bedrock model ID. */
+  /** Recorded on every suggestion (`modelId`), e.g. `fake` or a Claude model ID. */
   readonly modelId: string;
   /**
    * Whether calls reach an AI model (and cost money). `false` for the placeholder suggesters (`SUGGESTER=off`/`fake`):

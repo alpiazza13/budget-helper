@@ -21,7 +21,9 @@ flowchart LR
     DDB[(DynamoDB)]
     S3R[(S3: raw emails)]
     SSM[SSM Parameter Store]
-    BR[Bedrock]
+  end
+  subgraph Anthropic
+    AI[Claude API, US-only]
   end
   User((User browser)) --> CF
   CF -->|/*| S3W
@@ -29,7 +31,7 @@ flowchart LR
   SCH --> SYNC
   API -->|Sync now: async invoke| SYNC
   API --> DDB & S3R & GS & GM
-  SYNC --> GM & DDB & S3R & BR & GS
+  SYNC --> GM & DDB & S3R & AI & GS
   API --> GO
   API & SYNC --> SSM
 ```
@@ -40,7 +42,7 @@ Locally, the same code runs as:
 - the sync worker as a CLI (`pnpm sync`), plus an optional interval runner (`pnpm sync:watch`)
 - DynamoDB Local in Docker Compose
 - a filesystem blob store (`.data/blobs/`)
-- the real Gmail (`GMAIL_RESOLVE_ACTION` `none` or `label`, never `trash`), a **dev copy** of the spreadsheet, and real Bedrock, or `SUGGESTER=fake` for offline work
+- the real Gmail (`GMAIL_RESOLVE_ACTION` `none` or `label`, never `trash`), a **dev copy** of the spreadsheet, and the real Anthropic API (`SUGGESTER=anthropic`), or `SUGGESTER=fake` for offline work
 
 ## 2. Repository layout (pnpm workspace)
 
@@ -72,7 +74,7 @@ budget-helper/
 │  ├─ app-services/        # orchestration with ports: SyncService, PublishService, ReviewService
 │  │                       #   (+ `testing`: in-memory fakes of every port, used by app-services and api tests)
 │  ├─ adapters/            # implementations of ports: gmail, sheets, dynamo repos,
-│  │                       #   blob (fs/s3), bedrock suggester, fake suggester, clock, config,
+│  │                       #   blob (fs/s3), claude suggester, fake suggester, clock, config,
 │  │                       #   wiring/ (SyncService from config, Sync-now triggers; shared by scripts and api)
 │  └─ api-client/          # generated OpenAPI spec + types (src/generated/, committed; pnpm gen:openapi)
 ├─ infra/                  # AWS CDK (TypeScript)
@@ -91,7 +93,7 @@ budget-helper/
 └─ CLAUDE.md
 ```
 
-**Dependency rule**: `domain` depends only on `contracts`. `app-services` depends on `domain` + port *interfaces*. `adapters` implement those ports. `apps/*` wire everything together. This is what makes the domain heavily unit-testable and lets e2e tests swap Google/Bedrock for fakes.
+**Dependency rule**: `domain` depends only on `contracts`. `app-services` depends on `domain` + port *interfaces*. `adapters` implement those ports. `apps/*` wire everything together. This is what makes the domain heavily unit-testable and lets e2e tests swap Google and the AI for fakes.
 
 The rule is enforced by tooling ([ADR-0013](adr/0013-toolchain.md)): `eslint.boundaries.js` lists which workspace packages each package may import (`no-restricted-imports`), and bans Node built-ins, I/O clients, I/O globals (`fetch`, `process`, …) and dynamic `import()` in `contracts`, `domain` and `app-services` (which reaches the outside world only through ports). Each package's tsconfig has `rootDir: "src"`, so relative imports into another package fail to compile; packages import each other only through `@budget-helper/<name>`.
 
@@ -120,7 +122,7 @@ interface SyncTrigger   { start(runId): Promise<void> }   // "Sync now": hand a 
 `SyncTrigger` (`ports/sync-trigger.ts`) has two adapters (`packages/adapters/src/wiring/sync-trigger.ts`): `InProcessSyncTrigger` (local API: runs `SyncService.run()` in the background in the API process and logs its summary) and `LambdaSyncTrigger` (AWS, used when `SYNC_FUNCTION_NAME` is set, which the API Lambda requires: an `InvocationType: Event` invoke with `{ runId }`; the sync Lambda must have `MaximumRetryAttempts: 0`, Stage 9a). The SyncService wiring itself (`createSyncService`, `createSuggester`, `createSheetsFor`, `createBlobStoreFor`) lives in `packages/adapters/src/wiring/sync.ts`, shared by the CLIs (`scripts/lib/sync-wiring.ts` is a thin wrapper), the local API and `lambda/sync.ts`.
 The suggester port (`ports/suggester.ts`) takes the requests built by the domain (`enrichmentRequest`: tab, amount, date, merchant text or Venmo note and counterparty *class*, never the counterparty's name; `fallbackRequest`: the redacted subject and text of an unparsed email, the sender as a class, the New York send date, and `mode: judgment_only` for a known sender) plus a `SuggestionContext` (rules text, per tab the Category and Method lists, recent rows, merchant memory; DESIGN §12), and returns the contracts' `PurchaseEnrichment` / `CalcioExtraction` / `FallbackExtraction` (zod-validated). A method that still fails after its retry throws; `SyncService` then uses `placeholderEnrichment` + `needs_review`, or leaves an unparsed email without a suggestion.
 - `FakeSuggester` (`packages/adapters/src/suggester/`, `SUGGESTER=off` for AI-off production, `SUGGESTER=fake` for dev/tests; it records `off` or `fake` as the suggestion's `modelId`) is deterministic and offline: the merchant text or Venmo note as the description, category `Uncategorized`, and every fallback "not budget-related".
-- `BedrockSuggester` (`packages/adapters/src/bedrock/`, `SUGGESTER=bedrock`, [ADR-0019](adr/0019-anthropic-bedrock-sdk-structured-outputs.md)) calls Claude through Anthropic's Bedrock SDK, signed with `AWS_PROFILE`. It uses structured outputs with JSON schemas from versioned prompt templates (`prompts/enrich-purchase.v1.ts`, `prompts/fallback-extract.v1.ts`), effort `low`, a 30 s timeout and one retry for throttling, 5xx, timeouts or an invalid answer; then it throws a value-free `BedrockSuggesterError` (`code` such as `http_429`, `invalid_output`, `refusal`). It logs token counts and codes only. Calcio uses the fake extraction until Stage 5c.
+- `ClaudeSuggester` (`packages/adapters/src/claude/`, `SUGGESTER=anthropic`, [ADR-0027](adr/0027-anthropic-api-direct.md)) calls Claude through Anthropic's API with `ANTHROPIC_API_KEY`, passed explicitly to the SDK client (`createAnthropicClient`) so no other credential on the machine is ever used. The client also pins the API host and turns SDK logging and tracing off, so `ANTHROPIC_BASE_URL` can't redirect it and `ANTHROPIC_LOG=debug` can't print prompts, and it refuses to start while `ANTHROPIC_CUSTOM_HEADERS` is set (the SDK would let it replace the key). Every request sets `inference_geo: 'us'` (US-only processing). It uses structured outputs with JSON schemas from versioned prompt templates (`prompts/enrich-purchase.v1.ts`, `prompts/fallback-extract.v1.ts`), effort `low`, a 30 s timeout, no SDK retries and one retry of its own for throttling, 5xx (including the API's 529 "overloaded"), timeouts or an invalid answer; then it throws a value-free `ClaudeSuggesterError` (`code` such as `http_429`, `http_401`, `invalid_output`, `refusal`). It logs (`ai.call`, `ai.retry`, and `ai.failed` with the final code before it throws, since `SyncService` reports only the error's class name) token counts, stop reasons, where the request ran and codes only. Calcio uses the fake extraction until Stage 5c.
 
 Persistence ports live in `packages/app-services/src/ports/persistence.ts`, with the shared `VersionConflictError` and `AlreadyExistsError`. `BlobPort` uses `Uint8Array`, not Node's `Buffer`, because app-services does no I/O. `get` returns `undefined` for a missing key.
 
@@ -288,7 +290,7 @@ sequenceDiagram
   participant G as Gmail
   participant D as Dynamo/Blob
   participant P as Domain (parse/route)
-  participant AI as Bedrock
+  participant AI as Claude API
   S->>M: acquire lock#sync (lease 5 min, renewed when half is left)
   S->>M: read cursor (none → "run pnpm sync:init")
   S->>G: history.list(historyId) [404 → messages.list(all mail, after: last success − 1 day)] or, with only startFrom, messages.list(all mail, after: startFrom)
@@ -379,7 +381,7 @@ All config is read once by `packages/adapters/src/config.ts`, validated with zod
 | API | Vitest calling `app.request()` (Hono), with app-services' in-memory fakes (`testing`) behind the routes | authz matrix, CSRF, validation, error codes, approve → one row, Retry-After |
 | Web | Vitest (jsdom) + React Testing Library + MSW, synthetic data only; an unhandled request fails the test | the form model (amounts, strict picks, tabs, drafts), the client (CSRF header, error codes, contract checks), sign-in gate and 401, inbox, approve/edit/reject request bodies, optimistic removal and rollback on `version_conflict`, `sheet_busy`, `publish_failed`, candidate picking, retry of stuck publishes, Sync now and `Retry-After`, Needs attention → Add to budget (the form in the same pane with its row prefilled, the approve body, back to Needs attention; no leave prompt when untouched; refusals; who sees the button), Ask partner (the configured label on cards and the chip, the filter in the URL, the flag and hand-back bodies, hand back saving edits first, a reader sees no buttons, the history lines) |
 | E2E | Playwright (Chromium, `pnpm e2e`, its own CI job) against the e2e API: the real `createApp` over app-services' in-memory fakes with a synthetic seed, `NODE_ENV=test` ([ADR-0022](adr/0022-e2e-against-in-memory-api.md); LOCAL_DEV "End-to-end tests") | sign-in (`POST /api/auth/test-login`), approve, edit then approve, reject with a note, reimbursement (pick row → the row's price goes down), the email viewer in a real browser (sandbox, every remote load blocked by the CSP, inert links), Needs attention → Dismiss → History, Needs attention → Add to budget → approve (the row in the fake sheet), Ask partner (flag, the filtered list with the e2e API's label "Ask Partner Name", hand back with an edit, approve), rules save (admin) and read-only (reader); rows checked in the fake sheet |
-| AI eval | `pnpm eval` (`scripts/eval.ts`) | runs the Bedrock suggester, with the real rules and dev-sheet context, over: the parser fixtures with an owner-written `enrichment.expected.json`, the published suggestions in the local DB, and the synthetic unparsed emails in `scripts/eval/fallback-cases.json` (scored on the final draft). Reports agreement per field. `--fake` runs offline. At most the 50 most recently published suggestions are used, so a run is bounded (about 24 + 50 calls; not counted in the daily AI limit). Not part of CI (costs Bedrock tokens, under about $1 per run at Haiku 4.5's Bedrock price; DESIGN §12). |
+| AI eval | `pnpm eval` (`scripts/eval.ts`) | runs the Claude suggester, with the real rules and dev-sheet context, over: the parser fixtures with an owner-written `enrichment.expected.json`, the published suggestions in the local DB, and the synthetic unparsed emails in `scripts/eval/fallback-cases.json` (scored on the final draft). Reports agreement per field. `--fake` runs offline. At most the 50 most recently published suggestions are used, so a run is bounded (about 24 + 50 calls; not counted in the daily AI limit). Not part of CI (costs Anthropic API tokens, about $0.10 per full run at Haiku 5.5's price; DESIGN §12). |
 
 **Live Google tests** run only via `pnpm test:live`, never in `pnpm test` or CI, and refuse to start unless `LIVE_TESTS=1`. They read the repo's `.env` only, never `--env` or `.env.prod-local`; only `LIVE_TESTS` itself may come from the shell. The Sheets tests abort unless the spreadsheet's title contains `(dev)`, write only to a throwaway `bh-live-<ulid>` tab that they delete afterwards, and only read the real tabs (header check). The Gmail tests are read-only, with `GMAIL_RESOLVE_ACTION` forced to `none`; one compares the listing search with and without `-label:processed` (it must hide nothing while the label is missing). Assertions compare booleans, counts and synthetic values, so no email or sheet content is printed.
 

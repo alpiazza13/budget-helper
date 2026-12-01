@@ -1,9 +1,10 @@
 /**
- * `pnpm eval [--env <file>] [--fake] [--show] [--only enrich|fallback]` (ARCHITECTURE §10): runs the Bedrock suggester
- * over the eval cases and reports field-level agreement. Costs Bedrock tokens (about 24 calls plus at most 50 approval cases; under about $1 at Haiku 4.5's Bedrock price, DESIGN §12); never part of CI.
+ * `pnpm eval [--env <file>] [--fake] [--show] [--only enrich|fallback]` (ARCHITECTURE §10): runs the Claude suggester
+ * over the eval cases and reports field-level agreement. Costs Anthropic API tokens (about 24 calls plus at most 50
+ * approval cases; about $0.10 at Haiku 5.5's price, DESIGN §12); never part of CI.
  *
  * Context is real, as in sync: the active parsing rules (local DB), and the dev sheet's categories and recent rows
- * (read-only). `--fake` runs the harness with the fake suggester (no network to Bedrock, no cost). `--show` prints
+ * (read-only). `--fake` runs the harness with the fake suggester (no AI calls, no cost). `--show` prints
  * the values for fixture and synthetic cases (scrubbed or made up); history cases (real approvals) never print values.
  * See scripts/lib/eval.ts for the cases and the scoring.
  */
@@ -55,19 +56,19 @@ const p = syncPersistence(env);
 const usage = { calls: 0, inputTokens: 0, outputTokens: 0, retries: 0 };
 const logger: Logger = {
   info: (event, fields?: LogFields) => {
-    if (event !== 'bedrock.call') return;
+    if (event !== 'ai.call') return;
     usage.calls++;
     usage.inputTokens += Number(fields?.inputTokens ?? 0);
     usage.outputTokens += Number(fields?.outputTokens ?? 0);
   },
   warn: (event) => {
-    if (event === 'bedrock.retry') usage.retries++;
+    if (event === 'ai.retry') usage.retries++;
   },
   error: () => undefined,
 };
 
 const fake = values.fake === true;
-const suggester = createSuggester(config, logger, fake ? 'fake' : 'bedrock');
+const suggester = createSuggester(config, logger, fake ? 'fake' : 'anthropic');
 const show = values.show === true;
 
 function readFixtures(): Map<string, FixtureFiles> {
@@ -120,7 +121,7 @@ async function published(): Promise<Suggestion[]> {
 try {
   const rules = await p.rules.getActive();
   console.log(
-    `eval: suggester ${fake ? 'fake (no Bedrock)' : suggester.modelId}; prompts ${PROMPT_VERSIONS.join(', ')}; ` +
+    `eval: suggester ${fake ? 'fake (no AI)' : suggester.modelId}; prompts ${PROMPT_VERSIONS.join(', ')}; ` +
       `rules ${rules ? `version ${rules.version}` : 'none set'}`,
   );
   const ctx = await context();
@@ -200,7 +201,7 @@ try {
   console.log('\nAgreement:');
   for (const line of formatScores(scores)) console.log(line);
   console.log(
-    `\n${usage.calls} Bedrock call(s), ${usage.retries} retr(ies), ${usage.inputTokens} input / ` +
+    `\n${usage.calls} AI call(s), ${usage.retries} retr(ies), ${usage.inputTokens} input / ` +
       `${usage.outputTokens} output tokens; ${failures} case(s) failed.`,
   );
   process.exitCode = failures > 0 ? 1 : 0;
