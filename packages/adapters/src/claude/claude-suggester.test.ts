@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { LogFields, Logger, SuggestionContext } from '@budget-helper/app-services';
 import type { FallbackRequest, PurchaseEnrichmentRequest } from '@budget-helper/domain';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ClaudeSuggester,
   ClaudeSuggesterError,
@@ -112,7 +112,20 @@ describe('createAnthropicClient', () => {
     messages: [{ role: 'user', content: 'hi' }],
   };
 
-  it('sends the configured key, not one from the environment', async () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("sends the configured key to Anthropic's host, ignoring the shell's key, base URL and debug logging", async () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-from-the-shell');
+    vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'token-from-the-shell');
+    vi.stubEnv('ANTHROPIC_BASE_URL', 'https://gateway.example.com');
+    vi.stubEnv('ANTHROPIC_LOG', 'debug');
+    const printed = vi.fn();
+    for (const level of ['debug', 'info', 'warn', 'error', 'log'] as const) {
+      vi.spyOn(console, level).mockImplementation(printed);
+    }
     const { calls, fetch } = recordingFetch(200, {
       id: 'msg_test',
       type: 'message',
@@ -129,6 +142,9 @@ describe('createAnthropicClient', () => {
     // This SDK release sends the key as `authorization`; older ones used `x-api-key`. Either way, it's ours.
     const sent = `${calls[0]?.headers.get('x-api-key') ?? ''} ${calls[0]?.headers.get('authorization') ?? ''}`;
     expect(sent).toContain('sk-ant-test-placeholder');
+    expect(sent).not.toMatch(/from-the-shell/);
+    // ANTHROPIC_LOG=debug would print the request body (the prompt): nothing is printed.
+    expect(printed).not.toHaveBeenCalled();
   });
 
   it('never retries by itself: our suggester owns the one retry', async () => {

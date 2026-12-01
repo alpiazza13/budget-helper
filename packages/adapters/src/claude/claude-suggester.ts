@@ -43,13 +43,27 @@ export class ClaudeSuggesterError extends Error {
   }
 }
 
+export const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
+
 /**
- * The Anthropic API client with the key passed explicitly, so the SDK never falls back to another credential on the
- * machine (an `ANTHROPIC_API_KEY` in the shell, or a CLI login profile). No SDK retries: we retry once ourselves.
+ * The Anthropic API client, with everything that matters pinned here rather than read from the shell or the Lambda
+ * environment by the SDK:
+ * - the key is passed explicitly, so no other credential on the machine is used (`ANTHROPIC_API_KEY`,
+ *   `ANTHROPIC_AUTH_TOKEN`, a CLI login profile);
+ * - the base URL, so `ANTHROPIC_BASE_URL` (e.g. a gateway set up for another tool) can't send the key and the email
+ *   text to another host;
+ * - SDK logging off, so `ANTHROPIC_LOG=debug` can't print request bodies (prompts with email text; CLAUDE.md rule 8);
+ *   failures are reported by our own value-free error;
+ * - OpenTelemetry off, so no tracer can record request content.
+ * `ANTHROPIC_CUSTOM_HEADERS` is still applied by the SDK (it can't be turned off): it only adds headers.
+ * No SDK retries: we retry once ourselves.
  */
 export function createAnthropicClient(opts: { apiKey: string; fetch?: typeof fetch }): MessagesClient {
   const client = new Anthropic({
     apiKey: opts.apiKey,
+    baseURL: ANTHROPIC_BASE_URL,
+    logLevel: 'off',
+    openTelemetry: false,
     timeout: CLAUDE_TIMEOUT_MS,
     maxRetries: 0,
     ...(opts.fetch === undefined ? {} : { fetch: opts.fetch }),
