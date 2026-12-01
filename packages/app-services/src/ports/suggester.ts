@@ -51,6 +51,13 @@ export interface SuggestionContext {
   memory: readonly MemoryEntry[];
 }
 
+/** What the AI gets besides a calcio log (DESIGN §9): the rules, and the venues already used in the tab. */
+export interface CalcioContext {
+  rulesText?: string;
+  /** The past year's Locations, most recently used first (`recentLocations`), so a guess names a real venue. */
+  venues: readonly string[];
+}
+
 export interface SuggesterPort {
   /** Recorded on every suggestion (`modelId`), e.g. `fake` or a Claude model ID. */
   readonly modelId: string;
@@ -61,8 +68,11 @@ export interface SuggesterPort {
   readonly usesAi: boolean;
   /** Description, category and period for one row on a spending tab. */
   enrichPurchase(input: PurchaseEnrichmentRequest, context: SuggestionContext): Promise<PurchaseEnrichment>;
-  /** Date (resolved in New York against `sentAt`), duration, team, notes and a venue guess from a calcio log. */
-  extractCalcio(input: CalcioExtractionRequest): Promise<CalcioExtraction>;
+  /**
+   * Date (resolved in New York against `sentAt`), duration, team, the lead-in to cut and a venue guess from a
+   * (redacted) calcio log. Code checks the answer and makes the notes (`buildDraft`).
+   */
+  extractCalcio(input: CalcioExtractionRequest, context: CalcioContext): Promise<CalcioExtraction>;
   /** Whether a redacted unparsed email is budget-related, and the row it suggests (ADR-0018). */
   fallbackExtract(input: FallbackRequest, context: SuggestionContext): Promise<FallbackExtraction>;
 }

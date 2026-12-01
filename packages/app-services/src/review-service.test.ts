@@ -811,6 +811,26 @@ describe('tabs and rules', () => {
     expect((await service().tabs())[0]).toMatchObject({ categories: ['Groceries'], methods: ['Cash'] });
   });
 
+  it("calcio's Location list: the past year's venues, most recently used first, cached 6 h (Stage 5c)", async () => {
+    const calcio = (date: string, location: string) => ({
+      date,
+      durationMinutes: 45,
+      location,
+      priceCents: 0,
+      notes: '',
+    });
+    sheets.type('calcio', 2, calcio('2025-10-01', 'Too Old'));
+    sheets.type('calcio', 3, calcio('2026-10-01', 'Field A'));
+    sheets.type('calcio', 4, calcio('2026-11-10', 'Field B'));
+    sheets.type('calcio', 5, calcio('2026-11-12', 'Field A'));
+    const tabs = await service().tabs();
+    expect(tabs[2]?.locations).toEqual(['Field A', 'Field B']);
+    expect(tabs[0]?.locations).toEqual([]);
+    // Cached: a sheet failure still serves it.
+    sheets.failReads = new Error('down');
+    expect((await service().tabs())[2]?.locations).toEqual(['Field A', 'Field B']);
+  });
+
   it('tab metadata with nothing readable or cached: no categories, the CARD_ROUTES methods', async () => {
     sheets.failReads = new Error('down');
     const tabs = await service().tabs();

@@ -329,8 +329,28 @@ export class PublishService {
     return only;
   }
 
-  /** Card purchases: final rows under `merchant#<normalized>`, which the AI context reads (DESIGN §12). */
+  /**
+   * Card purchases: final rows under `merchant#<normalized>`, which the AI context reads (DESIGN §12). Calcio logs:
+   * the final row under `calcio-team#<team>`, so the team's next log gets the venue the user approved (DESIGN §9).
+   */
   private async remember(s: Suggestion): Promise<void> {
+    if (s.kind === 'calcio' && s.calcioTeam !== undefined) {
+      for (const op of s.operations) {
+        if (op.type !== 'append' || op.tabKey !== 'calcio') continue;
+        try {
+          await this.deps.memory.put({
+            key: `calcio-team#${s.calcioTeam}`,
+            at: this.now(),
+            suggestionId: s.id,
+            tabKey: 'calcio',
+            row: op.row,
+          });
+        } catch (e) {
+          this.deps.logger.warn('publish.memory_failed', { suggestionId: s.id, error: describeError(e) });
+        }
+      }
+      return;
+    }
     const event = s.parsedEvent;
     if (s.kind !== 'purchase' || event?.type !== 'card_purchase') return;
     const normalized = normalizeMerchant(event.merchantRaw);

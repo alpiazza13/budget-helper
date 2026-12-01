@@ -92,6 +92,22 @@ describe('approve', () => {
     expect(lock.held.size).toBe(0);
   });
 
+  it('a calcio approval is remembered under its team, with the venue as approved (Stage 5c)', async () => {
+    const row = { date: '2026-11-19', durationMinutes: 45, location: 'Field B', priceCents: 0, notes: 'elders match' };
+    const s = await store(
+      suggestion(1, {
+        kind: 'calcio',
+        calcioTeam: 'elders',
+        parsedEvent: { type: 'calcio_log', text: 'x', sentAt: T0, sentDate: '2026-11-20' },
+        operations: [{ type: 'append', tabKey: 'calcio', row: { ...row, location: 'unknown' } }],
+      }),
+    );
+    const out = await service().approve(s.id, 0, USER, [{ type: 'append', tabKey: 'calcio', row }]);
+    expect(out.status).toBe('published');
+    expect(memory.entries.get('calcio-team#elders')?.[0]).toMatchObject({ tabKey: 'calcio', row, suggestionId: s.id });
+    expect([...memory.entries.keys()]).toEqual(['calcio-team#elders']);
+  });
+
   it('publishes edited operations, validated against the strict schemas', async () => {
     const s = await store(suggestion(1));
     const edited = [appendOp({ description: 'Deli lunch', category: 'Lunch' })];

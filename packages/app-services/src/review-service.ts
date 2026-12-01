@@ -56,6 +56,7 @@ import { manualSuggestionIdFor } from './suggestion-id.js';
 import { ServiceError, notFound, versionConflict } from './service-error.js';
 import { describeError } from './sync-service.js';
 import { loadTabLists } from './tab-lists.js';
+import { loadCalcioLocations } from './calcio-locations.js';
 
 /** "Sync now" is refused if a run or request started less than this long ago (owner decision, Stage 5b). */
 export const SYNC_COOLDOWN_MS = 5 * 60_000;
@@ -474,10 +475,17 @@ export class ReviewService {
         tabKey,
         headers: [...def.headers],
         dateFormat: def.dateFormat,
-        ...(spending ? await this.lists(tabKey) : { categories: [], methods: [] }),
+        ...(spending
+          ? { ...(await this.lists(tabKey)), locations: [] }
+          : { categories: [], methods: [], locations: await this.locations() }),
       });
     }
     return out;
+  }
+
+  /** The calcio Location list (`calcio-locations.ts`: the past year's venues, 6 h cache, never fails). */
+  private async locations(): Promise<string[]> {
+    return [...(await loadCalcioLocations(this.deps, { logPrefix: 'meta', describe: describeError }))];
   }
 
   /** The tab's Category and Method lists (`tab-lists.ts`: the sheet's dropdowns, 6 h cache, never fails). */
