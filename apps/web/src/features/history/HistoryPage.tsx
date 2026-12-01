@@ -63,7 +63,7 @@ export function HistoryPage() {
       }
       detail={
         id !== undefined ? (
-          <SuggestionPane key={id} id={id} nextId={undefined} />
+          <SuggestionPane key={id} id={id} />
         ) : messageId !== undefined ? (
           <EmailPane key={messageId} messageId={messageId} onDismissed={() => undefined} />
         ) : undefined

@@ -21,13 +21,13 @@ const STATUS_LABEL = {
 
 export function SuggestionPane({
   id,
-  nextId,
   onResolved,
 }: {
   id: string;
-  /** The inbox: open this one after an approve or reject (`undefined`: back to the list). */
-  nextId?: string | undefined;
-  /** Replaces the inbox's move-on (Needs attention, after "Add to budget"). */
+  /**
+   * Where to go after an approve, reject or hand back: the inbox opens the next suggestion (keeping `?ask=partner`),
+   * Needs attention goes back to its list. Without it: back to the inbox.
+   */
   onResolved?: () => void;
 }) {
   const detail = useSuggestion(id);
@@ -90,7 +90,7 @@ export function SuggestionPane({
         onResolved={
           onResolved ??
           (() => {
-            void navigate(nextId === undefined ? '/' : `/suggestions/${nextId}`);
+            void navigate('/');
           })
         }
       />
