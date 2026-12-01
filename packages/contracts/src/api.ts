@@ -194,6 +194,12 @@ export const TabMeta = z.strictObject({
   categories: z.array(z.string()),
   /** Method options (spending tabs): the Method column's dropdown, or else `CARD_ROUTES` methods for the tab + `Venmo`. */
   methods: z.array(z.string()),
+  /**
+   * Location options (calcio): the distinct Locations of rows dated in the past 365 days, most recently used first.
+   * The column isn't a dropdown in the sheet, so the editor also lets the user type a new one. Empty for the spending
+   * tabs or when the sheet couldn't be read.
+   */
+  locations: z.array(z.string()),
 });
 export type TabMeta = z.infer<typeof TabMeta>;
 

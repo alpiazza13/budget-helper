@@ -9,10 +9,16 @@
  * stop reasons and error codes (CLAUDE.md rule 8).
  */
 import Anthropic from '@anthropic-ai/sdk';
-import { SuggesterError, type Logger, type SuggesterPort, type SuggestionContext } from '@budget-helper/app-services';
-import { FallbackExtraction, LocalDate, PurchaseEnrichment, type CalcioExtraction } from '@budget-helper/contracts';
+import {
+  SuggesterError,
+  type CalcioContext,
+  type Logger,
+  type SuggesterPort,
+  type SuggestionContext,
+} from '@budget-helper/app-services';
+import { CalcioExtraction, FallbackExtraction, LocalDate, PurchaseEnrichment } from '@budget-helper/contracts';
 import type { CalcioExtractionRequest, FallbackRequest, PurchaseEnrichmentRequest } from '@budget-helper/domain';
-import { FakeSuggester } from '../suggester/fake-suggester.js';
+import { CALCIO_EXTRACT_V1 } from './prompts/calcio-extract.v1.js';
 import { ENRICH_PURCHASE_V1 } from './prompts/enrich-purchase.v1.js';
 import { FALLBACK_EXTRACT_V1 } from './prompts/fallback-extract.v1.js';
 
@@ -30,7 +36,7 @@ const EFFORT = 'low' as const;
 /** Email text is processed in the US only (owner decision D4; billed at 1.1x). */
 export const INFERENCE_GEO = 'us';
 /** The prompt versions in use, for eval reports. */
-export const PROMPT_VERSIONS = [ENRICH_PURCHASE_V1.id, FALLBACK_EXTRACT_V1.id] as const;
+export const PROMPT_VERSIONS = [ENRICH_PURCHASE_V1.id, FALLBACK_EXTRACT_V1.id, CALCIO_EXTRACT_V1.id] as const;
 
 /**
  * A value-free failure: `code` is e.g. `invalid_output`, `refusal`, `http_429`, `timeout`. A `SuggesterError`, so the
@@ -116,7 +122,6 @@ export interface ClaudeSuggesterOptions {
 export class ClaudeSuggester implements SuggesterPort {
   readonly modelId: string;
   readonly usesAi = true;
-  private readonly calcio = new FakeSuggester();
 
   constructor(private readonly opts: ClaudeSuggesterOptions) {
     this.modelId = opts.modelId;
@@ -140,9 +145,30 @@ export class ClaudeSuggester implements SuggesterPort {
     return json;
   }
 
-  /** Until Stage 5c, calcio logs use the fake extraction (DESIGN §9). */
-  extractCalcio(input: CalcioExtractionRequest): Promise<CalcioExtraction> {
-    return this.calcio.extractCalcio(input);
+  /**
+   * A calcio log (DESIGN §9, Stage 5c): date, duration, team, the lead-in to cut, a venue guess and a period if the
+   * rules define one. A malformed date fails the answer (the sync then uses placeholders); the domain checks the rest.
+   */
+  async extractCalcio(input: CalcioExtractionRequest, context: CalcioContext): Promise<CalcioExtraction> {
+    return this.call('calcio', CALCIO_EXTRACT_V1.system, CALCIO_EXTRACT_V1.render(input, context), {
+      schema: CALCIO_EXTRACT_V1.schema,
+      parse: (j) => {
+        if (!isObject(j)) return undefined;
+        const venueGuess = optString(j.venue_guess);
+        const period = optString(j.period);
+        const r = CalcioExtraction.safeParse({
+          date: j.date,
+          durationMinutes: j.duration_minutes,
+          // Passed as is: a missing lead-in must fail the answer, not read as "no lead-in" (notes would keep it).
+          teamOrEvent: j.team_or_event,
+          leadIn: j.lead_in,
+          ...(venueGuess === undefined ? {} : { venueGuess }),
+          ...(period === undefined ? {} : { period }),
+          confidence: clamp01(Number(j.confidence)),
+        });
+        return r.success ? r.data : undefined;
+      },
+    });
   }
 
   async fallbackExtract(input: FallbackRequest, context: SuggestionContext): Promise<FallbackExtraction> {

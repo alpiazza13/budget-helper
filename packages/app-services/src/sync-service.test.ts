@@ -6,6 +6,7 @@ import {
   AI_CAP_WARNING,
   GIVE_UP_AFTER_MS,
   MAX_MESSAGE_RUNS,
+  REIMBURSEMENT_SCAN_LIMIT,
   SHEET_LOOKBACK_ROWS,
   SYNC_LOCK,
   SYNC_LOCK_TTL_MS,
@@ -139,6 +140,34 @@ function listing(messages: DecodedMessage[], nextHistoryId = '20', labels?: stri
 }
 
 const all = () => [...suggestions.items.values()];
+
+/** A friend's Venmo payback of `amountCents` on `date`, already published (its adjust written). */
+const publishedReimbursement = (date: string, amountCents: number): Suggestion => ({
+  id: '01JF0000000000000000000099',
+  kind: 'reimbursement',
+  status: 'published',
+  version: 3,
+  sourceMessageIds: ['older'],
+  aiOperations: [],
+  operations: [{ type: 'adjust', tabKey: 'spending', deltaCents: -amountCents }],
+  opStatus: [{ index: 0, state: 'done' }],
+  warnings: [],
+  confidence: 1,
+  rulesVersion: 0,
+  modelId: 'stub',
+  parsedEvent: {
+    type: 'venmo_payment',
+    direction: 'received',
+    counterpartyName: 'Pal Person',
+    amountCents,
+    note: 'dinner',
+    date,
+    envelope: { kind: 'direct', to: [] },
+  },
+  createdAt: `${date}T18:00:00.000Z`,
+  updatedAt: `${date}T18:00:00.000Z`,
+  publishedAt: `${date}T18:00:00.000Z`,
+});
 
 beforeEach(() => {
   clock = new FakeClock(NOON_NY + hours(48));
@@ -377,7 +406,12 @@ describe('SyncService.run', () => {
     sheets.fail = new GoogleApiError('sheets', 'findNextEmptyRow', 403, 'PERMISSION_DENIED', { tabKey: 'spending' });
     listing([wf('m1')]);
     const summary = await service().run();
-    expect(summary).toMatchObject({ suggestionsCreated: 1, duplicateCheckSkipped: ['spending'], cursorAdvanced: true });
+    // The other spending tab is read too: its Venmo rows are evidence for the reimbursed-row check (Stage 5c).
+    expect(summary).toMatchObject({
+      suggestionsCreated: 1,
+      duplicateCheckSkipped: ['spending', 'partner_spending'],
+      cursorAdvanced: true,
+    });
   });
 
   it('reads only the last rows of a long tab', async () => {
@@ -646,15 +680,15 @@ describe('SyncService.run', () => {
   });
 
   it('stores the email as unparsed when processing fails after the fetch, and moves on', async () => {
-    // Calcio extraction still throws on failure (until 5c); card enrichment degrades instead (see "Stage 5b").
-    suggester.fail = new Error('model exploded');
+    // A suggester failure degrades (Stage 5b/5c); a bug after it does not: here a row the strict schema refuses.
+    suggester.calcioAnswer = { date: '2026-11-20', durationMinutes: 45, teamOrEvent: '', leadIn: '', confidence: 2 };
     listing([{ id: 'm1', internalDate: NOON_NY, from: SELF, subject: 'calcio update', text: '45 minutes' }]);
     const summary = await service().run();
     expect(summary).toMatchObject({ stored: 1, unparsed: 1, processingErrors: 1, cursorAdvanced: true });
     expect(emails.items.get('m1')).toMatchObject({ disposition: 'unparsed', suggestionIds: [] });
     // Unknown errors are logged by name only: their message could contain content.
     const line = logger.lines.find((l) => l.event === 'sync.message.processing_error');
-    expect(line?.fields?.error).toBe('Error');
+    expect(line?.fields?.error).toMatch(/^\w+$/);
   });
 
   it('stops on the wrong mailbox or a revoked token, without advancing the cursor', async () => {
@@ -695,13 +729,217 @@ describe('SyncService.run', () => {
     expect(emails.items.get('u')?.resolved).toBeUndefined();
   });
 
-  it('makes a calcio suggestion flagged for review', async () => {
-    listing([{ id: 'c', internalDate: NOON_NY, from: SELF, subject: 'calcio update', text: '45 minutes, elders' }]);
-    await service().run();
-    expect(all()[0]).toMatchObject({
-      kind: 'calcio',
-      operations: [{ tabKey: 'calcio', row: { location: 'unknown', priceCents: 0 } }],
-      warnings: [{ code: 'needs_review' }],
+  describe('calcio (Stage 5c)', () => {
+    // Sent Fri 11/20 3 pm New York; "11/19" is yesterday.
+    const log = (id = 'c', text = 'Yesterday 11/19, 45 minutes, elders match,\nwe won 3-1 with Partner Name') => ({
+      id,
+      internalDate: NOON_NY,
+      from: SELF,
+      subject: 'calcio update',
+      text,
+    });
+    const answer = {
+      date: '2026-11-19',
+      durationMinutes: 45,
+      teamOrEvent: 'Elders',
+      leadIn: 'Yesterday 11/19, 45 minutes,',
+      confidence: 0.8,
+    };
+    const messages = () => all()[0]?.warnings.map((w) => w.message);
+
+    it('the AI reads the redacted log; notes are cut from the original; the venue comes from the tab', async () => {
+      sheets.rows.set('calcio', [
+        { date: '2026-10-01', priceCents: 0, location: 'Field A', notes: 'elders match, lost' },
+        { date: '2026-11-12', priceCents: 0, location: 'Field B', notes: 'elders, won' },
+        { date: '2026-11-13', priceCents: 0, location: 'Field C', notes: 'rangers' },
+      ]);
+      suggester.calcioAnswer = answer;
+      listing([log()]);
+      const summary = await service().run();
+      const [call] = suggester.calcioCalls;
+      expect(call?.input.text).toBe('Yesterday 11/19, 45 minutes, elders match,\nwe won 3-1 with [partner]');
+      expect(call?.context.venues).toEqual(['Field C', 'Field B', 'Field A']);
+      expect(all()[0]).toMatchObject({
+        kind: 'calcio',
+        calcioTeam: 'elders',
+        operations: [
+          {
+            tabKey: 'calcio',
+            row: {
+              date: '2026-11-19',
+              durationMinutes: 45,
+              location: 'Field B',
+              priceCents: 0,
+              notes: 'elders match, we won 3-1 with Partner Name',
+            },
+          },
+        ],
+        warnings: [],
+      });
+      expect(summary).toMatchObject({ aiCalls: 1 });
+      expect(memory.keys).toEqual(['calcio-team#elders']);
+    });
+
+    it('a remembered approval newer than the tab wins', async () => {
+      sheets.rows.set('calcio', [{ date: '2026-11-12', priceCents: 0, location: 'Field B', notes: 'elders' }]);
+      await memory.put({
+        key: 'calcio-team#elders',
+        at: '2026-11-15T20:00:00.000Z',
+        suggestionId: '01JF0000000000000000000000',
+        tabKey: 'calcio',
+        row: { date: '2026-11-14', durationMinutes: 60, location: 'Field M', priceCents: 0, notes: 'x' },
+      });
+      suggester.calcioAnswer = answer;
+      listing([log()]);
+      await service().run();
+      expect(all()[0]?.operations[0]).toMatchObject({ row: { location: 'Field M' } });
+    });
+
+    it('a failed memory read after the AI call: the tab’s venue, no retry, one AI call', async () => {
+      sheets.rows.set('calcio', [{ date: '2026-11-12', priceCents: 0, location: 'Field B', notes: 'elders' }]);
+      memory.latest = () => Promise.reject(new Error('dynamo down'));
+      suggester.calcioAnswer = answer;
+      listing([log()]);
+      const summary = await service().run();
+      expect(all()[0]?.operations[0]).toMatchObject({ row: { location: 'Field B' } });
+      expect(summary).toMatchObject({ aiCalls: 1, cursorAdvanced: true, suggestionsCreated: 1 });
+      expect(suggester.calcioCalls).toHaveLength(1);
+    });
+
+    it('no venue known: the guess, flagged', async () => {
+      suggester.calcioAnswer = { ...answer, venueGuess: 'Field Z' };
+      listing([log()]);
+      await service().run();
+      expect(all()[0]?.operations[0]).toMatchObject({ row: { location: 'Field Z' } });
+      expect(messages()).toEqual(['the venue is a guess: check it']);
+    });
+
+    it('an AI failure still gives a suggestion with placeholders, naming the cause', async () => {
+      suggester.fail = new SuggesterError('http_401', false);
+      listing([log()]);
+      const summary = await service().run();
+      expect(all()[0]).toMatchObject({
+        kind: 'calcio',
+        operations: [{ row: { date: '2026-11-20', durationMinutes: 0, location: 'unknown' } }],
+      });
+      expect(all()[0]?.calcioTeam).toBeUndefined();
+      expect(messages()?.[0]).toMatch(
+        /^the AI could not read this log, so the date, duration and notes are placeholders: /,
+      );
+      expect(summary).toMatchObject({ aiFailures: 1, aiFailureCode: 'http_401', suggestionsCreated: 1 });
+    });
+
+    it('over the AI limit: placeholders, flagged, the AI not called', async () => {
+      listing([log()]);
+      const summary = await service({ maxAiCallsPerRun: 0 }).run();
+      expect(suggester.calcioCalls).toEqual([]);
+      expect(messages()?.[0]).toBe('the AI call limit was reached: the date, duration and notes are placeholders');
+      expect(summary).toMatchObject({ aiCallsSkipped: 1, suggestionsCreated: 1 });
+    });
+
+    it('without AI (SUGGESTER=off/fake): placeholders, not counted, venue flagged', async () => {
+      suggester.usesAi = false;
+      listing([log()]);
+      const summary = await service().run();
+      expect(all()[0]?.operations[0]).toMatchObject({ row: { date: '2026-11-20', location: 'unknown' } });
+      expect(messages()).toEqual(['no venue known: fill in the location']);
+      expect(summary).toMatchObject({ aiCalls: 0 });
+    });
+  });
+
+  describe('reimbursed-row duplicate check (Stage 5c)', () => {
+    // The plan's case: alert $72.89 on 11/20, the partner paid back $36.45, the row is $36.44 now.
+    it('flags a card append whose net row is in the tab, from the partner tab’s Venmo row', async () => {
+      sheets.rows.set('spending', [{ date: '2026-11-20', priceCents: 3644 }]);
+      sheets.rows.set('partner_spending', [{ date: '2026-11-20', priceCents: 3645, method: 'Venmo' }]);
+      listing([wf('m1', '$72.89')]);
+      await service().run();
+      expect(all()[0]?.warnings).toContainEqual({
+        code: 'possible_duplicate',
+        opIndex: 0,
+        message: 'a row on this date matches this amount minus a reimbursement already applied',
+      });
+    });
+
+    it('from a reimbursement the app published', async () => {
+      sheets.rows.set('spending', [{ date: '2026-11-20', priceCents: 3644 }]);
+      await suggestions.create(publishedReimbursement('2026-11-21', 3645));
+      listing([wf('m1', '$72.89')]);
+      await service().run();
+      expect(
+        all()
+          .find((s) => s.sourceMessageIds[0] === 'm1')
+          ?.warnings.map((w) => w.code),
+      ).toEqual(['possible_duplicate']);
+    });
+
+    it('pages the published listing and stops at 60 days; a failed listing only leaves that evidence out', async () => {
+      sheets.rows.set('spending', [{ date: '2026-11-20', priceCents: 3644 }]);
+      const recent = publishedReimbursement('2026-11-21', 3645);
+      const old = { ...publishedReimbursement('2026-08-01', 3645), id: '01JF0000000000000000000098' };
+      await suggestions.create(recent);
+      await suggestions.create(old);
+      const pages: (string | undefined)[] = [];
+      suggestions.listByStatus = (status, page) => {
+        pages.push(page?.cursor);
+        if (status !== 'published') return Promise.resolve({ items: [] });
+        // One per page, newest first, like the real index's pages.
+        return Promise.resolve(
+          page?.cursor === undefined ? { items: [recent], cursor: 'p2' } : { items: [old], cursor: 'p3' },
+        );
+      };
+      listing([wf('m1', '$72.89')]);
+      await service().run();
+      expect(
+        all()
+          .find((s) => s.sourceMessageIds[0] === 'm1')
+          ?.warnings.map((w) => w.code),
+      ).toEqual(['possible_duplicate']);
+      // Stopped at the old one: page p3 was never asked for.
+      expect(pages).not.toContain('p3');
+
+      suggestions.listByStatus = (status) =>
+        status === 'published' ? Promise.reject(new Error('down')) : Promise.resolve({ items: [] });
+      listing([wf('m2', '$72.89')]);
+      const summary = await service().run();
+      expect(summary).toMatchObject({ suggestionsCreated: 1 });
+      expect(logger.lines.some((l) => l.event === 'sync.duplicate_check.reimbursements_unavailable')).toBe(true);
+    });
+
+    it('stops after REIMBURSEMENT_SCAN_LIMIT suggestions', async () => {
+      let served = 0;
+      suggestions.listByStatus = (status, page) => {
+        if (status !== 'published') return Promise.resolve({ items: [] });
+        const items = Array.from({ length: 100 }, (_, i) => ({
+          ...publishedReimbursement('2026-11-21', 100),
+          id: `01JF00000000000000000${String(served + i).padStart(5, '0')}`,
+        }));
+        served += items.length;
+        return Promise.resolve({ items, cursor: `c${page?.cursor ?? ''}x` });
+      };
+      listing([wf('m1', '$72.89')]);
+      await service().run();
+      expect(served).toBeLessThanOrEqual(REIMBURSEMENT_SCAN_LIMIT + 100);
+    });
+
+    it('one warning when the exact check already flagged the same append (a pending suggestion)', async () => {
+      sheets.rows.set('spending', [{ date: '2026-11-20', priceCents: 3644 }]);
+      sheets.rows.set('partner_spending', [{ date: '2026-11-20', priceCents: 3645, method: 'Venmo' }]);
+      listing([wf('m1', '$72.89'), wf('m2', '$72.89')]);
+      await service().run();
+      const second = all().find((s) => s.sourceMessageIds[0] === 'm2');
+      expect(second?.warnings.filter((w) => w.code === 'possible_duplicate')).toHaveLength(1);
+    });
+
+    it('not without a known reimbursement, nor for an old published one', async () => {
+      sheets.rows.set('spending', [{ date: '2026-11-20', priceCents: 3644 }]);
+      await suggestions.create({
+        ...publishedReimbursement('2026-11-21', 3645),
+        createdAt: '2026-08-01T12:00:00.000Z',
+      });
+      listing([wf('m1', '$72.89')]);
+      await service().run();
+      expect(all().find((s) => s.sourceMessageIds[0] === 'm1')?.warnings).toEqual([]);
     });
   });
 

@@ -258,6 +258,102 @@ describe('a suggestion with no operations', () => {
   });
 });
 
+describe('calcio Location (Stage 5c)', () => {
+  const calcioRow = {
+    date: '2026-11-19',
+    durationMinutes: 45,
+    location: 'Field B',
+    priceCents: 0,
+    notes: 'elders match',
+  };
+  const calcio = (location: string) =>
+    suggestion({
+      kind: 'calcio',
+      operations: [{ type: 'append', tabKey: 'calcio', row: { ...calcioRow, location } }],
+    });
+  const approvalsOf = (s: Suggestion) => {
+    const approvals: unknown[] = [];
+    server.use(
+      http.post('*/api/suggestions/:id/approve', async ({ request }) => {
+        approvals.push(await request.json());
+        return HttpResponse.json({ ...s, status: 'published', version: 2 });
+      }),
+    );
+    return approvals;
+  };
+
+  it("picks from the past year's venues, most recent first, with a way to add one", async () => {
+    serveOne(calcio('Field B'));
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    await user.click(await screen.findByRole('combobox', { name: 'Location' }));
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual([
+      'Field B',
+      'Field A',
+      '+ New location…',
+    ]);
+  });
+
+  it('a new venue is typed in, and approved as typed', async () => {
+    const s = calcio('Field B');
+    serveOne(s);
+    const approvals = approvalsOf(s);
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    await user.click(await screen.findByRole('combobox', { name: 'Location' }));
+    await user.click(await screen.findByRole('option', { name: '+ New location…' }));
+    await user.type(screen.getByRole('textbox', { name: 'Location' }), 'Pier 9');
+    await user.click(screen.getByRole('button', { name: 'Approve with changes' }));
+    await waitFor(() => {
+      expect(approvals).toEqual([
+        { version: 0, operations: [{ type: 'append', tabKey: 'calcio', row: { ...calcioRow, location: 'Pier 9' } }] },
+      ]);
+    });
+  });
+
+  it('a value not in the list (the AI’s guess) shows as itself, marked new, and approves unchanged', async () => {
+    const s = calcio('Field Z');
+    serveOne(s);
+    const approvals = approvalsOf(s);
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    expect(await screen.findByRole('combobox', { name: 'Location' })).toHaveTextContent('Field Z');
+    await user.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => {
+      expect(approvals).toEqual([{ version: 0 }]);
+    });
+  });
+
+  it('Notes is a multi-line box, and what is typed there is approved', async () => {
+    const s = calcio('Field B');
+    serveOne(s);
+    const approvals = approvalsOf(s);
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    const notes = await screen.findByRole('textbox', { name: 'Notes' });
+    expect(notes.tagName).toBe('TEXTAREA');
+    await user.type(notes, ', scored twice');
+    await user.click(screen.getByRole('button', { name: 'Approve with changes' }));
+    await waitFor(() => {
+      expect(approvals).toEqual([
+        {
+          version: 0,
+          operations: [
+            { type: 'append', tabKey: 'calcio', row: { ...calcioRow, notes: 'elders match, scored twice' } },
+          ],
+        },
+      ]);
+    });
+  });
+
+  it('only Location offers a new value: Category, Method and Tab stay strict', async () => {
+    serveOne(suggestion());
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    for (const name of ['Category', 'Method', 'Tab']) {
+      await user.click(await screen.findByRole('combobox', { name }));
+      const options = (await screen.findAllByRole('option')).map((o) => o.textContent);
+      expect(options.some((o) => o.includes('New'))).toBe(false);
+      await user.keyboard('{Escape}');
+    }
+  });
+});
+
 describe('publish problems', () => {
   const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 

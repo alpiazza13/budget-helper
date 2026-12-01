@@ -25,6 +25,7 @@ import {
 import {
   TABS,
   headersMatch,
+  placeholderCalcio,
   type CalcioExtractionRequest,
   type FallbackRequest,
   type PurchaseEnrichmentRequest,
@@ -65,7 +66,7 @@ import {
   type SuggestionListFilter,
   type SuggestionsRepo,
 } from '../ports/persistence.js';
-import type { SuggesterPort, SuggestionContext } from '../ports/suggester.js';
+import type { CalcioContext, SuggesterPort, SuggestionContext } from '../ports/suggester.js';
 
 /** Deep copy of plain JSON data (app-services has no DOM/Node types, so no structuredClone). */
 const copy = <T>(v: T): T => (v === undefined ? v : (JSON.parse(JSON.stringify(v)) as T));
@@ -516,7 +517,11 @@ export class FakeSheets implements Pick<
   SheetPort,
   'findNextEmptyRow' | 'readRows' | 'readCategoryVocab' | 'readDropdownLists'
 > {
-  readonly rows = new Map<TabKey, { date: string; priceCents: number; category?: string }[]>();
+  /** Rows per tab; calcio rows also take `location` and `notes`, spending rows `method`. */
+  readonly rows = new Map<
+    TabKey,
+    { date: string; priceCents: number; category?: string; method?: string; location?: string; notes?: string }[]
+  >();
   readonly vocab = new Map<SpendingTabKey, string[]>();
   /** Each spending tab's Table dropdowns; none by default. */
   readonly dropdowns = new Map<SpendingTabKey, FakeDropdowns>();
@@ -550,7 +555,22 @@ export class FakeSheets implements Pick<
     for (let n = range.fromRow; n <= range.toRow; n++) {
       const r = rows[n - 2];
       if (!r) continue;
-      const row = { date: r.date, description: 'x', category: r.category ?? '', method: '', priceCents: r.priceCents };
+      const row =
+        tabKey === 'calcio'
+          ? {
+              date: r.date,
+              durationMinutes: 45,
+              location: r.location ?? '',
+              priceCents: r.priceCents,
+              notes: r.notes ?? '',
+            }
+          : {
+              date: r.date,
+              description: 'x',
+              category: r.category ?? '',
+              method: r.method ?? '',
+              priceCents: r.priceCents,
+            };
       out.push({ rowNumber: n, result: { ok: true, row } as unknown as SheetRowResult<K> });
     }
     return Promise.resolve(out);
@@ -581,15 +601,13 @@ export class StubSuggester implements SuggesterPort {
     const description = input.source === 'card' ? input.merchantRaw : input.note || 'Venmo';
     return Promise.resolve({ description, category: this.category, confidence: 0.5 });
   }
-  extractCalcio(input: CalcioExtractionRequest): Promise<CalcioExtraction> {
+  readonly calcioCalls: { input: CalcioExtractionRequest; context: CalcioContext }[] = [];
+  /** What `extractCalcio` answers (default: the placeholders). */
+  calcioAnswer: CalcioExtraction | undefined;
+  extractCalcio(input: CalcioExtractionRequest, context: CalcioContext): Promise<CalcioExtraction> {
+    this.calcioCalls.push({ input, context });
     if (this.fail) return Promise.reject(this.fail);
-    return Promise.resolve({
-      date: input.sentDate,
-      durationMinutes: 0,
-      teamOrEvent: '',
-      notes: input.text.slice(0, 500),
-      confidence: 0,
-    });
+    return Promise.resolve(this.calcioAnswer ? copy(this.calcioAnswer) : placeholderCalcio(input));
   }
   fallbackExtract(input: FallbackRequest, context: SuggestionContext): Promise<FallbackExtraction> {
     this.fallbackCalls.push(input);

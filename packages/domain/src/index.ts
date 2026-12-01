@@ -15,4 +15,6 @@ export * from './manual.js';
 export * from './categories.js';
 export * from './parsers/index.js';
 export * from './candidates.js';
+export * from './calcio.js';
+export * from './reimbursed.js';
 export * from './publish.js';

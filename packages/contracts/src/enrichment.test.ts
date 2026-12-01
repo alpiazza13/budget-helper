@@ -56,10 +56,20 @@ describe('PurchaseEnrichment', () => {
 });
 
 describe('CalcioExtraction', () => {
-  const base = { date: '2026-11-08', durationMinutes: 45, teamOrEvent: 'elders', notes: 'won 3-1', confidence: 0.7 };
-  it('accepts a full extraction, with or without a venue guess', () => {
+  const base = {
+    date: '2026-11-08',
+    durationMinutes: 45,
+    teamOrEvent: 'elders',
+    leadIn: '11/8, 45 minutes,',
+    confidence: 0.7,
+  };
+  it('accepts a full extraction, with or without a venue guess or period', () => {
     expect(CalcioExtraction.safeParse(base).success).toBe(true);
-    expect(CalcioExtraction.safeParse({ ...base, venueGuess: 'Park' }).success).toBe(true);
+    expect(CalcioExtraction.safeParse({ ...base, venueGuess: 'Park', period: 'Fall' }).success).toBe(true);
+    expect(CalcioExtraction.safeParse({ ...base, leadIn: '' }).success).toBe(true);
+  });
+  it('never takes notes from the AI', () => {
+    expect(CalcioExtraction.safeParse({ ...base, notes: 'won 3-1' }).success).toBe(false);
   });
   it('rejects impossible durations and dates', () => {
     expect(CalcioExtraction.safeParse({ ...base, durationMinutes: 24 * 60 + 1 }).success).toBe(false);

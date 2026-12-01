@@ -3,20 +3,86 @@ import { join, resolve } from 'node:path';
 import type { Suggestion } from '@budget-helper/contracts';
 import { describe, expect, it } from 'vitest';
 import { REPO_ROOT } from './env-file.js';
+import { buildDraft, enrichmentRequest, placeholderCalcio } from '@budget-helper/domain';
 import {
   EVAL_BUILD_CONTEXT,
   MAX_HISTORY_CASES,
+  fixtureCalcioCases,
   fixtureEnrichCases,
   formatScores,
   historyEnrichCases,
   newScores,
   overlap,
+  parseCalcioCases,
   parseFallbackCases,
   sameText,
+  scoreCalcio,
   scoreEnrichment,
   scoreFallback,
   type FixtureFiles,
 } from './eval.js';
+
+describe('calcio cases (Stage 5c)', () => {
+  const fixtureRoot = resolve(REPO_ROOT, 'packages/domain/test/fixtures/calcio-update');
+  const folders = new Map<string, FixtureFiles>(
+    readdirSync(fixtureRoot).map((name) => {
+      const files: FixtureFiles = {};
+      for (const f of ['expected.json', 'extraction.expected.json']) {
+        const path = join(fixtureRoot, name, f);
+        if (existsSync(path)) files[f] = readFileSync(path, 'utf8');
+      }
+      return [`calcio-update/${name}`, files];
+    }),
+  );
+
+  it('reads both calcio fixtures and the synthetic cases, with New York send dates', () => {
+    expect(fixtureCalcioCases(folders).map((c) => c.name)).toEqual(['calcio-update/log-1', 'calcio-update/log-2']);
+    const synthetic = parseCalcioCases(readFileSync(resolve(REPO_ROOT, 'scripts/eval/calcio-cases.json'), 'utf8'));
+    expect(synthetic.length).toBeGreaterThanOrEqual(4);
+    // 00:20 New York on 11/13 (05:20 UTC).
+    expect(synthetic[0]?.event.sentDate).toBe('2026-11-13');
+  });
+
+  it('a perfect answer scores every field: the expected notes are what the lead-in cut gives', () => {
+    for (const c of fixtureCalcioCases(folders)) {
+      const req = enrichmentRequest(c.event, EVAL_BUILD_CONTEXT);
+      if (req?.kind !== 'calcio') throw new Error('not calcio');
+      const leadIn = c.name.endsWith('log-1') ? '11/8, 45 minutes,' : 'Yesterday 11/10, 45 minutes,';
+      const draft = buildDraft(c.event, EVAL_BUILD_CONTEXT, {
+        kind: 'calcio',
+        read: 'ai',
+        value: { ...c.expected, leadIn, confidence: 1 },
+      });
+      const op = draft.operations[0];
+      const row = op?.type === 'append' && op.tabKey === 'calcio' ? op.row : undefined;
+      const scores = newScores();
+      expect(scoreCalcio(scores, { row, team: draft.calcioTeam }, c.expected)).toEqual({
+        date: true,
+        duration: true,
+        team: true,
+        notes: true,
+      });
+    }
+  });
+
+  it('placeholders miss duration, team and notes', () => {
+    const [c] = fixtureCalcioCases(folders);
+    if (!c) throw new Error('no case');
+    const draft = buildDraft(c.event, EVAL_BUILD_CONTEXT, {
+      kind: 'calcio',
+      read: 'placeholder',
+      value: placeholderCalcio(c.event),
+    });
+    const op = draft.operations[0];
+    const row = op?.type === 'append' && op.tabKey === 'calcio' ? op.row : undefined;
+    expect(scoreCalcio(newScores(), { row, team: draft.calcioTeam }, c.expected)).toEqual({
+      date: true,
+      duration: false,
+      team: false,
+      notes: false,
+    });
+  });
+});
 
 const card = JSON.stringify({
   kind: 'events',

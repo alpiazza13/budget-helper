@@ -40,7 +40,7 @@ export function rowLine(
 export const section = (tag: string, body: string) =>
   `<${tag}>\n${body.trim() === '' ? '(none)' : body.trim()}\n</${tag}>`;
 
-export function rulesSection(ctx: SuggestionContext): string {
+export function rulesSection(ctx: Pick<SuggestionContext, 'rulesText'>): string {
   return section('owner_rules', ctx.rulesText ?? 'No rules set yet: imitate the recent rows.');
 }
 

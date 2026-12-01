@@ -245,7 +245,7 @@
                                   },
                                   "notes": {
                                     "type": "string",
-                                    "maxLength": 500
+                                    "maxLength": 5000
                                   },
                                   "period": {
                                     "type": "string",
@@ -440,7 +440,7 @@
                                   },
                                   "notes": {
                                     "type": "string",
-                                    "maxLength": 500
+                                    "maxLength": 5000
                                   },
                                   "period": {
                                     "type": "string",
@@ -844,6 +844,11 @@
                     "by"
                   ],
                   "additionalProperties": false
+                },
+                "calcioTeam": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
                 }
               },
               "required": [
@@ -1027,7 +1032,7 @@
                                 },
                                 "notes": {
                                   "type": "string",
-                                  "maxLength": 500
+                                  "maxLength": 5000
                                 },
                                 "period": {
                                   "type": "string",
@@ -1222,7 +1227,7 @@
                                 },
                                 "notes": {
                                   "type": "string",
-                                  "maxLength": 500
+                                  "maxLength": 5000
                                 },
                                 "period": {
                                   "type": "string",
@@ -1626,6 +1631,11 @@
                   "by"
                 ],
                 "additionalProperties": false
+              },
+              "calcioTeam": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
               }
             },
             "required": [
@@ -2049,7 +2059,7 @@
                             },
                             "notes": {
                               "type": "string",
-                              "maxLength": 500
+                              "maxLength": 5000
                             },
                             "period": {
                               "type": "string",
@@ -2244,7 +2254,7 @@
                             },
                             "notes": {
                               "type": "string",
-                              "maxLength": 500
+                              "maxLength": 5000
                             },
                             "period": {
                               "type": "string",
@@ -2648,6 +2658,11 @@
               "by"
             ],
             "additionalProperties": false
+          },
+          "calcioTeam": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
           }
         },
         "required": [
@@ -3182,7 +3197,7 @@
                                   },
                                   "notes": {
                                     "type": "string",
-                                    "maxLength": 500
+                                    "maxLength": 5000
                                   },
                                   "period": {
                                     "type": "string",
@@ -3377,7 +3392,7 @@
                                   },
                                   "notes": {
                                     "type": "string",
-                                    "maxLength": 500
+                                    "maxLength": 5000
                                   },
                                   "period": {
                                     "type": "string",
@@ -3781,6 +3796,11 @@
                     "by"
                   ],
                   "additionalProperties": false
+                },
+                "calcioTeam": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
                 }
               },
               "required": [
@@ -4145,6 +4165,12 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "locations": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [
@@ -4152,7 +4178,8 @@
                 "headers",
                 "dateFormat",
                 "categories",
-                "methods"
+                "methods",
+                "locations"
               ],
               "additionalProperties": false
             }
@@ -4839,7 +4866,7 @@
                                     },
                                     "notes": {
                                       "type": "string",
-                                      "maxLength": 500
+                                      "maxLength": 5000
                                     },
                                     "period": {
                                       "type": "string",
@@ -5359,7 +5386,7 @@
                                     },
                                     "notes": {
                                       "type": "string",
-                                      "maxLength": 500
+                                      "maxLength": 5000
                                     },
                                     "period": {
                                       "type": "string",

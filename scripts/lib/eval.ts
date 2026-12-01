@@ -7,11 +7,24 @@
  * - **history**: published suggestions in the local DB (the AI's first answer is re-asked and compared with what the
  *   owner approved); empty until publishing exists (Stage 6b);
  * - **fallback**: synthetic unparsed emails (`scripts/eval/fallback-cases.json`), scored on the final draft
- *   (relevant or not, tab, amount, date), so redaction and the amount check count too.
+ *   (relevant or not, tab, amount, date), so redaction and the amount check count too;
+ * - **calcio** (Stage 5c): the calcio fixtures with an `extraction.expected.json`, plus synthetic logs
+ *   (`scripts/eval/calcio-cases.json`), scored on the final row (date, duration, notes after the lead-in cut) and
+ *   the team, so the date and duration checks and the notes cut count too.
  */
-import { DecodedMessage, LocalDate, ParseResult, SpendingTabKey, type Suggestion } from '@budget-helper/contracts';
+import {
+  DecodedMessage,
+  LocalDate,
+  ParseResult,
+  SpendingTabKey,
+  type CalcioLogEvent,
+  type CalcioRow,
+  type Suggestion,
+} from '@budget-helper/contracts';
 import {
   enrichmentRequest,
+  localDateOf,
+  normalizeTeam,
   type BuildContext,
   type Draft,
   type PurchaseEnrichmentRequest,
@@ -138,6 +151,78 @@ export type FallbackCase = z.infer<typeof FallbackCaseSchema>;
 
 export function parseFallbackCases(json: string): FallbackCase[] {
   return z.object({ cases: z.array(FallbackCaseSchema) }).parse(JSON.parse(json)).cases;
+}
+
+// ---------- Calcio (Stage 5c) ----------
+
+export interface ExpectedCalcio {
+  date: string;
+  durationMinutes: number;
+  teamOrEvent: string;
+  /** What the Notes column should hold: the log minus its lead-in, line breaks joined. */
+  notes: string;
+}
+
+export interface CalcioCase {
+  name: string;
+  source: 'fixture' | 'synthetic';
+  event: CalcioLogEvent;
+  expected: ExpectedCalcio;
+}
+
+const CalcioExpectation = z.object({
+  date: LocalDate,
+  durationMinutes: z.number().int().min(0),
+  teamOrEvent: z.string().trim(),
+  notes: z.string().trim(),
+});
+
+/** Calcio fixtures with an `extraction.expected.json`: the event from `expected.json`. */
+export function fixtureCalcioCases(folders: ReadonlyMap<string, FixtureFiles>): CalcioCase[] {
+  const cases: CalcioCase[] = [];
+  for (const [name, files] of [...folders].sort(([a], [b]) => a.localeCompare(b))) {
+    const raw = files['extraction.expected.json'];
+    if (raw === undefined || files['expected.json'] === undefined) continue;
+    const parsed = ParseResult.parse(JSON.parse(files['expected.json']));
+    const event = parsed.kind === 'events' ? parsed.events[0] : undefined;
+    if (event?.type !== 'calcio_log') continue;
+    cases.push({ name, source: 'fixture', event, expected: CalcioExpectation.parse(JSON.parse(raw)) });
+  }
+  return cases;
+}
+
+const CalcioCaseSchema = z.object({
+  name: z.string().min(1),
+  text: z.string().min(1),
+  sentAt: z.iso.datetime(),
+  expected: CalcioExpectation,
+});
+
+/** Synthetic calcio logs (`scripts/eval/calcio-cases.json`); the New York send date comes from `sentAt`. */
+export function parseCalcioCases(json: string): CalcioCase[] {
+  return z
+    .object({ cases: z.array(CalcioCaseSchema) })
+    .parse(JSON.parse(json))
+    .cases.map((c) => ({
+      name: c.name,
+      source: 'synthetic' as const,
+      event: { type: 'calcio_log' as const, text: c.text, sentAt: c.sentAt, sentDate: localDateOf(new Date(c.sentAt)) },
+      expected: c.expected,
+    }));
+}
+
+/** Score the final calcio row (after code's checks and the notes cut) and the team the AI named. */
+export function scoreCalcio(
+  scores: Scores,
+  got: { row: CalcioRow | undefined; team: string | undefined },
+  expected: ExpectedCalcio,
+): Record<string, boolean> {
+  return {
+    date: record(scores, 'calcio: date', got.row?.date === expected.date),
+    duration: record(scores, 'calcio: duration', got.row?.durationMinutes === expected.durationMinutes),
+    team: record(scores, 'calcio: team', (got.team ?? '') === (normalizeTeam(expected.teamOrEvent) ?? '')),
+    notes: record(scores, 'calcio: notes (exact)', sameText(got.row?.notes, expected.notes)),
+  };
 }
 
 // ---------- Scoring ----------

@@ -45,7 +45,10 @@ function tokens(text: string): Set<string> {
 }
 
 /** Dated from (payment − 21 days) to the payment date, with a price of at least N. */
-export function inCandidateWindow(row: Pick<SheetSpendingRow, 'date' | 'priceCents'>, q: CandidateQuery): boolean {
+export function inCandidateWindow(
+  row: Pick<SheetSpendingRow, 'date' | 'priceCents'>,
+  q: Pick<CandidateQuery, 'amountCents' | 'paymentDate'>,
+): boolean {
   return (
     row.date >= addDays(q.paymentDate, -CANDIDATE_WINDOW_DAYS) &&
     row.date <= q.paymentDate &&

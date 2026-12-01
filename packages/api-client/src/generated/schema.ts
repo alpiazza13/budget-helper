@@ -2233,6 +2233,7 @@ export interface components {
                     by: string;
                     question?: string;
                 };
+                calcioTeam?: string;
                 confidence: number;
                 /** Format: date-time */
                 createdAt: string;
@@ -2543,6 +2544,7 @@ export interface components {
                 by: string;
                 question?: string;
             };
+            calcioTeam?: string;
             confidence: number;
             /** Format: date-time */
             createdAt: string;
@@ -2751,6 +2753,7 @@ export interface components {
                     by: string;
                     question?: string;
                 };
+                calcioTeam?: string;
                 confidence: number;
                 /** Format: date-time */
                 createdAt: string;
@@ -2921,6 +2924,7 @@ export interface components {
                     by: string;
                     question?: string;
                 };
+                calcioTeam?: string;
                 confidence: number;
                 /** Format: date-time */
                 createdAt: string;
@@ -3075,6 +3079,7 @@ export interface components {
                 categories: string[];
                 dateFormat: string;
                 headers: string[];
+                locations: string[];
                 methods: string[];
                 /** @enum {string} */
                 tabKey: "spending" | "partner_spending" | "calcio";

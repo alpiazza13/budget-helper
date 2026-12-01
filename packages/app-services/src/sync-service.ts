@@ -25,12 +25,15 @@
 import {
   AiErrorCode,
   Suggestion,
+  aiUnavailableCalcioWarningMessage,
   aiUnavailableWarningMessage,
   moreSeriousAiCode,
   type AiIssue,
   type NoSuggestion,
   type MemoryEntry,
+  type Operation,
   type ParsedEvent,
+  type SheetCalcioRow,
   type SheetSpendingRow,
   type GaveUpStep,
   type SourceEmail,
@@ -41,7 +44,9 @@ import {
 } from '@budget-helper/contracts';
 import {
   allSuggestionsResolved,
+  appReimbursements,
   buildDraft,
+  calcioVenue,
   buildParserRegistry,
   duplicateWarnings,
   enrichmentRequest,
@@ -51,20 +56,29 @@ import {
   localDateOf,
   newCategoryWarnings,
   normalizeMerchant,
+  normalizeTeam,
   parseView,
   pendingEntries,
+  placeholderCalcio,
   placeholderEnrichment,
   planVenmo,
+  recentLocations,
+  reimbursedDuplicateWarnings,
+  reimbursementEvidenceTab,
+  sheetReimbursements,
   snapToOptions,
   untrustedForwardWarning,
   unwrapForwarded,
   venmoDedupeLookupKeys,
   venmoLinkDecision,
   type BuildContext,
+  type CalcioEnrichment,
+  type CalcioExtractionRequest,
   type Draft,
   type EmailParser,
   type Enrichment,
   type ExistingEntry,
+  type KnownReimbursement,
   type MessageView,
   type ParserContext,
   type Party,
@@ -95,7 +109,7 @@ import {
   type RulesRepo,
   type SuggestionsRepo,
 } from './ports/persistence.js';
-import { SuggesterError, type SuggesterPort, type SuggestionContext } from './ports/suggester.js';
+import { SuggesterError, type CalcioContext, type SuggesterPort, type SuggestionContext } from './ports/suggester.js';
 import { suggestionIdFor } from './suggestion-id.js';
 
 export const SYNC_LOCK = 'sync';
@@ -114,6 +128,15 @@ export const SHEET_LOOKBACK_ROWS = 200;
 export const AI_EXAMPLE_ROWS = 50;
 /** How many earlier approvals for the same merchant the AI gets. */
 export const AI_MEMORY_HITS = 3;
+/** How many of the calcio tab's past-year venues the AI gets for its guess. */
+export const AI_CALCIO_VENUES = 20;
+/**
+ * The reimbursed-row duplicate check reads published suggestions created within this many days (newest first, at
+ * most `REIMBURSEMENT_SCAN_LIMIT`): a reimbursement comes at most 21 days after its purchase, plus a margin for late
+ * card alerts.
+ */
+export const REIMBURSEMENT_LOOKBACK_DAYS = 60;
+export const REIMBURSEMENT_SCAN_LIMIT = 1000;
 const SPENDING_TABS: readonly SpendingTabKey[] = ['spending', 'partner_spending'];
 /** Shown when the AI couldn't answer and placeholders were used, naming why (DESIGN §12; item 7 before Stage 8). */
 export function aiUnavailableWarning(code: string): Warning {
@@ -172,6 +195,11 @@ export const MAX_NEW_MESSAGES_PER_RUN = 500;
 export const AI_CAP_WARNING: Warning = {
   code: 'needs_review',
   message: 'the AI call limit was reached: description and category are placeholders',
+};
+/** The same for a calcio log (Stage 5c). */
+export const AI_CAP_CALCIO_WARNING: Warning = {
+  code: 'needs_review',
+  message: 'the AI call limit was reached: the date, duration and notes are placeholders',
 };
 /** Gmail labels of messages that are never ingested (matches the adapter's history filter). */
 const SKIPPED_LABELS = new Set(['DRAFT', 'SPAM', 'TRASH']);
@@ -357,6 +385,8 @@ class RunState {
   /** Suggestions created or linked this run, by id, at their latest stored version. */
   readonly touched = new Map<string, Suggestion>();
   pending: ExistingEntry[] | undefined;
+  /** Reimbursements the app published recently (the reimbursed-row duplicate check), listed once per run. */
+  reimbursements: KnownReimbursement[] | undefined;
   /** Each tab's last SHEET_LOOKBACK_ROWS rows, read once; `undefined` when the read failed. */
   readonly sheetRows = new Map<TabKey, SheetRowRead<TabKey>[] | undefined>();
   /** Each spending tab's Category and Method lists, read once. */
@@ -799,7 +829,6 @@ export class SyncService {
     /** `needs_review` for a card alert forwarded by someone other than the owner. */
     forwardWarning: Warning | undefined,
   ): Promise<Suggestion> {
-    const { suggester } = this.deps;
     // Storage reads first (all cached per run): if one fails, the message is retried without having paid for an
     // AI call that would then be made again.
     await this.loadRules(run);
@@ -812,7 +841,7 @@ export class SyncService {
       context = await this.context([req.request.tabKey], run, req.request);
       enrichment = { kind: 'purchase', value: await this.enrich(req.request, context, messageId, run, pre) };
     }
-    if (req?.kind === 'calcio') enrichment = { kind: 'calcio', value: await suggester.extractCalcio(req.request) };
+    if (req?.kind === 'calcio') enrichment = await this.calcio(req.request, messageId, run, pre);
     const draft = buildDraft(event, this.settings.build, enrichment);
     const post: Warning[] = nearMiss
       ? [
@@ -851,6 +880,58 @@ export class SyncService {
     }
   }
 
+  /**
+   * A calcio log (DESIGN §9, Stage 5c): the AI reads it (counted against the AI limits like any call), then the team's
+   * venue is looked up in memory and the tab's recent rows. If the AI is over a limit or fails, the log still gets a
+   * suggestion with placeholders (send date, no duration, the whole text) and a warning naming why, as for card
+   * emails. Without AI (`SUGGESTER=off`/`fake`) the suggester's answer is used as placeholders, unchecked.
+   */
+  private async calcio(
+    request: CalcioExtractionRequest,
+    messageId: string,
+    run: RunState,
+    warnings: Warning[],
+  ): Promise<CalcioEnrichment> {
+    const { suggester } = this.deps;
+    const rows = await this.calcioRows(run);
+    const placeholder = (): CalcioEnrichment => ({
+      kind: 'calcio',
+      value: placeholderCalcio(request),
+      read: 'placeholder',
+    });
+    if (!suggester.usesAi) {
+      return { kind: 'calcio', value: await suggester.extractCalcio(request, { venues: [] }), read: 'placeholder' };
+    }
+    if (!(await this.takeAiCall(run, messageId))) {
+      warnings.push(AI_CAP_CALCIO_WARNING);
+      return placeholder();
+    }
+    const context: CalcioContext = {
+      ...(run.rules?.text === undefined ? {} : { rulesText: run.rules.text }),
+      venues: rows === undefined ? [] : recentLocations(rows, request.sentDate).slice(0, AI_CALCIO_VENUES),
+    };
+    let value;
+    try {
+      value = await suggester.extractCalcio(request, context);
+    } catch (e) {
+      if (isFatal(e)) throw e;
+      const code = this.noteAiFailure(run, e);
+      this.deps.logger.warn('sync.ai.calcio_failed', { messageId, error: describeError(e) });
+      warnings.push({ code: 'needs_review', message: aiUnavailableCalcioWarningMessage(code) });
+      return placeholder();
+    }
+    const team = normalizeTeam(value.teamOrEvent);
+    const memory = team === undefined ? [] : await this.memoryAt(`calcio-team#${team}`, 1);
+    const venue = team === undefined ? undefined : calcioVenue(team, memory, rows ?? []);
+    return { kind: 'calcio', value, read: 'ai', ...(venue === undefined ? {} : { venue }) };
+  }
+
+  /** The calcio tab's last rows (shared with the duplicate check); `undefined` when the tab couldn't be read. */
+  private async calcioRows(run: RunState): Promise<SheetCalcioRow[] | undefined> {
+    const rows = await this.sheetRows('calcio', run);
+    return rows?.flatMap((r) => (r.result.ok ? [r.result.row as SheetCalcioRow] : []));
+  }
+
   /** Count a failed suggester call and keep the run's most serious code (`SyncCursor.lastAiIssue`). Returns its code. */
   private noteAiFailure(run: RunState, e: unknown): string {
     const code = suggesterErrorCode(e);
@@ -863,7 +944,7 @@ export class SyncService {
    * Count one suggester call against the run's limit, then the New York day's (an atomic counter in Meta, so it holds
    * across runs). `false` once either is reached; the first limit hit is logged once and named in the summary. A
    * failed counter write is retryable: the message is retried next run rather than calling the AI uncounted. Calcio
-   * extraction isn't counted: it makes no AI request until Stage 5c. A suggester that doesn't use AI
+   * extraction is counted like any call (Stage 5c). A suggester that doesn't use AI
    * (`SUGGESTER=off`/`fake`) is never limited or counted: its placeholders cost nothing.
    */
   private async takeAiCall(run: RunState, messageId: string): Promise<boolean> {
@@ -975,10 +1056,18 @@ export class SyncService {
     };
     const tabs = new Set(draft.operations.filter((op) => op.type === 'append').map((op) => op.tabKey));
     const existing = await this.existingEntries([...tabs], run);
+    const duplicates = duplicateWarnings(draft.operations, existing);
+    const reimbursed =
+      o.event?.type === 'card_purchase'
+        ? (await this.reimbursedWarnings(draft.operations, run)).filter(
+            (w) => !duplicates.some((d) => d.opIndex === w.opIndex),
+          )
+        : [];
     const warnings = [
       ...o.pre,
       ...draft.warnings,
-      ...duplicateWarnings(draft.operations, existing),
+      ...duplicates,
+      ...reimbursed,
       ...newCategoryWarnings(draft.operations, draft.draftRow, vocab),
       ...o.post,
     ];
@@ -999,6 +1088,7 @@ export class SyncService {
       rulesVersion: run.rules?.version ?? 0,
       modelId: this.deps.suggester.modelId,
       ...(o.event === undefined ? {} : { parsedEvent: o.event }),
+      ...(draft.calcioTeam === undefined ? {} : { calcioTeam: draft.calcioTeam }),
       createdAt: now,
       updatedAt: now,
     });
@@ -1049,8 +1139,13 @@ export class SyncService {
   private async memoryFor(merchantRaw: string): Promise<MemoryEntry[]> {
     const normalized = normalizeMerchant(merchantRaw);
     if (normalized === '') return [];
+    return this.memoryAt(`merchant#${normalized}`, AI_MEMORY_HITS);
+  }
+
+  /** The newest memory entries under `key`; best-effort (a failed read gives none). */
+  private async memoryAt(key: string, limit: number): Promise<MemoryEntry[]> {
     try {
-      return await this.deps.memory.latest(`merchant#${normalized}`, AI_MEMORY_HITS);
+      return await this.deps.memory.latest(key, limit);
     } catch (e) {
       if (isFatal(e)) throw e;
       this.deps.logger.warn('sync.ai.memory_unavailable', { error: describeError(e) });
@@ -1110,6 +1205,55 @@ export class SyncService {
         ? [{ tabKey, date: r.result.row.date, priceCents: r.result.row.priceCents, source: 'sheet' as const }]
         : [],
     );
+  }
+
+  /**
+   * The reimbursed-row duplicate check for a card purchase's appends (Stage 5c, owner decision D3): the tab's rows,
+   * the other spending tab's Venmo rows (self↔partner paybacks, even hand-entered) and the reimbursements the app
+   * published. Best-effort: an unreadable tab or listing just leaves that evidence out.
+   */
+  private async reimbursedWarnings(operations: readonly Operation[], run: RunState): Promise<Warning[]> {
+    const tabs = new Set<SpendingTabKey>();
+    for (const op of operations) if (op.type === 'append' && op.tabKey !== 'calcio') tabs.add(op.tabKey);
+    if (tabs.size === 0) return [];
+    const spendingRows = async (tab: SpendingTabKey) =>
+      ((await this.sheetRows(tab, run)) ?? []).flatMap((r) => (r.result.ok ? [r.result.row as SheetSpendingRow] : []));
+    const rows: Partial<Record<SpendingTabKey, SheetSpendingRow[]>> = {};
+    const known: KnownReimbursement[] = [...(await this.loadReimbursements(run))];
+    for (const tab of tabs) {
+      rows[tab] = await spendingRows(tab);
+      known.push(...sheetReimbursements(tab, await spendingRows(reimbursementEvidenceTab(tab))));
+    }
+    return reimbursedDuplicateWarnings(operations, rows, known);
+  }
+
+  /** Reimbursements the app published recently (`REIMBURSEMENT_LOOKBACK_DAYS`), listed once per run; best-effort. */
+  private async loadReimbursements(run: RunState): Promise<KnownReimbursement[]> {
+    if (run.reimbursements !== undefined) return run.reimbursements;
+    const since = new Date(this.deps.clock.now().getTime() - REIMBURSEMENT_LOOKBACK_DAYS * 86_400_000).toISOString();
+    const published: Suggestion[] = [];
+    try {
+      let cursor: string | undefined;
+      let scanned = 0;
+      do {
+        const page = await this.deps.suggestions.listByStatus('published', { cursor });
+        let done = false;
+        for (const s of page.items) {
+          scanned++;
+          if (s.createdAt < since || scanned > REIMBURSEMENT_SCAN_LIMIT) {
+            done = true;
+            break;
+          }
+          published.push(s);
+        }
+        cursor = done ? undefined : page.cursor;
+      } while (cursor !== undefined);
+    } catch (e) {
+      if (isFatal(e)) throw e;
+      this.deps.logger.warn('sync.duplicate_check.reimbursements_unavailable', { error: describeError(e) });
+    }
+    run.reimbursements = appReimbursements(published);
+    return run.reimbursements;
   }
 
   /**

@@ -37,13 +37,8 @@ describe('FakeSuggester', () => {
     expect(await s.fallbackExtract()).toEqual({ relevant: false, confidence: 0 });
   });
 
-  it('caps long text at the cell limit', async () => {
-    const out = await s.extractCalcio({
-      text: 'x'.repeat(900),
-      sentAt: '2026-11-09T00:14:25.000Z',
-      sentDate: '2026-11-08',
-    });
-    expect(out).toMatchObject({ date: '2026-11-08', durationMinutes: 0, teamOrEvent: '' });
-    expect(out.notes).toHaveLength(500);
+  it('calcio: the placeholders (send date, no duration, no team, nothing to cut)', async () => {
+    const out = await s.extractCalcio({ text: 'x', sentAt: '2026-11-09T00:14:25.000Z', sentDate: '2026-11-08' });
+    expect(out).toEqual({ date: '2026-11-08', durationMinutes: 0, teamOrEvent: '', leadIn: '', confidence: 0 });
   });
 });

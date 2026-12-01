@@ -1,11 +1,12 @@
 /**
  * The fields of one operation, generated from its tab (ARCHITECTURE §7 "form generated from the tab schema"):
  * spending tabs get Date · Description · Category · Method · Price · Period (the A–F columns), calcio gets
- * Date · Duration · Location · Price · Notes · Period. Category and Method are strict picks from `GET /meta/tabs`.
+ * Date · Duration · Location · Price · Notes · Period. Category and Method are strict picks from `GET /meta/tabs`;
+ * Location picks from the past year's venues there, or takes a new one ("New location…", Stage 5c).
  */
 import { TabKey, type TabMeta } from '@budget-helper/contracts';
 import { formatCents, formatDate, TAB_LABEL } from '../../format';
-import { PickField, TextField } from './fields';
+import { PickField, TextAreaField, TextField } from './fields';
 import {
   changeTab,
   choicesFor,
@@ -59,6 +60,7 @@ export function OperationFields({ index, draft, errors, tabs, disabled, onChange
               fields={draft.fields}
               errors={errors}
               disabled={disabled}
+              locations={tabs?.find((t) => t.tabKey === 'calcio')?.locations ?? []}
               onChange={(fields) => {
                 onChange({ ...draft, fields });
               }}
@@ -160,11 +162,14 @@ function CalcioInputs({
   fields: f,
   errors,
   disabled,
+  locations,
   onChange,
 }: {
   fields: CalcioFields;
   errors: FieldErrors;
   disabled: boolean;
+  /** The past year's venues, most recently used first (`GET /meta/tabs`). */
+  locations: readonly string[];
   onChange: (f: CalcioFields) => void;
 }) {
   const set = (k: keyof CalcioFields) => (v: string) => {
@@ -188,9 +193,12 @@ function CalcioInputs({
         disabled={disabled}
         onChange={set('duration')}
       />
-      <TextField
+      <PickField
         label="Location"
         value={f.location}
+        options={locations}
+        placeholder="Pick a location"
+        allowNew="New location…"
         error={errors['location']}
         disabled={disabled}
         onChange={set('location')}
@@ -203,12 +211,12 @@ function CalcioInputs({
         disabled={disabled}
         onChange={set('price')}
       />
-      <TextField
+      <TextAreaField
         label="Notes"
         value={f.notes}
         error={errors['notes']}
         disabled={disabled}
-        className="sm:col-span-2"
+        className="sm:col-span-2 lg:col-span-3"
         onChange={set('notes')}
       />
       <TextField
