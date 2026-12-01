@@ -1,0 +1,48 @@
+{
+  "cases": [
+    {
+      "name": "synthetic/last-night-after-midnight",
+      "text": "Last night, 60 minutes, pickup at the park, lots of new people, scored twice",
+      "sentAt": "2026-11-13T05:20:00.000Z",
+      "expected": {
+        "date": "2026-11-12",
+        "durationMinutes": 60,
+        "teamOrEvent": "pickup",
+        "notes": "pickup at the park, lots of new people, scored twice"
+      }
+    },
+    {
+      "name": "synthetic/hours",
+      "text": "Today 11/14, 1.5 hours, futsal league, lost 4-2, I was tired",
+      "sentAt": "2026-11-14T23:10:00.000Z",
+      "expected": {
+        "date": "2026-11-14",
+        "durationMinutes": 90,
+        "teamOrEvent": "futsal league",
+        "notes": "futsal league, lost 4-2, I was tired"
+      }
+    },
+    {
+      "name": "synthetic/no-lead-in",
+      "text": "elders match tonight, 45 minutes, won 2-0, I played lb",
+      "sentAt": "2026-11-16T02:30:00.000Z",
+      "expected": {
+        "date": "2026-11-15",
+        "durationMinutes": 45,
+        "teamOrEvent": "elders",
+        "notes": "elders match tonight, 45 minutes, won 2-0, I played lb"
+      }
+    },
+    {
+      "name": "synthetic/weekday",
+      "text": "Saturday, 50 min, rangers game, tied 0-0 with Partner Name watching",
+      "sentAt": "2026-11-23T15:00:00.000Z",
+      "expected": {
+        "date": "2026-11-21",
+        "durationMinutes": 50,
+        "teamOrEvent": "rangers",
+        "notes": "rangers game, tied 0-0 with Partner Name watching"
+      }
+    }
+  ]
+}

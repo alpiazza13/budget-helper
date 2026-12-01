@@ -1,7 +1,7 @@
 /**
- * `pnpm eval [--env <file>] [--fake] [--show] [--only enrich|fallback]` (ARCHITECTURE §10): runs the Claude suggester
- * over the eval cases and reports field-level agreement. Costs Anthropic API tokens (about 24 calls plus at most 50
- * approval cases; about $0.10 at Haiku 5.5's price, DESIGN §12); never part of CI.
+ * `pnpm eval [--env <file>] [--fake] [--show] [--only enrich|fallback|calcio]` (ARCHITECTURE §10): runs the Claude
+ * suggester over the eval cases and reports field-level agreement. Costs Anthropic API tokens (about 30 calls plus at
+ * most 50 approval cases; about $0.10 at Haiku 5.5's price, DESIGN §12); never part of CI.
  *
  * Context is real, as in sync: the active parsing rules (local DB), and the dev sheet's categories and recent rows
  * (read-only). `--fake` runs the harness with the fake suggester (no AI calls, no cost). `--show` prints
@@ -12,19 +12,37 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { PROMPT_VERSIONS } from '@budget-helper/adapters';
-import { readTabLists, type LogFields, type Logger, type SuggestionContext } from '@budget-helper/app-services';
+import {
+  AI_CALCIO_VENUES,
+  readTabLists,
+  type LogFields,
+  type Logger,
+  type SuggestionContext,
+} from '@budget-helper/app-services';
 import type { SpendingTabKey, Suggestion } from '@budget-helper/contracts';
-import { fallbackDraft, fallbackRequest, isAccountSecurityMail, unwrapForwarded } from '@budget-helper/domain';
+import {
+  buildDraft,
+  enrichmentRequest,
+  fallbackDraft,
+  fallbackRequest,
+  isAccountSecurityMail,
+  localDateOf,
+  recentLocations,
+  unwrapForwarded,
+} from '@budget-helper/domain';
 import { REPO_ROOT } from './lib/env-file.js';
 import {
   EVAL_BUILD_CONTEXT,
   MAX_HISTORY_CASES,
   caseMarks,
+  fixtureCalcioCases,
   fixtureEnrichCases,
   formatScores,
   historyEnrichCases,
   newScores,
+  parseCalcioCases,
   parseFallbackCases,
+  scoreCalcio,
   scoreEnrichment,
   scoreFallback,
   type FixtureFiles,
@@ -43,10 +61,13 @@ const { values } = parseArgs({
     only: { type: 'string' },
   },
 });
-if (values.only !== undefined && values.only !== 'enrich' && values.only !== 'fallback') {
-  console.error('--only must be enrich or fallback');
+const ONLY = ['enrich', 'fallback', 'calcio'];
+if (values.only !== undefined && !ONLY.includes(values.only)) {
+  console.error('--only must be enrich, fallback or calcio');
   process.exit(1);
 }
+/** Whether this run includes a section (all of them without `--only`). */
+const runs = (part: string) => values.only === undefined || values.only === part;
 
 const env = loadSyncEnvOrExit(values.env);
 const { config } = env;
@@ -78,7 +99,7 @@ function readFixtures(): Map<string, FixtureFiles> {
     for (const name of readdirSync(join(root, parser))) {
       const dir = join(root, parser, name);
       const files: FixtureFiles = {};
-      for (const f of ['expected.json', 'enrichment.expected.json']) {
+      for (const f of ['expected.json', 'enrichment.expected.json', 'extraction.expected.json']) {
         if (existsSync(join(dir, f))) files[f] = readFileSync(join(dir, f), 'utf8');
       }
       folders.set(`${parser}/${name}`, files);
@@ -107,6 +128,16 @@ async function context(): Promise<SuggestionContext> {
   return { ...(rules ? { rulesText: rules.text } : {}), vocab, recentRows, methods, memory: [] };
 }
 
+/** The calcio tab's past-year venues, most recently used first (as sync gives the AI). */
+async function calcioVenues(): Promise<string[]> {
+  const sheets = createSheets(env);
+  const next = await sheets.findNextEmptyRow('calcio');
+  const fromRow = Math.max(2, next - LOOKBACK);
+  const rows = next - 1 >= fromRow ? await sheets.readRows('calcio', { fromRow, toRow: next - 1 }) : [];
+  const valid = rows.flatMap((r) => (r.result.ok ? [r.result.row] : []));
+  return recentLocations(valid, localDateOf(new Date())).slice(0, AI_CALCIO_VENUES);
+}
+
 async function published(): Promise<Suggestion[]> {
   const out: Suggestion[] = [];
   let cursor: string | undefined;
@@ -128,7 +159,7 @@ try {
   const scores = newScores();
   let failures = 0;
 
-  if (values.only !== 'fallback') {
+  if (runs('enrich')) {
     const fixtures = fixtureEnrichCases(readFixtures());
     const allPublished = await published();
     const history = historyEnrichCases(allPublished, {
@@ -168,7 +199,47 @@ try {
     }
   }
 
-  if (values.only !== 'enrich') {
+  if (runs('calcio')) {
+    const cases = [
+      ...fixtureCalcioCases(readFixtures()),
+      ...parseCalcioCases(readFileSync(resolve(REPO_ROOT, 'scripts/eval/calcio-cases.json'), 'utf8')),
+    ];
+    console.log(`\nCalcio: ${cases.length} case(s) (fixtures and synthetic logs)`);
+    // Real venues from the dev sheet, as sync gives them; the venue itself isn't scored (it comes from memory).
+    const venues = await calcioVenues();
+    for (const c of cases) {
+      const req = enrichmentRequest(c.event, EVAL_BUILD_CONTEXT);
+      if (req?.kind !== 'calcio') continue;
+      try {
+        const value = await suggester.extractCalcio(req.request, {
+          ...(ctx.rulesText === undefined ? {} : { rulesText: ctx.rulesText }),
+          venues,
+        });
+        const draft = buildDraft(c.event, EVAL_BUILD_CONTEXT, {
+          kind: 'calcio',
+          value,
+          read: fake ? 'placeholder' : 'ai',
+        });
+        const op = draft.operations[0];
+        const row = op?.type === 'append' && op.tabKey === 'calcio' ? op.row : undefined;
+        console.log(`  ${c.name}  ${caseMarks(scoreCalcio(scores, { row, team: draft.calcioTeam }, c.expected))}`);
+        if (show) {
+          console.log(
+            `      got:      ${row?.date} | ${row?.durationMinutes} min | ${draft.calcioTeam ?? ''} | ${row?.notes}`,
+          );
+          console.log(
+            `      expected: ${c.expected.date} | ${c.expected.durationMinutes} min | ${c.expected.teamOrEvent} | ${c.expected.notes}`,
+          );
+          console.log(`      warnings: ${draft.warnings.map((w) => w.message ?? w.code).join('; ')}`);
+        }
+      } catch (e) {
+        failures++;
+        console.log(`  ${c.name}  failed: ${e instanceof Error ? e.message.slice(0, 80) : 'error'}`);
+      }
+    }
+  }
+
+  if (runs('fallback')) {
     const cases = parseFallbackCases(readFileSync(resolve(REPO_ROOT, 'scripts/eval/fallback-cases.json'), 'utf8'));
     console.log(`\nFallback: ${cases.length} synthetic case(s)`);
     const { identity } = EVAL_BUILD_CONTEXT;
