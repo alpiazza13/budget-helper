@@ -240,7 +240,7 @@ Found while verifying Stage 7a (items 1–2) and Stage 7b (items 3–6). Each is
    - D2: approve and reject leave the flag stored; only pending flagged suggestions are listed.
    - D3: the partner has `read,write` like everyone and may approve; "Done, hand back" clears the flag with an optional reply.
    - D4: the flagged list filters the `byStatus` index (`GET /suggestions?askPartner=true`), no new GSI.
-   - D5: **no schema-version bump and no migration**, a deviation from the line above: the field and the Interaction actions `ask_partner` / `answer_partner` are additive (same precedent as `dismissedBy`, `unreadable`, `manual`). Rolling back with flagged suggestions stored fails to read them (ADR-0026 says what to do first).
+   - D5: **no schema-version bump and no migration**, a deviation from the line above: the field and the Interaction actions `ask_partner` / `answer_partner` are additive (same precedent as `dismissedBy`, `unreadable`, `manual`). Rolling back after the feature was used fails to read flagged suggestions and their history; it needs a one-off cleanup (ADR-0026).
    - D6: the partner bookmarks `/?ask=partner`.
 
    Additions: "Done, hand back" saves unsaved edits first; flagging is disabled while the form has unsaved edits (the flag changes the version). From review: each page of the flagged list is one query reading up to 1000 items, keeping the first `limit` matches.
