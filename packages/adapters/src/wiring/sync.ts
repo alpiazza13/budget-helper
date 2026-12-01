@@ -22,7 +22,7 @@ const under = (base: string, p: string) => (isAbsolute(p) ? p : resolve(base, p)
 
 /**
  * The suggester from config: `off` / `fake` (no AI, no network; recorded as that model ID), or Claude through
- * Anthropic's API with `ANTHROPIC_API_KEY` (the `budget-helper` workspace, SETUP §4).
+ * Anthropic's API with `ANTHROPIC_API_KEY` (the `budget-helper` workspace, SETUP §4b).
  */
 export function createSuggester(
   config: SyncConfig,

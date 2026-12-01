@@ -134,7 +134,7 @@ const fields = {
    * the same placeholders, for dev/tests. The former `bedrock` is refused like any unknown value.
    */
   SUGGESTER: z.enum(['anthropic', 'off', 'fake']),
-  /** The API key of the `budget-helper` workspace (SETUP §4). Secret. */
+  /** The API key of the `budget-helper` workspace (SETUP §4b). Secret. */
   ANTHROPIC_API_KEY: nonEmpty.optional(),
   /** e.g. `claude-haiku-5-5`. */
   ANTHROPIC_MODEL_ID: nonEmpty.optional(),

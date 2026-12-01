@@ -12,7 +12,7 @@ The suggester already spoke Anthropic's Messages API (Bedrock's Mantle endpoint 
 - The suggester (`ClaudeSuggester`, `packages/adapters/src/claude/`) calls Anthropic's API with `@anthropic-ai/sdk`'s own client, authenticated with an API key (`ANTHROPIC_API_KEY`) passed explicitly, so the SDK never falls back to another credential on the machine. `SUGGESTER=anthropic` turns it on; `off` and `fake` are unchanged.
 - Bedrock is **removed**, not kept as a second option (owner decision D1): one provider, no code path nobody can run. `SUGGESTER=bedrock` is refused; leftover `BEDROCK_*` lines are reported as unknown and ignored. `@anthropic-ai/bedrock-sdk` is dropped.
 - Model Claude Haiku 5.5 (`ANTHROPIC_MODEL_ID=claude-haiku-5-5`), effort `low`, structured outputs, one retry, zod validation: all as in ADR-0019.
-- **US-only processing** (owner decision D4): every request sets `inference_geo: 'us'` (billed at 1.1×), as the `us.` inference profile did on Bedrock. `ai.call` log lines record where each request ran.
+- **US-only processing** (owner decision D4): every request sets `inference_geo: 'us'` (billed at 1.1×), as the `us.` inference profile did on Bedrock. `ai.call` log lines record where each request ran, when the API reports it (`usage.inference_geo`; to be confirmed by the first real call).
 - **The key is a secret** like the Gmail refresh token: `.env` locally (gitignored; a private gitleaks rule is generated for it), an SSM SecureString on AWS (Stage 9a). The key belongs to a dedicated Console workspace (`budget-helper`), one key per environment.
 - **Spending cap**: prepaid credit with auto-reload off ($10, owner decision D3) is the hard cap, plus the workspace's $5/month spend limit. Both replace the AWS budget action and the Bedrock-only role it could deny, which the owner deleted (SETUP §4 step 4). The code's limits (100 AI calls per sync run, 100 per New York day; DESIGN §12) are unchanged (D2).
 
@@ -24,7 +24,7 @@ The suggester already spoke Anthropic's Messages API (Bedrock's Mantle endpoint 
 
 ## Consequences
 - **Data leaves the AWS account**: Anthropic receives the prompts (parsed facts, or redacted email text for the fallback). Its commercial terms say it may not train on customer content, and API inputs and outputs are deleted within 30 days (with exceptions); the exact wording and the date it was checked are in SETUP §4b. Redaction and "facts only for known senders" are unchanged (DESIGN §12).
-- **A new long-lived secret** (the API key), with an expiry set in the Console (one year locally). An expired, revoked or out-of-credit key makes every AI call fail with `http_401` or `http_400`: sync carries on with placeholders, as for any AI failure (RUNBOOK).
-- **Cheaper**: at Haiku 5.5's API price ($0.10 / $0.50 per million input / output tokens, ×1.1 for US-only), a call is about $0.001, so a day at the limit costs about $0.25 (DESIGN §14).
+- **A new long-lived secret** (the API key), with an expiry set in the Console (one year locally). An expired or revoked key makes every AI call fail with `http_401`, and used-up credit or the spend limit probably with `http_400` (unconfirmed until seen): sync carries on with placeholders, as for any AI failure (RUNBOOK).
+- **Cheaper**: at Haiku 5.5's API price ($0.10 / $0.50 per million input / output tokens, ×1.1 for US-only), a call is about $0.0012, so a day at the limit costs about $0.25 (DESIGN §12).
 - **Stage 9 gets simpler**: no Bedrock role for the sync Lambda to assume and no kill switch. The Lambda needs outbound internet (it has it: no VPC) and the key from SSM.
 - Log event names changed from `bedrock.call` / `bedrock.retry` to `ai.call` / `ai.retry`, and the error class from `BedrockSuggesterError` to `ClaudeSuggesterError`.

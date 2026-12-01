@@ -46,6 +46,18 @@ export class ClaudeSuggesterError extends Error {
 export const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
 
 /**
+ * `ANTHROPIC_CUSTOM_HEADERS` is set, so the SDK could replace the API key. Named, because sync's error reports print
+ * only an unknown error's class name (`sync failed: UnsafeAnthropicEnvError`). Value-free: never echoes the variable,
+ * which may hold a credential.
+ */
+export class UnsafeAnthropicEnvError extends Error {
+  override readonly name = 'UnsafeAnthropicEnvError';
+  constructor() {
+    super('ANTHROPIC_CUSTOM_HEADERS is set in the environment; it could replace the API key. Unset it (RUNBOOK).');
+  }
+}
+
+/**
  * The Anthropic API client, with everything that matters pinned here rather than read from the shell or the Lambda
  * environment by the SDK:
  * - the key is passed explicitly, so no other credential on the machine is used (`ANTHROPIC_API_KEY`,
@@ -60,12 +72,7 @@ export const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
  * while it is set. No SDK retries: we retry once ourselves.
  */
 export function createAnthropicClient(opts: { apiKey: string; fetch?: typeof fetch }): MessagesClient {
-  if ((process.env.ANTHROPIC_CUSTOM_HEADERS ?? '').trim() !== '') {
-    // Value-free: never echo the variable, it may hold a credential.
-    throw new Error(
-      'ANTHROPIC_CUSTOM_HEADERS is set in the environment; it could replace the API key. Unset it (RUNBOOK).',
-    );
-  }
+  if ((process.env.ANTHROPIC_CUSTOM_HEADERS ?? '').trim() !== '') throw new UnsafeAnthropicEnvError();
   const client = new Anthropic({
     apiKey: opts.apiKey,
     baseURL: ANTHROPIC_BASE_URL,

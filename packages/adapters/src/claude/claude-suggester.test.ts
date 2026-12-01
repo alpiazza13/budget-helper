@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ClaudeSuggester,
   ClaudeSuggesterError,
+  UnsafeAnthropicEnvError,
   createAnthropicClient,
   type MessagesClient,
 } from './claude-suggester.js';
@@ -150,14 +151,17 @@ describe('createAnthropicClient', () => {
   it('refuses to start while ANTHROPIC_CUSTOM_HEADERS is set (it could replace the key), without echoing it', () => {
     vi.stubEnv('ANTHROPIC_CUSTOM_HEADERS', 'Authorization: Bearer sk-ant-other-account');
     const { fetch } = recordingFetch(200, {});
-    let message = '';
+    let error: unknown;
     try {
       createAnthropicClient({ apiKey: 'sk-ant-test-placeholder', fetch });
     } catch (e) {
-      message = (e as Error).message;
+      error = e;
     }
-    expect(message).toMatch(/ANTHROPIC_CUSTOM_HEADERS is set/);
-    expect(message).not.toMatch(/other-account|Bearer/);
+    // Named: sync's error reports print only the class name of errors they don't know.
+    expect(error).toBeInstanceOf(UnsafeAnthropicEnvError);
+    expect(error).toMatchObject({ name: 'UnsafeAnthropicEnvError' });
+    expect((error as Error).message).toMatch(/ANTHROPIC_CUSTOM_HEADERS is set/);
+    expect((error as Error).message).not.toMatch(/other-account|Bearer/);
     // Blank counts as unset.
     vi.stubEnv('ANTHROPIC_CUSTOM_HEADERS', '  ');
     expect(() => createAnthropicClient({ apiKey: 'sk-ant-test-placeholder', fetch })).not.toThrow();
