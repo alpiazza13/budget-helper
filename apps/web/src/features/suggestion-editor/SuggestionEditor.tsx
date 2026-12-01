@@ -128,7 +128,8 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
     askPartner.mutate(
       { version: s.version, question },
       {
-        onSettled: () => {
+        // Close only on success: the dialog forgets its text when closed, so a failed flag keeps it open for a retry.
+        onSuccess: () => {
           setAsking(false);
         },
       },
@@ -140,12 +141,10 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
     answerPartner.mutate(
       { version: s.version, note, ...(dirty && check.operations ? { operations: check.operations } : {}) },
       {
+        // A failure keeps the dialog open with the reply (it forgets its text when closed).
         onSuccess: () => {
           setAnswering(false);
           leave();
-        },
-        onError: () => {
-          setAnswering(false);
         },
       },
     );
