@@ -90,6 +90,21 @@ describe('Ask partner', () => {
     });
   });
 
+  it('every open of the dialog starts empty: an earlier question is never sent again', async () => {
+    serve([plain]);
+    const { user } = renderApp(`/suggestions/${ID2}`);
+    await user.click(await screen.findByRole('button', { name: LABEL }));
+    const first = await screen.findByRole('dialog');
+    await user.type(within(first).getByLabelText('Question (optional)'), 'What was this?');
+    await user.click(within(first).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: LABEL }));
+    const again = await screen.findByRole('dialog');
+    expect(within(again).getByLabelText('Question (optional)')).toHaveValue('');
+  });
+
   it('can’t flag while the form has unsaved edits', async () => {
     serve([plain]);
     const { user } = renderApp(`/suggestions/${ID2}`);
