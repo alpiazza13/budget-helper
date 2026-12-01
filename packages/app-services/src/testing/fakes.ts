@@ -566,6 +566,8 @@ export class StubSuggester implements SuggesterPort {
   readonly fallbackCalls: FallbackRequest[] = [];
   readonly contexts: SuggestionContext[] = [];
   fail: Error | undefined;
+  /** Per `enrichPurchase` call, in order: an error to throw, or `undefined` to answer. Once empty, `fail` applies. */
+  readonly failEach: (Error | undefined)[] = [];
   /** What `fallbackExtract` answers (default: not budget-related). */
   fallbackAnswer: FallbackExtraction = { relevant: false, confidence: 0.9 };
   failFallback: Error | undefined;
@@ -574,7 +576,8 @@ export class StubSuggester implements SuggesterPort {
   enrichPurchase(input: PurchaseEnrichmentRequest, context: SuggestionContext): Promise<PurchaseEnrichment> {
     this.purchaseCalls.push(input);
     this.contexts.push(context);
-    if (this.fail) return Promise.reject(this.fail);
+    const next = this.failEach.length > 0 ? this.failEach.shift() : this.fail;
+    if (next) return Promise.reject(next);
     const description = input.source === 'card' ? input.merchantRaw : input.note || 'Venmo';
     return Promise.resolve({ description, category: this.category, confidence: 0.5 });
   }

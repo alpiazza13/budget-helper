@@ -12,8 +12,12 @@ import {
   SyncFloodError,
   SyncLockLostError,
   SyncService,
+  nextAiIssue,
+  suggesterErrorCode,
   type SyncSettings,
+  type SyncSummary,
 } from './sync-service.js';
+import { SuggesterError } from './ports/suggester.js';
 import { VOCAB_TTL_MS } from './tab-lists.js';
 import {
   CapturingLogger,
@@ -1232,5 +1236,200 @@ describe('SyncService: AI (Stage 5b)', () => {
     expect(all()).toHaveLength(1);
     expect(suggester.fallbackCalls).toHaveLength(1);
     expect(emails.items.get('n')).toMatchObject({ disposition: 'suggested' });
+  });
+});
+
+describe('SyncService: AI health (item 7 before Stage 8)', () => {
+  const keyRejected = () => new SuggesterError('http_401', false);
+  const throttled = () => new SuggesterError('http_429', true);
+  const note = (id: string): DecodedMessage => ({
+    id,
+    internalDate: NOON_NY,
+    from: `First Last <${SELF}>`,
+    subject: 'whole foods',
+    text: 'paid 15 dollars for groceries',
+  });
+  const RUN_AT = () => clock.now().toISOString();
+
+  it('a run where every AI call fails records the code on the cursor and names it on the suggestion', async () => {
+    suggester.fail = keyRejected();
+    listing([wf('m1'), wf('m2', '$9.99')]);
+    const summary = await service().run();
+
+    expect(summary).toMatchObject({ aiCalls: 2, aiFailures: 2, aiFailureCode: 'http_401' });
+    expect(meta.cursor?.lastAiIssue).toEqual({
+      at: RUN_AT(),
+      kind: 'failed',
+      code: 'http_401',
+      failures: 2,
+      skipped: 0,
+    });
+    expect(all()[0]?.warnings).toContainEqual({
+      code: 'needs_review',
+      message:
+        'the AI could not suggest a description or category, so these are placeholders: the API key was rejected ' +
+        '(expired or revoked)',
+    });
+    // describeError now prints our own suggester errors' (value-free) message, not just the class name.
+    expect(logger.lines).toContainEqual({
+      level: 'warn',
+      event: 'sync.ai.enrich_failed',
+      fields: { messageId: 'm1', error: 'SuggesterError: ai call failed: http_401' },
+    });
+  });
+
+  it('a later run whose AI calls all succeed clears it', async () => {
+    meta.cursor = {
+      ...meta.cursor,
+      lastAiIssue: { at: RUN_AT(), kind: 'failed', code: 'http_401', failures: 2, skipped: 0 },
+    };
+    listing([wf('m1')]);
+    await service().run();
+    expect(meta.cursor.lastAiIssue).toBeUndefined();
+  });
+
+  it('a run with no AI calls leaves it as is (no mail is not a sign the key works)', async () => {
+    const issue = {
+      at: '2026-11-01T00:00:00.000Z',
+      kind: 'failed' as const,
+      code: 'http_401',
+      failures: 2,
+      skipped: 0,
+    };
+    meta.cursor = { ...meta.cursor, lastAiIssue: issue };
+    listing([]);
+    await service().run();
+    expect(meta.cursor.lastAiIssue).toEqual(issue);
+  });
+
+  it('a mixed run (one failure, one success) sets it: cleared only by a clean run (owner decision D1)', async () => {
+    suggester.failEach.push(throttled(), undefined);
+    listing([wf('m1'), wf('m2', '$9.99')]);
+    await service().run();
+    expect(meta.cursor?.lastAiIssue).toEqual({
+      at: RUN_AT(),
+      kind: 'failed',
+      code: 'http_429',
+      failures: 1,
+      skipped: 0,
+    });
+  });
+
+  it('a key problem outranks a later temporary failure in the same run', async () => {
+    suggester.failEach.push(keyRejected(), throttled());
+    listing([wf('m1'), wf('m2', '$9.99')]);
+    await service().run();
+    expect(meta.cursor?.lastAiIssue).toMatchObject({ code: 'http_401', failures: 2 });
+  });
+
+  it('records a reached limit as kind limit, and the email waiting in Needs attention says so', async () => {
+    listing([wf('m1'), note('n')]);
+    await service({ maxAiCallsPerRun: 1 }).run();
+    expect(meta.cursor?.lastAiIssue).toEqual({ at: RUN_AT(), kind: 'limit', failures: 0, skipped: 1, limit: 'run' });
+    expect(emails.items.get('n')?.noSuggestion).toEqual({ reason: 'ai_limit' });
+  });
+
+  it('an error that is not a SuggesterError is recorded as unexpected, never by its message', async () => {
+    suggester.fail = new Error('something with email text in it');
+    listing([wf('m1')]);
+    await service().run();
+    expect(meta.cursor?.lastAiIssue).toMatchObject({ code: 'unexpected' });
+    expect(JSON.stringify(meta.cursor)).not.toContain('email text');
+  });
+
+  it('keeps it on a cursor that could not advance', async () => {
+    suggester.fail = keyRejected();
+    mail.fail.get = (id) => (id === 'm2' ? new GoogleApiError('gmail', 'messages.get', 503, 'UNAVAILABLE') : undefined);
+    listing([wf('m1'), wf('m2', '$9.99')]);
+    const summary = await service().run();
+    expect(summary.cursorAdvanced).toBe(false);
+    expect(meta.cursor?.lastAiIssue).toMatchObject({ kind: 'failed', code: 'http_401', failures: 1 });
+  });
+
+  it('a run stopped by a fatal error still records the AI failures it saw first', async () => {
+    suggester.fail = keyRejected();
+    mail.fail.get = (id) => (id === 'm2' ? new WrongMailboxError() : undefined);
+    listing([wf('m1'), wf('m2', '$9.99')]);
+    await expect(service().run()).rejects.toBeInstanceOf(WrongMailboxError);
+    expect(meta.cursor?.lastError).toMatch(/WrongMailboxError/);
+    expect(meta.cursor?.lastAiIssue).toMatchObject({ kind: 'failed', code: 'http_401', failures: 1 });
+  });
+
+  describe('why an unparsed email has no suggestion', () => {
+    it('the AI failed: the reason and the code', async () => {
+      suggester.failFallback = keyRejected();
+      listing([note('n')]);
+      await service().run();
+      expect(emails.items.get('n')).toMatchObject({
+        disposition: 'unparsed',
+        noSuggestion: { reason: 'ai_failed', aiCode: 'http_401' },
+      });
+      expect(meta.cursor?.lastAiIssue).toMatchObject({ code: 'http_401', failures: 1 });
+    });
+
+    it('not budget-related, or no AI asked (SUGGESTER=off/fake)', async () => {
+      listing([note('n')]);
+      await service().run();
+      expect(emails.items.get('n')?.noSuggestion).toEqual({ reason: 'not_budget' });
+
+      suggester.usesAi = false;
+      listing([note('o')]);
+      await service().run();
+      expect(emails.items.get('o')?.noSuggestion).toEqual({ reason: 'ai_off' });
+    });
+
+    it('account-security mail', async () => {
+      listing([
+        { id: 'g', internalDate: NOON_NY, from: 'no-reply@accounts.google.com', subject: 'Security alert', text: 'x' },
+      ]);
+      await service().run();
+      expect(emails.items.get('g')?.noSuggestion).toEqual({ reason: 'account_security' });
+    });
+
+    it('nothing on a suggested or ignored email', async () => {
+      listing([wf('m1'), venmoDirect('r', 'Someone requests $5.00', NOON_NY)]);
+      await service().run();
+      expect(emails.items.get('m1')?.noSuggestion).toBeUndefined();
+      expect(emails.items.get('r')).toMatchObject({ disposition: 'ignored' });
+      expect(emails.items.get('r')?.noSuggestion).toBeUndefined();
+    });
+  });
+});
+
+describe('nextAiIssue', () => {
+  const base = { aiFailures: 0, aiCalls: 0, aiCallsSkipped: 0 } as SyncSummary;
+  const at = '2026-12-01T00:00:00.000Z';
+  const prev = {
+    at: '2026-11-30T00:00:00.000Z',
+    kind: 'limit' as const,
+    failures: 0,
+    skipped: 3,
+    limit: 'day' as const,
+  };
+  it('follows D1', () => {
+    expect(nextAiIssue(prev, base, at)).toBe(prev);
+    expect(nextAiIssue(prev, { ...base, aiCalls: 1 }, at)).toBeUndefined();
+    expect(nextAiIssue(undefined, { ...base, aiCalls: 2, aiFailures: 1, aiFailureCode: 'timeout' }, at)).toEqual({
+      at,
+      kind: 'failed',
+      code: 'timeout',
+      failures: 1,
+      skipped: 0,
+    });
+    expect(nextAiIssue(undefined, { ...base, aiCallsSkipped: 2, aiLimit: 'day' }, at)).toEqual({
+      at,
+      kind: 'limit',
+      failures: 0,
+      skipped: 2,
+      limit: 'day',
+    });
+  });
+});
+
+describe('suggesterErrorCode', () => {
+  it('takes the code of a SuggesterError, and only a well-formed one', () => {
+    expect(suggesterErrorCode(new SuggesterError('http_401', false))).toBe('http_401');
+    expect(suggesterErrorCode(new SuggesterError('Bad Code!', false))).toBe('unexpected');
+    expect(suggesterErrorCode(new Error('x'))).toBe('unexpected');
   });
 });

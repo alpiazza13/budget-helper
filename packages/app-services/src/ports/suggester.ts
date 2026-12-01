@@ -17,6 +17,21 @@ import type {
 } from '@budget-helper/contracts';
 import type { CalcioExtractionRequest, FallbackRequest, PurchaseEnrichmentRequest } from '@budget-helper/domain';
 
+/**
+ * A value-free suggester failure (the `GoogleApiError` pattern): `code` such as `http_401`, `http_429`, `timeout`,
+ * `invalid_output`, never the provider's message. Adapters throw subclasses (`ClaudeSuggesterError`), so the sync
+ * service can record the code (`SyncCursor.lastAiIssue`, `SourceEmail.noSuggestion`) without importing an adapter.
+ */
+export class SuggesterError extends Error {
+  override readonly name: string = 'SuggesterError';
+  constructor(
+    readonly code: string,
+    readonly retryable: boolean,
+  ) {
+    super(`ai call failed: ${code}`);
+  }
+}
+
 /** What the AI gets besides the request itself (DESIGN §12 "Prompt contents"). Gathered by the sync service. */
 export interface SuggestionContext {
   /** The active parsing rules (owner-authored); absent when none were set. */

@@ -14,7 +14,7 @@ import {
   type MetaRepo,
   type SyncSummary,
 } from '@budget-helper/app-services';
-import { LocalDate, type SyncCursor } from '@budget-helper/contracts';
+import { LocalDate, aiFailureCause, type SyncCursor } from '@budget-helper/contracts';
 import { localDateOf, startOfLocalDay } from '@budget-helper/domain';
 
 export interface CliResult {
@@ -116,6 +116,7 @@ export function formatSummary(s: SyncSummary): string[] {
   if (s.aiFailures > 0) {
     lines.push(
       `  ${s.aiFailures} AI call(s) failed: placeholders used, or the email left in Needs attention (RUNBOOK: AI call(s) failed)`,
+      `    ${aiFailureCause(s.aiFailureCode)} [${s.aiFailureCode ?? 'unknown'}]`,
     );
   }
   if (s.resolved > 0) lines.push(`  resolved ${s.resolved} linked copy(ies) in Gmail`);

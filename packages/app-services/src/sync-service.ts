@@ -23,7 +23,12 @@
  * Logs carry IDs, counts and codes only (CLAUDE.md rule 8).
  */
 import {
+  AiErrorCode,
   Suggestion,
+  aiUnavailableWarningMessage,
+  moreSeriousAiCode,
+  type AiIssue,
+  type NoSuggestion,
   type MemoryEntry,
   type ParsedEvent,
   type SheetSpendingRow,
@@ -90,7 +95,7 @@ import {
   type RulesRepo,
   type SuggestionsRepo,
 } from './ports/persistence.js';
-import type { SuggesterPort, SuggestionContext } from './ports/suggester.js';
+import { SuggesterError, type SuggesterPort, type SuggestionContext } from './ports/suggester.js';
 import { suggestionIdFor } from './suggestion-id.js';
 
 export const SYNC_LOCK = 'sync';
@@ -110,11 +115,42 @@ export const AI_EXAMPLE_ROWS = 50;
 /** How many earlier approvals for the same merchant the AI gets. */
 export const AI_MEMORY_HITS = 3;
 const SPENDING_TABS: readonly SpendingTabKey[] = ['spending', 'partner_spending'];
-/** Shown when the AI couldn't answer and placeholders were used (DESIGN §12). */
-export const AI_UNAVAILABLE_WARNING: Warning = {
-  code: 'needs_review',
-  message: 'the AI could not suggest a description or category: these are placeholders',
-};
+/** Shown when the AI couldn't answer and placeholders were used, naming why (DESIGN §12; item 7 before Stage 8). */
+export function aiUnavailableWarning(code: string): Warning {
+  return { code: 'needs_review', message: aiUnavailableWarningMessage(code) };
+}
+
+/**
+ * The value-free code of a suggester failure, for the summary, the cursor and the email. Anything that isn't a
+ * `SuggesterError` (a bug) or carries a code outside the stored pattern is `unexpected`, so a write never fails on it.
+ */
+export function suggesterErrorCode(e: unknown): string {
+  if (e instanceof SuggesterError && AiErrorCode.safeParse(e.code).success) return e.code;
+  return 'unexpected';
+}
+
+/**
+ * The cursor's `lastAiIssue` after a run (owner decision D1): set by a run with AI failures (`failed`, the most serious
+ * code) or a limit reached (`limit`); cleared by a run that made AI calls with neither; kept by a run with no AI calls,
+ * so a key problem isn't forgotten just because no mail came in.
+ */
+export function nextAiIssue(previous: AiIssue | undefined, s: SyncSummary, at: string): AiIssue | undefined {
+  const limit = s.aiLimit === undefined ? {} : { limit: s.aiLimit };
+  if (s.aiFailures > 0) {
+    const code = s.aiFailureCode === undefined ? {} : { code: s.aiFailureCode };
+    return { at, kind: 'failed', ...code, failures: s.aiFailures, skipped: s.aiCallsSkipped, ...limit };
+  }
+  if (s.aiLimit !== undefined) return { at, kind: 'limit', failures: 0, skipped: s.aiCallsSkipped, ...limit };
+  if (s.aiCalls > 0) return undefined;
+  return previous;
+}
+
+/** `cursor` with `lastAiIssue` set to `issue`, or without it. */
+function withAiIssue(cursor: SyncCursor, issue: AiIssue | undefined): SyncCursor {
+  const rest = { ...cursor };
+  delete rest.lastAiIssue;
+  return issue === undefined ? rest : { ...rest, lastAiIssue: issue };
+}
 /**
  * Most suggester calls (enrichment or fallback; each at most 2 requests) one run makes. A spending guard: a flood of
  * mail or a bug that keeps re-processing messages can't run up an AI bill. Past it, card/Venmo suggestions get
@@ -216,6 +252,8 @@ export interface SyncSummary {
   duplicateCheckSkipped: TabKey[];
   /** Suggester calls that failed after their retry (placeholders used, or the fallback skipped). */
   aiFailures: number;
+  /** The most serious failure code of those (`moreSeriousAiCode`: a key, credit or model problem wins). */
+  aiFailureCode?: string;
   /** Suggester calls made this run (each at most 2 requests). */
   aiCalls: number;
   /** Suggester calls skipped because the run or the day reached its AI call limit. */
@@ -289,6 +327,7 @@ export function describeError(e: unknown): string {
     e instanceof WrongMailboxError ||
     e instanceof SyncLockLostError ||
     e instanceof SyncFloodError ||
+    e instanceof SuggesterError ||
     e instanceof VersionConflictError ||
     e instanceof AlreadyExistsError;
   if (ours) return `${e.name}: ${e.message}`.slice(0, 500);
@@ -308,6 +347,8 @@ interface Processed {
   resumed: Set<string>;
   /** Links actually added by this run (a re-run of an already-linked copy adds none). Set by `persist`. */
   newLinks: number;
+  /** `unparsed` only: why there is no suggestion (stored on the email for Needs attention). */
+  noSuggestion?: NoSuggestion;
 }
 
 /** Per-run state: what this run created (the dedupe index lags writes) and cached lookups. */
@@ -386,12 +427,14 @@ export class SyncService {
         return emptySummary('not_initialized');
       }
       const runAt = this.deps.clock.now().toISOString();
+      // Hoisted so a run-stopping error still records the AI failures seen before it.
+      let run: RunState | undefined;
       try {
         const listing = await this.list(cursor);
         if (listing.usedFallback) logger.warn('sync.history_expired', { fallback: 'messages.list' });
         // Skipped while an earlier --allow-flood run's backlog is still being worked through (cursor.floodAllowed).
         if (this.settings.allowFlood !== true && cursor.floodAllowed !== true) await this.checkFlood(listing.ids);
-        const run = new RunState(listing.usedFallback, listing.ids.length);
+        run = new RunState(listing.usedFallback, listing.ids.length);
         // Only an allowed run that was actually over the limit marks the cursor (a small --allow-flood run doesn't).
         run.floodAllowed =
           cursor.floodAllowed === true ||
@@ -415,7 +458,10 @@ export class SyncService {
       } catch (e) {
         // After losing the lock another run owns the cursor: don't overwrite it with this run's stale copy.
         if (!(e instanceof SyncLockLostError)) {
-          await meta.putSyncCursor({ ...cursor, lastRunAt: runAt, lastError: describeError(e) }).catch(() => undefined);
+          const issue = run === undefined ? cursor.lastAiIssue : nextAiIssue(cursor.lastAiIssue, run.summary, runAt);
+          await meta
+            .putSyncCursor(withAiIssue({ ...cursor, lastRunAt: runAt, lastError: describeError(e) }, issue))
+            .catch(() => undefined);
         }
         throw e;
       }
@@ -441,6 +487,7 @@ export class SyncService {
     runAt: string,
     run: RunState,
   ): Promise<SyncCursor> {
+    const aiIssue = nextAiIssue(cursor.lastAiIssue, run.summary, runAt);
     const now = new Date(runAt).getTime();
     const prior = new Map((cursor.failing ?? []).map((f) => [f.messageId, f]));
     type Entry = NonNullable<SyncCursor['failing']>[number];
@@ -470,25 +517,31 @@ export class SyncService {
     }
     run.summary.cursorAdvanced = holding.length === 0;
     if (!run.summary.cursorAdvanced) {
-      return {
-        ...cursor,
-        lastRunAt: runAt,
-        lastError: `${holding.length} message(s) could not be stored; the cursor was not advanced`,
-        // Given-up ones are kept too (so they don't count from 1 again); oldest failures first if over the cap.
-        failing: failing.sort((a, b) => a.firstFailedAt.localeCompare(b.firstFailedAt)).slice(0, MAX_FAILING),
-        // An allowed flood stays allowed until its backlog is through (the advanced cursor below drops the flag).
-        ...(run.floodAllowed ? { floodAllowed: true as const } : {}),
-      };
+      return withAiIssue(
+        {
+          ...cursor,
+          lastRunAt: runAt,
+          lastError: `${holding.length} message(s) could not be stored; the cursor was not advanced`,
+          // Given-up ones are kept too (so they don't count from 1 again); oldest failures first if over the cap.
+          failing: failing.sort((a, b) => a.firstFailedAt.localeCompare(b.firstFailedAt)).slice(0, MAX_FAILING),
+          // An allowed flood stays allowed until its backlog is through (the advanced cursor below drops the flag).
+          ...(run.floodAllowed ? { floodAllowed: true as const } : {}),
+        },
+        aiIssue,
+      );
     }
     const gaveUp = run.summary.gaveUp;
-    return {
-      historyId: nextHistoryId,
-      lastRunAt: runAt,
-      lastSuccessAt: runAt,
-      ...(gaveUp.length === 0
-        ? {}
-        : { lastError: `gave up on ${gaveUp.length} message(s): ${gaveUp.join(',')}`.slice(0, 500) }),
-    };
+    return withAiIssue(
+      {
+        historyId: nextHistoryId,
+        lastRunAt: runAt,
+        lastSuccessAt: runAt,
+        ...(gaveUp.length === 0
+          ? {}
+          : { lastError: `gave up on ${gaveUp.length} message(s): ${gaveUp.join(',')}`.slice(0, 500) }),
+      },
+      aiIssue,
+    );
   }
 
   /**
@@ -630,6 +683,7 @@ export class SyncService {
         linkOwners: new Map(),
         resumed: new Set(),
         newLinks: 0,
+        noSuggestion: { reason: 'processing_error' },
       };
     }
 
@@ -790,11 +844,19 @@ export class SyncService {
       return await this.deps.suggester.enrichPurchase(request, context);
     } catch (e) {
       if (isFatal(e)) throw e;
-      run.summary.aiFailures++;
+      const code = this.noteAiFailure(run, e);
       this.deps.logger.warn('sync.ai.enrich_failed', { messageId, error: describeError(e) });
-      warnings.push(AI_UNAVAILABLE_WARNING);
+      warnings.push(aiUnavailableWarning(code));
       return placeholderEnrichment(request);
     }
+  }
+
+  /** Count a failed suggester call and keep the run's most serious code (`SyncCursor.lastAiIssue`). Returns its code. */
+  private noteAiFailure(run: RunState, e: unknown): string {
+    const code = suggesterErrorCode(e);
+    run.summary.aiFailures++;
+    run.summary.aiFailureCode = moreSeriousAiCode(run.summary.aiFailureCode, code);
+    return code;
   }
 
   /**
@@ -842,9 +904,10 @@ export class SyncService {
       resumed: new Set(),
       newLinks: 0,
     };
+    const because = (noSuggestion: NoSuggestion): Processed => ({ ...unparsed, noSuggestion });
     if (isAccountSecurityMail(view)) {
       run.summary.securitySkipped++;
-      return unparsed;
+      return because({ reason: 'account_security' });
     }
     const suggested = (s: Suggestion, resumed: boolean): Processed => ({
       ...unparsed,
@@ -864,19 +927,19 @@ export class SyncService {
       names: { selfNames: identity.selfNames, partnerNames: identity.partnerNames },
     });
     // Past the run's or the day's AI limit the email waits in "Needs attention" (not retried, like a failed fallback).
-    if (!(await this.takeAiCall(run, view.id))) return unparsed;
+    if (!(await this.takeAiCall(run, view.id))) return because({ reason: 'ai_limit' });
     const context = await this.context(SPENDING_TABS, run);
     let extraction;
     try {
       extraction = await this.deps.suggester.fallbackExtract(request, context);
     } catch (e) {
       if (isFatal(e)) throw e;
-      run.summary.aiFailures++;
+      const aiCode = this.noteAiFailure(run, e);
       this.deps.logger.warn('sync.ai.fallback_failed', { messageId: view.id, error: describeError(e) });
-      return unparsed;
+      return because({ reason: 'ai_failed', aiCode });
     }
     const draft = fallbackDraft(extraction, request);
-    if (!draft) return unparsed;
+    if (!draft) return because({ reason: this.deps.suggester.usesAi ? 'not_budget' : 'ai_off' });
     const s = await this.toSuggestion(draft, { id, messageId: view.id, pre: [], post: [], context }, run);
     return suggested(s, false);
   }
@@ -1122,6 +1185,9 @@ export class SyncService {
       disposition: processed.disposition,
       suggestionIds: [...processed.created, ...linked].map((s) => s.id),
       version: 0,
+      ...(processed.disposition === 'unparsed' && processed.noSuggestion !== undefined
+        ? { noSuggestion: processed.noSuggestion }
+        : {}),
       ingestedAt: clock.now().toISOString(),
     };
     await emails.create(email);

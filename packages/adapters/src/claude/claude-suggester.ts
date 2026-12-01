@@ -9,7 +9,7 @@
  * stop reasons and error codes (CLAUDE.md rule 8).
  */
 import Anthropic from '@anthropic-ai/sdk';
-import type { Logger, SuggesterPort, SuggestionContext } from '@budget-helper/app-services';
+import { SuggesterError, type Logger, type SuggesterPort, type SuggestionContext } from '@budget-helper/app-services';
 import { FallbackExtraction, LocalDate, PurchaseEnrichment, type CalcioExtraction } from '@budget-helper/contracts';
 import type { CalcioExtractionRequest, FallbackRequest, PurchaseEnrichmentRequest } from '@budget-helper/domain';
 import { FakeSuggester } from '../suggester/fake-suggester.js';
@@ -32,14 +32,15 @@ export const INFERENCE_GEO = 'us';
 /** The prompt versions in use, for eval reports. */
 export const PROMPT_VERSIONS = [ENRICH_PURCHASE_V1.id, FALLBACK_EXTRACT_V1.id] as const;
 
-/** A value-free failure: `code` is e.g. `invalid_output`, `refusal`, `http_429`, `timeout`. */
-export class ClaudeSuggesterError extends Error {
+/**
+ * A value-free failure: `code` is e.g. `invalid_output`, `refusal`, `http_429`, `timeout`. A `SuggesterError`, so the
+ * sync service records the code (item 7 before Stage 8) and `describeError` prints the message.
+ */
+export class ClaudeSuggesterError extends SuggesterError {
   override readonly name = 'ClaudeSuggesterError';
-  constructor(
-    readonly code: string,
-    readonly retryable: boolean,
-  ) {
-    super(`claude call failed: ${code}`);
+  constructor(code: string, retryable: boolean) {
+    super(code, retryable);
+    this.message = `claude call failed: ${code}`;
   }
 }
 
