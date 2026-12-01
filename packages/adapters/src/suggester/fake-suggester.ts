@@ -9,6 +9,7 @@ import type { SuggesterPort } from '@budget-helper/app-services';
 import { CalcioExtraction, FallbackExtraction, PurchaseEnrichment } from '@budget-helper/contracts';
 import {
   PLACEHOLDER_CATEGORY,
+  placeholderCalcio,
   placeholderEnrichment,
   type CalcioExtractionRequest,
   type PurchaseEnrichmentRequest,
@@ -16,10 +17,6 @@ import {
 
 export const FAKE_MODEL_ID = 'fake';
 export const FAKE_CATEGORY = PLACEHOLDER_CATEGORY;
-const MAX_TEXT = 500;
-
-/** Collapse whitespace and cap at the cell limit. */
-const tidy = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT).trim();
 
 export class FakeSuggester implements SuggesterPort {
   /**
@@ -35,17 +32,9 @@ export class FakeSuggester implements SuggesterPort {
     return Promise.resolve(PurchaseEnrichment.parse({ ...placeholderEnrichment(input), confidence: 0.5 }));
   }
 
-  /** Date = the New York send date, duration 0, no team or venue, notes = the text. */
+  /** The placeholders: the New York send date, duration 0, no team, nothing to cut (the notes are the whole text). */
   extractCalcio(input: CalcioExtractionRequest): Promise<CalcioExtraction> {
-    return Promise.resolve(
-      CalcioExtraction.parse({
-        date: input.sentDate,
-        durationMinutes: 0,
-        teamOrEvent: '',
-        notes: tidy(input.text),
-        confidence: 0,
-      }),
-    );
+    return Promise.resolve(CalcioExtraction.parse(placeholderCalcio(input)));
   }
 
   /** Never budget-related: no suggestion, as before Stage 5b. */
