@@ -45,8 +45,13 @@ describe('partner tab label', () => {
     expect(await screen.findByText(`Published: ${LABEL} row 12.`)).toBeInTheDocument();
   });
 
-  it('says "Partner spending" when no label is configured', async () => {
-    serve(partnerRow, 'Partner spending');
+  it('falls back to "Partner spending" while the sync status is unavailable', async () => {
+    serve(partnerRow, LABEL);
+    server.use(
+      http.get('*/api/sync/status', () =>
+        HttpResponse.json({ error: { code: 'internal', message: 'x' } }, { status: 500 }),
+      ),
+    );
     renderApp(`/suggestions/${ID1}`);
     const list = await screen.findByRole('region', { name: 'Pending suggestions' });
     const [card] = await within(list).findAllByRole('link');
