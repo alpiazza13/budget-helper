@@ -328,7 +328,7 @@ Code: `SyncService` (`packages/app-services/src/sync-service.ts`) over the domai
 
 On the 404 fallback, `messages.list` excludes Trash and the search excludes `label:processed`: resolved mail is in Trash or labeled, and mail trashed by hand before the app existed must not come back as suggestions. `fallbackSince` = last success (or `startFrom`) minus a day; messages already stored are skipped.
 
-**Starting point.** Without a cursor, sync does nothing and says to run `pnpm sync:init`: `--from-now` stores the current history ID (existing mail is never suggested; cut-over, Stage 8); `--since YYYY-MM-DD` stores only `startFrom` (midnight in New York), so the first run lists mail received since then, Trash excluded, and stores a history cursor afterwards.
+**Starting point.** Without a cursor, sync does nothing and says to run `pnpm sync:init`: `--from-now` stores the current history ID and the time as `startFrom` (existing mail is never suggested; if history expires before the first success, the fallback lists from a day before `sync:init`); `--since YYYY-MM-DD` stores only `startFrom` (midnight in New York), so the first run lists mail received since then, Trash excluded, and stores a history cursor afterwards.
 
 ### 6.3 Approve / publish
 `PublishService` (`packages/app-services/src/publish-service.ts`), inside the approve/retry request ([ADR-0020](adr/0020-publish-in-request-resume-by-retry.md)):
