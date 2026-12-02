@@ -24,8 +24,8 @@ export function venmoDedupeKey(
 }
 
 /**
- * The keys to look up for a copy: its own date first, then the day before and after. The two copies' dates come from
- * different places (forward header vs. receive time), so near midnight or with a delivery delay they can differ by a
+ * The keys to look up for a copy: its own date first, then the day before and after. The two copies' dates are their
+ * receive times (or a manual forward's header date), so near midnight or with a delivery delay they can differ by a
  * day (DESIGN §8). Empty when the payment gets no key.
  */
 export function venmoDedupeLookupKeys(

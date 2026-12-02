@@ -102,6 +102,21 @@ describe('target-card-forwarded', () => {
       events: [{ issuer: 'target', last4: '9999', amountCents: 1234, merchantRaw: 'TARGET 0001', date: '2026-11-02' }],
     });
   });
+  it('an auto-forwarded alert (Target is the sender, no wrapper) uses its New York receive date (issue #13)', () => {
+    expect(
+      parse({
+        from: 'Target Circle Card <TargetCard.Services@mycirclecard.target.com>',
+        subject: 'Your Target Circle Card transaction exceeds $0.01',
+        to: 'First Last <you@example.com>',
+        text: 'For Target Circle Card ending in 9999\nA transaction of $12.34 at TARGET 0001 has been approved on',
+      }),
+    ).toMatchObject({
+      kind: 'events',
+      parserId: 'target-card-forwarded',
+      // 22:30 New York on 11/20 (03:30 UTC on 11/21).
+      events: [{ issuer: 'target', last4: '9999', amountCents: 1234, merchantRaw: 'TARGET 0001', date: '2026-11-20' }],
+    });
+  });
   it('never falls back to the forward date when the original date is missing or unreadable', () => {
     const invalid = { kind: 'unparsed', parserId: 'target-card-forwarded', reason: 'invalid_date' };
     expect(target()).toEqual(invalid);
