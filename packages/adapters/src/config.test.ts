@@ -328,8 +328,8 @@ describe('loadGmailConfig / loadSheetsConfig', () => {
   });
 });
 
-describe('PARTNER_REVIEW_LABEL', () => {
-  const api = (label: string | undefined) => loadApiConfig({ ...validEnv(), PARTNER_REVIEW_LABEL: label });
+describe.each(['PARTNER_REVIEW_LABEL', 'PARTNER_TAB_LABEL'] as const)('%s', (key) => {
+  const api = (label: string | undefined) => loadApiConfig({ ...validEnv(), [key]: label });
   const refusal = (label: string) => {
     try {
       api(label);
@@ -340,26 +340,26 @@ describe('PARTNER_REVIEW_LABEL', () => {
   };
 
   it('is optional (unset or blank means the default) and is trimmed', () => {
-    expect(api(undefined).PARTNER_REVIEW_LABEL).toBeUndefined();
-    expect(api('').PARTNER_REVIEW_LABEL).toBeUndefined();
-    expect(statusOf({ ...validEnv(), PARTNER_REVIEW_LABEL: '' }, 'PARTNER_REVIEW_LABEL')?.status).toBe('unset');
-    expect(api('  Ask Sentinelpartner  ').PARTNER_REVIEW_LABEL).toBe('Ask Sentinelpartner');
-    expect(api('x'.repeat(40)).PARTNER_REVIEW_LABEL).toHaveLength(40);
+    expect(api(undefined)[key]).toBeUndefined();
+    expect(api('')[key]).toBeUndefined();
+    expect(statusOf({ ...validEnv(), [key]: '' }, key)?.status).toBe('unset');
+    expect(api('  Sentinelpartner label  ')[key]).toBe('Sentinelpartner label');
+    expect(api('x'.repeat(40))[key]).toHaveLength(40);
   });
 
   it('refuses a label over 40 characters or with a line break, without echoing it', () => {
-    for (const bad of [`Sentinel${'x'.repeat(40)}`, 'Ask Sentinel\npartner', 'Ask Sentinel\rpartner']) {
+    for (const bad of [`Sentinel${'x'.repeat(40)}`, 'Sentinel\npartner', 'Sentinel\rpartner']) {
       const err = refusal(bad);
       expect(err).toBeInstanceOf(ConfigError);
-      expect((err as ConfigError).message).toContain('PARTNER_REVIEW_LABEL');
+      expect((err as ConfigError).message).toContain(key);
       expect((err as ConfigError).message).not.toContain('Sentinel');
     }
   });
 
   it('is an API key and private (turned into a gitleaks rule)', () => {
-    expect(API_CONFIG_KEYS).toContain('PARTNER_REVIEW_LABEL');
-    expect(SYNC_CONFIG_KEYS).not.toContain('PARTNER_REVIEW_LABEL');
-    expect(PRIVATE_KEYS).toContain('PARTNER_REVIEW_LABEL');
+    expect(API_CONFIG_KEYS).toContain(key);
+    expect(SYNC_CONFIG_KEYS).not.toContain(key);
+    expect(PRIVATE_KEYS).toContain(key);
   });
 });
 

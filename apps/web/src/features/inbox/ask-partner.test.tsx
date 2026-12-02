@@ -135,11 +135,11 @@ describe('Ask partner', () => {
     const description = screen.getByLabelText('Description');
     await user.clear(description);
     await user.type(description, 'Coffee with a friend');
-    await user.click(screen.getByRole('button', { name: 'Done, hand back' }));
+    await user.click(screen.getByRole('button', { name: 'Done, submit review' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent('Your changes are saved first.');
     await user.type(within(dialog).getByLabelText('Reply (optional)'), 'It was coffee');
-    await user.click(within(dialog).getByRole('button', { name: 'Hand back' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Submit review' }));
 
     await waitFor(() => {
       expect(bodies['answer']).toEqual([{ version: 1, note: 'It was coffee' }]);
@@ -159,12 +159,12 @@ describe('Ask partner', () => {
       ),
     );
     const { user } = renderApp(`/suggestions/${ID1}`);
-    await user.click(await screen.findByRole('button', { name: 'Done, hand back' }));
+    await user.click(await screen.findByRole('button', { name: 'Done, submit review' }));
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText('Reply (optional)'), 'It was the bakery');
-    await user.click(within(dialog).getByRole('button', { name: 'Hand back' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Submit review' }));
     await waitFor(() => {
-      expect(within(dialog).getByRole('button', { name: 'Hand back' })).toBeEnabled();
+      expect(within(dialog).getByRole('button', { name: 'Submit review' })).toBeEnabled();
     });
     expect(screen.getByRole('dialog')).toBe(dialog);
     expect(within(dialog).getByLabelText('Reply (optional)')).toHaveValue('It was the bakery');
@@ -179,8 +179,8 @@ describe('Ask partner', () => {
       }),
     );
     const { user } = renderApp(`/suggestions/${ID1}`);
-    await user.click(await screen.findByRole('button', { name: 'Done, hand back' }));
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Hand back' }));
+    await user.click(await screen.findByRole('button', { name: 'Done, submit review' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Submit review' }));
     await waitFor(() => {
       expect(bodies['answer']).toEqual([{ version: 0 }]);
     });
@@ -192,7 +192,7 @@ describe('Ask partner', () => {
     server.use(http.get('*/api/me', () => HttpResponse.json({ email: 'you@example.com', permissions: ['read'] })));
     renderApp(`/suggestions/${ID1}`);
     expect(await screen.findByRole('note', { name: LABEL })).toHaveTextContent('What was this?');
-    expect(screen.queryByRole('button', { name: 'Done, hand back' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Done, submit review' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: LABEL })).not.toBeInTheDocument();
   });
 
@@ -220,9 +220,9 @@ describe('Ask partner', () => {
     }));
     renderApp(`/suggestions/${ID2}`);
     const log = await screen.findByRole('region', { name: 'History of this suggestion' });
-    expect(log).toHaveTextContent('Flagged for the partner');
+    expect(log).toHaveTextContent('Flagged for review');
     expect(log).toHaveTextContent('Question: What was this?');
-    expect(log).toHaveTextContent('Handed back');
+    expect(log).toHaveTextContent('Review submitted');
     expect(log).toHaveTextContent('Reply: It was coffee');
   });
 });

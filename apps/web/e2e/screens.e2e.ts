@@ -88,6 +88,8 @@ test('Add to budget: an ignored email is filled in next to itself, approved into
   // Prefilled by code: the one amount in the email.
   await expect(open.getByLabel('Price', { exact: true })).toHaveValue('5.00');
   await open.getByRole('combobox', { name: 'Tab' }).click();
+  // The e2e API sets PARTNER_TAB_LABEL to "Partner Name spending", so the configured name must reach the picker.
+  await expect(page.getByRole('option', { name: 'Partner Name spending', exact: true })).toBeVisible();
   await page.getByRole('option', { name: 'Spending', exact: true }).click();
   await open.getByLabel('Description').fill('Snacks for Pal Person');
   await open.getByRole('combobox', { name: 'Category' }).click();

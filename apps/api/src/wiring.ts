@@ -17,7 +17,7 @@ import {
   type RawEnv,
 } from '@budget-helper/adapters';
 import { PublishService, ReviewService, type Logger, type SyncTrigger } from '@budget-helper/app-services';
-import { DEFAULT_PARTNER_REVIEW_LABEL } from '@budget-helper/contracts';
+import { DEFAULT_PARTNER_REVIEW_LABEL, DEFAULT_PARTNER_TAB_LABEL } from '@budget-helper/contracts';
 import { createApp, type App } from './app.js';
 import { GoogleLogin } from './auth/google-login.js';
 import type { Services } from './env.js';
@@ -86,6 +86,7 @@ export function wireApp(config: ApiConfig, opts: WireOptions): Wired {
           cardRoutes: config.CARD_ROUTES,
           gmailAccount: config.GMAIL_ACCOUNT,
           partnerReviewLabel: config.PARTNER_REVIEW_LABEL ?? DEFAULT_PARTNER_REVIEW_LABEL,
+          partnerTabLabel: config.PARTNER_TAB_LABEL ?? DEFAULT_PARTNER_TAB_LABEL,
         },
       ),
     };

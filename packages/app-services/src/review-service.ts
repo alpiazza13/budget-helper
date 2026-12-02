@@ -90,6 +90,11 @@ export interface ReviewSettings {
    * the partner's name: never logged.
    */
   partnerReviewLabel: string;
+  /**
+   * `PARTNER_TAB_LABEL` (or `DEFAULT_PARTNER_TAB_LABEL`): the `partner_spending` tab's name, returned by `syncStatus`
+   * for the web app. May contain the partner's name: never logged.
+   */
+  partnerTabLabel: string;
 }
 
 export interface SuggestionView {
@@ -579,6 +584,7 @@ export class ReviewService {
       resolveAction: this.deps.mail.resolveAction,
       gmailAccount: this.settings.gmailAccount,
       partnerReviewLabel: this.settings.partnerReviewLabel,
+      partnerTabLabel: this.settings.partnerTabLabel,
     };
   }
 

@@ -1,12 +1,26 @@
 // Display text for the UI. Budget dates are shown the way the sheet writes them (M/D/YYYY, DESIGN §4.1).
-import type { Operation, Suggestion, SuggestionKind, TabKey, WarningCode } from '@budget-helper/contracts';
+import {
+  DEFAULT_PARTNER_TAB_LABEL,
+  type Operation,
+  type Suggestion,
+  type SuggestionKind,
+  type TabKey,
+  type WarningCode,
+} from '@budget-helper/contracts';
 import { formatCents, formatTabDate } from '@budget-helper/domain';
 
-export const TAB_LABEL: Record<TabKey, string> = {
-  spending: 'Spending',
-  partner_spending: 'Partner spending',
-  calcio: 'Calcio',
-};
+export type TabLabels = Readonly<Record<TabKey, string>>;
+
+/**
+ * The tabs' names in the app. `partner_spending`'s comes from `PARTNER_TAB_LABEL` (the sync status) and may contain
+ * the partner's name, so it is never built into the bundle; components get it through `useTabLabels()`.
+ */
+export function tabLabels(partnerTabLabel: string = DEFAULT_PARTNER_TAB_LABEL): TabLabels {
+  return { spending: 'Spending', partner_spending: partnerTabLabel, calcio: 'Calcio' };
+}
+
+/** The default names, before the sync status has loaded. */
+export const DEFAULT_TAB_LABELS: TabLabels = tabLabels();
 
 export const KIND_LABEL: Record<SuggestionKind, string> = {
   purchase: 'Card purchase',

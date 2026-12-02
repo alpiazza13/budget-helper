@@ -5,7 +5,12 @@
  * has an entry in `CONFIG_KEYS`. Reports produced here contain key names and generic reasons
  * only, NEVER values: several keys are private (ADR-0009) or secret.
  */
-import { MAX_PARTNER_REVIEW_LABEL, ResolveAction, SpendingTabKey } from '@budget-helper/contracts';
+import {
+  MAX_PARTNER_REVIEW_LABEL,
+  MAX_PARTNER_TAB_LABEL,
+  ResolveAction,
+  SpendingTabKey,
+} from '@budget-helper/contracts';
 import { z } from 'zod';
 
 /** Raw env input: empty strings are treated as "not set". */
@@ -90,6 +95,17 @@ const fields = {
     .max(MAX_PARTNER_REVIEW_LABEL, `must be at most ${MAX_PARTNER_REVIEW_LABEL} characters`)
     .refine((s) => !/[\r\n]/.test(s), 'must be one line')
     .optional(),
+  /**
+   * The `partner_spending` tab's name in the web app. Optional: unset means `DEFAULT_PARTNER_TAB_LABEL`. May contain
+   * the partner's name: sent only to signed-in users, never logged.
+   */
+  PARTNER_TAB_LABEL: z
+    .string()
+    .trim()
+    .min(1)
+    .max(MAX_PARTNER_TAB_LABEL, `must be at most ${MAX_PARTNER_TAB_LABEL} characters`)
+    .refine((s) => !/[\r\n]/.test(s), 'must be one line')
+    .optional(),
 
   // Gmail
   GMAIL_ACCOUNT: email,
@@ -160,6 +176,7 @@ export const PRIVATE_KEYS = [
   'SELF_EMAILS',
   'PARTNER_NAMES',
   'PARTNER_REVIEW_LABEL',
+  'PARTNER_TAB_LABEL',
   'GMAIL_ACCOUNT',
   'BUDGET_SPREADSHEET_ID',
   'TAB_PARTNER_SPENDING_TITLE',
@@ -470,6 +487,7 @@ export const API_CONFIG_KEYS = [
   'SESSION_JWT_SECRET',
   'SYNC_FUNCTION_NAME',
   'PARTNER_REVIEW_LABEL',
+  'PARTNER_TAB_LABEL',
 ] as const satisfies readonly ConfigKey[];
 export const ApiConfigSchema = subsetSchema(API_CONFIG_KEYS);
 export type ApiConfig = z.infer<typeof ApiConfigSchema>;

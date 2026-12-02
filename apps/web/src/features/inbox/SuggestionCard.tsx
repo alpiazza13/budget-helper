@@ -1,9 +1,9 @@
 import type { Suggestion } from '@budget-helper/contracts';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import { usePartnerReviewLabel } from '../../api/queries';
+import { usePartnerReviewLabel, useTabLabels } from '../../api/queries';
 import { Badge } from '../../components/ui/badge';
-import { formatCents, formatDate, KIND_LABEL, summarize, TAB_LABEL, WARNING_LABEL } from '../../format';
+import { formatCents, formatDate, KIND_LABEL, summarize, WARNING_LABEL } from '../../format';
 import { LIST_CARD, LIST_CARD_SELECTED } from '../../lib/card-styles';
 import { cn } from '../../lib/utils';
 
@@ -25,6 +25,7 @@ export function SuggestionCard({
 }) {
   const sum = summarize(s);
   const partnerLabel = usePartnerReviewLabel();
+  const tabLabels = useTabLabels();
   // Only while it waits for the partner; a published or rejected one keeps the flag stored (owner decision D2).
   const flagged = s.status === 'pending' && s.askPartner !== undefined;
   return (
@@ -34,7 +35,7 @@ export function SuggestionCard({
       className={cn(LIST_CARD, selected && LIST_CARD_SELECTED)}
     >
       <div className="flex items-center gap-2">
-        <Badge variant="outline">{sum.tab ? TAB_LABEL[sum.tab] : 'No tab'}</Badge>
+        <Badge variant="outline">{sum.tab ? tabLabels[sum.tab] : 'No tab'}</Badge>
         <span className="text-muted-foreground">{sum.date ? formatDate(sum.date) : KIND_LABEL[s.kind]}</span>
         <span className="ml-auto font-medium tabular-nums">
           {sum.amountCents === undefined ? '—' : formatCents(sum.amountCents)}

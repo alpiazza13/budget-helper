@@ -16,7 +16,7 @@
 | `/budget-helper/prod/login-oauth-client` | JSON `{id, secret}` |
 | `/budget-helper/prod/session-jwt-secret` | random 48 bytes, base64 |
 | `/budget-helper/prod/sheets-sa-key` | service account JSON |
-| `/budget-helper/prod/private-config` | JSON: spreadsheet ID, partner tab title, `CARD_ROUTES`, `SELF_*`, `PARTNER_NAMES`, `PARTNER_REVIEW_LABEL` (optional), `GMAIL_ACCOUNT` |
+| `/budget-helper/prod/private-config` | JSON: spreadsheet ID, partner tab title, `CARD_ROUTES`, `SELF_*`, `PARTNER_NAMES`, `PARTNER_REVIEW_LABEL` (optional), `PARTNER_TAB_LABEL` (optional), `GMAIL_ACCOUNT` |
 
 Create them with `scripts/ssm-put.ts` (reads from a local file you then delete). TODO: exact command.
 

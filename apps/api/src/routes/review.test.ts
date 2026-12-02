@@ -288,8 +288,11 @@ describe('ask partner', () => {
     expect((await t.stores.suggestions.get(sid(1)))?.askPartner).toBeUndefined();
   });
 
-  it('the label comes with the sync status', async () => {
-    expect(await (await get('/api/sync/status')).json()).toMatchObject({ partnerReviewLabel: 'Ask partner' });
+  it('the labels come with the sync status', async () => {
+    expect(await (await get('/api/sync/status')).json()).toMatchObject({
+      partnerReviewLabel: 'Ask partner',
+      partnerTabLabel: 'Partner spending',
+    });
   });
 
   it('the last AI issue comes with the sync status (item 7 before Stage 8)', async () => {

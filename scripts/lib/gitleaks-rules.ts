@@ -31,6 +31,7 @@ export const PLACEHOLDERS = new Set(
     'you@example.com',
     'budget-inbox@example.com',
     'ask partner',
+    'partner spending',
   ].map((t) => t.toLowerCase()),
 );
 
@@ -118,6 +119,13 @@ export function termGroupsFromEnv(env: Readonly<Record<string, string | undefine
       description: 'PARTNER_REVIEW_LABEL (use the default "Ask partner" in code and docs)',
       kind: 'literal',
       terms: [env.PARTNER_REVIEW_LABEL ?? ''],
+    },
+    {
+      // Same as the review label: the whole label as typed; a first name in it is caught by the partner-name rule.
+      id: 'private-partner-tab-label',
+      description: 'PARTNER_TAB_LABEL (use the default "Partner spending" or the tab key partner_spending)',
+      kind: 'literal',
+      terms: [env.PARTNER_TAB_LABEL ?? ''],
     },
     {
       id: 'private-partner-tab-title',
