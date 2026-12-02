@@ -53,6 +53,17 @@ describe('Rules', () => {
     expect(within(dialog).queryByRole('button', { name: 'Copy into editor' })).not.toBeInTheDocument();
   });
 
+  it('draws the rules box and the versions on the card surface (issue #24)', async () => {
+    serve({ admin: true });
+    renderApp('/rules');
+    expect(await screen.findByLabelText('Rules text')).toHaveClass('bg-card');
+    expect(await screen.findByRole('button', { name: /Version 1/ })).toHaveClass(
+      'bg-card',
+      'shadow-sm',
+      'hover:bg-accent',
+    );
+  });
+
   it('saves a new version for an admin', async () => {
     const puts = serve({ admin: true });
     const { user } = renderApp('/rules');
