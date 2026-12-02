@@ -282,8 +282,10 @@ When an email is done, the app **resolves** it in Gmail. What that means is one 
   - Sheets: a service account with Editor access on **only** the budget spreadsheet (and a separate dev copy).
   - Anthropic: an API key (`ANTHROPIC_API_KEY`) of the dedicated `budget-helper` Console workspace, one key per environment, with an expiry (ADR-0027).
   - All are stored in SSM SecureString (AWS-managed key) on AWS, and in the gitignored `.env` (and `secrets/` for the service-account key file) locally. A private gitleaks rule is generated for the Anthropic key, as for the Google secrets.
-- **Data at rest**: DynamoDB and S3 server-side encryption (default). The S3 bucket blocks all public access.
-- **Logging**: structured JSON lines (pino with redaction from Stage 9). Email bodies, prompts, row descriptions and partner identifiers are never logged; IDs and amounts are OK. The one exception is the signed-in email on sign-in events (above). The API logs each request's method, path (never the query string, which holds the sign-in code), status and duration; tokens, cookies and the code are never logged.
+  - **On AWS** (Stage 9a, ADR-0029): one parameter per config key under `/budget-helper/prod/<shared|api|sync>/`, written by `pnpm ssm:put` from `.env.aws`; the service-account key is stored as JSON (`GOOGLE_SERVICE_ACCOUNT_KEY_JSON`), never written to disk. Each Lambda's role reads only its own paths: the API Lambda never sees the AI key, the sync Lambda never sees the sign-in secrets. Lambda environment variables and the CloudFormation templates hold no secret or private value, except `ALARM_EMAIL` as the alarm emails' SNS subscription (a test checks the environments against the placement table). The AWS key (`budget-helper-prod`) and the session JWT secret differ from the local ones.
+- **Data at rest**: DynamoDB and S3 server-side encryption (default). The S3 buckets block all public access; the web bucket is read only by CloudFront (OAC). Only the sync Lambda can write raw emails; the API Lambda can only read them.
+- **The web app on AWS** is served with a Content-Security-Policy (`default-src 'self'`, no inline scripts, `frame-ancestors 'none'`, `object-src 'none'`), HSTS, `nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer` (`infra/src/web-headers.ts`). The HTTP API is throttled to 20 requests/s (burst 40).
+- **Logging**: structured JSON lines (`jsonLogger`, which logs only the fields it is given; pino was dropped in Stage 9a, ADR-0029). Email bodies, prompts, row descriptions and partner identifiers are never logged; IDs and amounts are OK. The one exception is the signed-in email on sign-in events (above). The API logs each request's method, path (never the query string, which holds the sign-in code), status and duration; tokens, cookies and the code are never logged.
 - **Repo hygiene**: `.env`, `secrets/` and `.gitleaks.private.toml` are gitignored. A generated private gitleaks config blocks the partner name, the partner tab title, configured card digits and account emails (pre-commit + CI).
 - **Test fixtures** are synthetic or scrubbed with `pnpm fixtures:scrub` (replaces private values from `.env` with placeholders).
 
@@ -302,7 +304,7 @@ When an email is done, the app **resolves** it in Gmail. What that means is one 
 | CloudWatch Logs (30-day retention) | cents |
 | Domain at Porkbun (DNS stays at Porkbun) | ~$10–15/year |
 
-**Cost traps to avoid**: putting Lambdas in a VPC (needs a NAT gateway, ~$30+/mo), Secrets Manager ($0.40/secret/mo; use SSM SecureString), customer-managed KMS keys ($1/mo each), Route 53 hosted zone (unneeded with Porkbun DNS), unbounded log retention. An **AWS Budget alarm at $5** is created in Deploy Stage 9.
+**Cost traps to avoid**: putting Lambdas in a VPC (needs a NAT gateway, ~$30+/mo), Secrets Manager ($0.40/secret/mo; use SSM SecureString), customer-managed KMS keys ($1/mo each), Route 53 hosted zone (unneeded with Porkbun DNS), unbounded log retention. An **AWS Budget alarm at $5** is made by hand (SETUP §4; not in CDK, owner decision Stage 9a). The HTTP API's public endpoint is throttled (20 requests/s), which bounds but doesn't remove the cost of a flood (roughly $100 a month if sustained; ADR-0029).
 
 ## 15. Open questions
 

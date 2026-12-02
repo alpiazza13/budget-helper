@@ -370,6 +370,17 @@ Two PRs: the infrastructure is reviewed (and diffed) before anything is deployed
 
 **Done when**: `cdk synth` is clean, the owner reviews `cdk diff`, and a manual `cdk deploy` from the owner's machine brings the app up at the CloudFront URL.
 
+**As built** (2026-12-02, [ADR-0029](adr/0029-aws-shape.md); owner decisions D1–D5):
+- Open questions settled: the AWS env file is `.env.aws`; **start fresh** on AWS (D1), no copy script ([DEPLOY](DEPLOY.md) "First deploy").
+- **Two stacks** (D4), `BudgetHelper-Data` and `BudgetHelper-App`; Worker, Api, Web and Ops are constructs in the App stack.
+- **No reserved concurrency**: the account's Lambda limit is 10, which allows none. `lock#sync` alone keeps sync runs apart (RUNBOOK has the quota check). No retries of the sync Lambda.
+- **`SUGGESTER` and `ANTHROPIC_MODEL_ID` are in SSM** (the sync scope), not Lambda env vars, so a model change is `ssm:put` plus a cold start, not a deploy; the API Lambda gets `SUGGESTER=off` in its env and can't read the `sync` scope.
+- **The $5 Budget stays hand-made** (D5), not in Ops. PITR off. No `sync.flood` or timeout alarm: `SyncErrors` counts timeouts, and `SyncStale` (no cursor advance in 2 hours) catches a stopped flood.
+- **Logging stays `jsonLogger`** (no pino; DESIGN §13).
+- The SPA fallback is a CloudFront Function, not error pages (a real 403/404 from the API stays one), and the site gets a CSP.
+- New: `GOOGLE_SERVICE_ACCOUNT_KEY_JSON` (the key in SSM instead of a file), `ALARM_EMAIL` (private), `pnpm ssm:put`, `pnpm blobs:check`, `pnpm cdk`.
+- **Checked only at the first deploy**: top-level await in the ESM Lambdas; cookies and `Set-Cookie` through CloudFront to the HTTP API and its `/api/...` paths; SSM decrypt with no KMS grant; the CSP against real emails in the viewer; S3 `NoSuchKey` with `ListBucket` (`blobs:check`); the config-refresh command (DEPLOY "Changing config").
+
 ## Stage 9b — Deploy pipeline and domain
 - GitHub Actions deploy job using GitHub OIDC → an AWS role (no long-lived keys); manual approval for prod.
 - Custom domain: ACM cert in `us-east-1`; DNS validation CNAME and subdomain CNAME → CloudFront at Porkbun.
