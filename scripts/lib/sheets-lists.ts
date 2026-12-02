@@ -1,7 +1,7 @@
 /**
  * `pnpm sheets:lists`: a read-only, value-free report of each spending tab's Category and Method lists as the app
  * reads them (`readTabLists`: the Table dropdowns, else recent rows / CARD_ROUTES). Prints only sources, reason
- * codes and counts, never an option, so it can run against the real sheet (Stage 8 step 3).
+ * codes and counts, never an option, so it can run against the real sheet (Stage 8 step 2).
  */
 import { readTabLists, routeMethods, type TabListsSheets } from '@budget-helper/app-services';
 import type { SpendingTabKey } from '@budget-helper/contracts';

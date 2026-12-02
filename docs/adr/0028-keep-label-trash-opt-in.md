@@ -22,6 +22,6 @@ After the fixes before Stage 8, the owner is confident enough to go straight to 
 ## Consequences
 - The budget inbox keeps every finished email, read and labeled `processed`. Card and Venmo alerts are small, so storage is not a concern for years.
 - **Open in Gmail** keeps working for every finished email, not only for 30 days.
-- Stage 8's optional `memory:backfill` searches `label:processed` instead of Trash, with no 30-day limit.
+- Stage 8's optional `memory:backfill` is unchanged by this decision: it reads alerts entered by hand before the app (in Trash, or left in the inbox before the cut-over), not `label:processed`, whose memory was learned at publish.
 - Stage 9 configures AWS with `label`. CLAUDE.md rule 3's exception for `.env.prod-local` now reads "real sheet, `label`; `trash` only if the owner turns it on".
 - If the owner turns `trash` on later, the RUNBOOK row "Switching `GMAIL_RESOLVE_ACTION` from `label` to `trash`" still applies: emails labeled before stay labeled.

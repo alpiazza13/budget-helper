@@ -51,5 +51,5 @@ Each of them checks `trashedAt` to avoid acting twice.
   - How `-label:processed` behaves while the label is missing (it must hide nothing). A read-only live test checks this.
   - `messages.modify` with a user label plus `removeLabelIds: ['UNREAD']`.
   - `labels.create` answering 409 for an existing name.
-  - The last two are seen on the first `label` run (IMPLEMENTATION_PLAN Stage 8 step 1).
+  - The last two are seen on the first `label` run (IMPLEMENTATION_PLAN Stage 8 step 4).
 - **The migration needs a quiet window.** After pulling, run `pnpm migrate` once; until then the app refuses version-1 emails. On AWS it runs before the deploy (DEPLOY). Old code still running after the migration could create new version-1 emails that the recorded migration never revisits, so writers stay stopped from the migration until the new code is live (RUNBOOK).
