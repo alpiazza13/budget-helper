@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { usePartnerReviewLabel } from '../../api/queries';
 import { Badge } from '../../components/ui/badge';
 import { formatCents, formatDate, KIND_LABEL, summarize, TAB_LABEL, WARNING_LABEL } from '../../format';
+import { LIST_CARD, LIST_CARD_SELECTED } from '../../lib/card-styles';
 import { cn } from '../../lib/utils';
 
 /**
@@ -30,10 +31,7 @@ export function SuggestionCard({
     <Link
       to={to}
       aria-current={selected ? 'true' : undefined}
-      className={cn(
-        'bg-card hover:bg-accent block rounded-lg border p-3 text-sm shadow-sm transition-colors',
-        selected && 'border-primary bg-accent',
-      )}
+      className={cn(LIST_CARD, selected && LIST_CARD_SELECTED)}
     >
       <div className="flex items-center gap-2">
         <Badge variant="outline">{sum.tab ? TAB_LABEL[sum.tab] : 'No tab'}</Badge>

@@ -66,6 +66,17 @@ describe('Needs attention', () => {
     expect(queries).toContain('ignored:false');
   });
 
+  it('draws email cards and the open email on the same card surface as suggestions (issue #24)', async () => {
+    serve([receipt, request]);
+    renderApp(`/attention/emails/${receipt.messageId}`);
+    const pane = await screen.findByRole('article', { name: 'Open email' });
+    expect(pane).toHaveClass('bg-card', 'shadow-sm', 'rounded-xl', 'border');
+    const other = (await screen.findByText('Pal Person requests $5.00')).closest('a');
+    expect(other).toHaveClass('bg-card', 'shadow-sm', 'hover:bg-accent');
+    // The open one swaps the card colour for the selected one, as a suggestion card does.
+    expect(screen.getByRole('link', { current: true })).toHaveClass('shadow-sm', 'border-primary', 'bg-accent');
+  });
+
   it('opens an email with the reason and the viewer, and dismisses it after asking', async () => {
     const { dismissed } = serve([receipt, request]);
     const { user, router } = renderApp(`/attention/emails/${request.messageId}`);
