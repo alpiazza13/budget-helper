@@ -58,13 +58,13 @@ Before you start: the AWS session is valid (`aws sso login --profile budget-help
 6. **Fill in `.env.aws`**: `BLOB_S3_BUCKET` = `BlobBucketName`, `APP_BASE_URL` = `AppUrl`. `pnpm config:check --env .env.aws` should show everything set.
 7. **Write the config**: `pnpm ssm:put --dry-run`, check the list (every key `create`), then `pnpm ssm:put`.
 8. **Google sign-in**: Google Cloud console → APIs & Services → Credentials → the web OAuth client (SETUP §2.6) → add the redirect URI `<AppUrl>/api/auth/google/callback`.
-9. **Stop the local real-sheet setup for good** (start fresh, owner decision D1): in the local app, approve or reject what you can, and note the date of the oldest email still unfinished (Inbox and Needs attention). Then stop `pnpm dev:api --env .env.prod-local` (and any `sync:watch`), and don't restart it: two setups must never sync the same inbox.
+9. **Stop the local real-sheet setup for good** (start fresh, owner decision D1): in the local app, approve or reject what you can, and note the date of the oldest email still unfinished (Inbox and Needs attention). Then stop `pnpm dev:api --env .env.prod-local` (and any `sync:watch`), and don't restart it: two setups must never sync the same inbox. Rename the file so nothing can use it by accident: `mv .env.prod-local .env.prod-local.retired` (LOCAL_DEV).
 10. **Data on AWS** (each prints `tables bh-prod-* on AWS us-east-1` first):
     ```
     pnpm migrate --env .env.aws
     pnpm users:add you@example.com --perms read,write,admin --env .env.aws
     pnpm users:add partner@example.com --perms read,write --env .env.aws
-    pnpm rules:set ./my-rules.md --env .env.aws          # same text as the local active version (pnpm rules:show --env .env.prod-local gives its bytes)
+    pnpm rules:set ./my-rules.md --env .env.aws          # same text as the local active version (pnpm rules:show --text --env .env.prod-local, before step 9's rename, prints it)
     pnpm blobs:check --env .env.aws                      # putWorked, readBackMatches, missingKeyIsUndefined: all true
     pnpm sync:init --since <YYYY-MM-DD of the oldest unfinished email> --env .env.aws
     ```
