@@ -1,6 +1,6 @@
 # ADR-0023: One setting for what resolving an email does (none, label, trash)
 
-- Status: accepted
+- Status: accepted; the planned switch to `trash` is now opt-in ([ADR-0028](0028-keep-label-trash-opt-in.md))
 - Date: 2026-11-25
 
 ## Context

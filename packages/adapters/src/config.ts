@@ -98,7 +98,8 @@ const fields = {
   GMAIL_REFRESH_TOKEN: nonEmpty,
   /**
    * What resolving an email does (DESIGN §11, ADR-0023). Required, no default. Local dev: `none` or `label`, never
-   * `trash` (CLAUDE.md rule 3); the Stage 8 cut-over's `.env.prod-local` and AWS use `trash`.
+   * `trash` (CLAUDE.md rule 3); the Stage 8 cut-over's `.env.prod-local` and AWS use `label`, `trash` only if the
+   * owner opts in (ADR-0028).
    */
   GMAIL_RESOLVE_ACTION: ResolveAction,
   INGEST_SENDERS: csv(email),
