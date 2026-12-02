@@ -1,6 +1,7 @@
 /**
  * The card surfaces shared by suggestions and emails (issue #24), so the two can't drift apart. `--accent` equals the
- * page background (`index.css`), so hover and selected only show on a card that has `bg-card`.
+ * page background (`index.css`), so hover only shows on a card that has `bg-card`. The selected card swaps `bg-card`
+ * for `bg-accent` (`cn` keeps the later class) and stands out by its `border-primary` against the white cards around it.
  */
 
 /** A card in a list (Inbox, Needs attention, History). Add `LIST_CARD_SELECTED` for the open one. */
