@@ -3,7 +3,7 @@ import { AiIssue } from './ai-health.js';
 import { EmailDisposition, Interaction, ParsingRules, ResolveAction, SourceEmail } from './entities.js';
 import { DataRowNumber, Operation } from './operations.js';
 import { IsoDateTime, Ulid } from './primitives.js';
-import { SheetSpendingRow, SpendingTabKey, TabKey } from './rows.js';
+import { MAX_PARTNER_TAB_LABEL, SheetSpendingRow, SpendingTabKey, TabKey } from './rows.js';
 import {
   AskPartner,
   MAX_ASK_PARTNER_TEXT,
@@ -178,6 +178,11 @@ export const SyncStatus = z.strictObject({
    * the partner's name: shown only to signed-in users, never logged.
    */
   partnerReviewLabel: z.string().min(1).max(MAX_PARTNER_REVIEW_LABEL),
+  /**
+   * The `partner_spending` tab's name in the app (`PARTNER_TAB_LABEL`, default "Partner spending"). May contain the
+   * partner's name: shown only to signed-in users, never logged, and never built into the web app's bundle.
+   */
+  partnerTabLabel: z.string().min(1).max(MAX_PARTNER_TAB_LABEL),
 });
 export type SyncStatus = z.infer<typeof SyncStatus>;
 

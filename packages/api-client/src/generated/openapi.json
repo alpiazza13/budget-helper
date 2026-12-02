@@ -4118,6 +4118,11 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 40
+          },
+          "partnerTabLabel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
           }
         },
         "required": [
@@ -4125,7 +4130,8 @@
           "pendingCount",
           "resolveAction",
           "gmailAccount",
-          "partnerReviewLabel"
+          "partnerReviewLabel",
+          "partnerTabLabel"
         ],
         "additionalProperties": false
       },

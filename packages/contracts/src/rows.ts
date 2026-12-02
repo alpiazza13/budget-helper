@@ -5,6 +5,11 @@ import { Cents, LocalDate } from './primitives.js';
 export const TabKey = z.enum(['spending', 'partner_spending', 'calcio']);
 export type TabKey = z.infer<typeof TabKey>;
 
+/** The `partner_spending` tab's name in the app when `PARTNER_TAB_LABEL` is unset. */
+export const DEFAULT_PARTNER_TAB_LABEL = 'Partner spending';
+/** Longest `PARTNER_TAB_LABEL` (a badge, headings, the Tab picker). */
+export const MAX_PARTNER_TAB_LABEL = 40;
+
 /** Tabs that share the Spending column layout (and are the only targets of card routes and `adjust`). */
 export const SpendingTabKey = z.enum(['spending', 'partner_spending']);
 export type SpendingTabKey = z.infer<typeof SpendingTabKey>;

@@ -95,6 +95,7 @@ describe('termGroupsFromEnv', () => {
         CARD_ROUTES: '{"wellsfargo:1111":{"tab":"spending","method":"Autograph Card"},"bofa:*":{}}',
         // The default label is in the code and docs, so setting it explicitly must not block them.
         PARTNER_REVIEW_LABEL: 'Ask Partner',
+        PARTNER_TAB_LABEL: 'Partner Spending',
       }),
     );
     expect(result.ruleCount).toBe(0);

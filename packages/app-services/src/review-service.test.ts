@@ -57,6 +57,7 @@ const service = () =>
       },
       gmailAccount: 'inbox@example.com',
       partnerReviewLabel: 'Ask Partner Name',
+      partnerTabLabel: 'Partner Name spending',
     },
   );
 
@@ -772,6 +773,7 @@ describe('sync now', () => {
       resolveAction: 'label',
       gmailAccount: 'inbox@example.com',
       partnerReviewLabel: 'Ask Partner Name',
+      partnerTabLabel: 'Partner Name spending',
     });
   });
 

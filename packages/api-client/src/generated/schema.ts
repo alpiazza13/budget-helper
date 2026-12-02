@@ -3070,6 +3070,7 @@ export interface components {
             /** Format: date-time */
             lastSuccessAt?: string;
             partnerReviewLabel: string;
+            partnerTabLabel: string;
             pendingCount: number;
             /** @enum {string} */
             resolveAction: "none" | "label" | "trash";
