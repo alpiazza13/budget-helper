@@ -291,6 +291,19 @@ describe('App stack', () => {
     }
   });
 
+  it('puts the alarm address only in the subscription endpoint, never in a resource ID or path (diff review)', () => {
+    const local = ALARM_EMAIL.split('@')[0] ?? ALARM_EMAIL;
+    for (const t of [app, data]) {
+      const resources = t.toJSON() as { Resources: Record<string, { Metadata?: Record<string, unknown> }> };
+      for (const [id, r] of Object.entries(resources.Resources)) {
+        expect(id).not.toContain(local);
+        expect(JSON.stringify(r.Metadata ?? {})).not.toContain(local);
+      }
+    }
+    app.hasResourceProperties('AWS::SNS::Subscription', { Protocol: 'email', Endpoint: ALARM_EMAIL });
+    expect(appJson.split(ALARM_EMAIL).length - 1).toBe(1); // the endpoint, once
+  });
+
   it("sets only `lambda`-placed keys, the Lambda's overrides and SSM_PREFIX as environment variables", () => {
     // Enforced on the synthesized template itself, so a private key can't reach it by a later CDK change (review).
     const byRuntime = app.findResources('AWS::Lambda::Function', { Properties: { Runtime: 'nodejs24.x' } });

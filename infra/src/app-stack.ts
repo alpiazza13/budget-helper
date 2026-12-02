@@ -53,8 +53,7 @@ import { BlockPublicAccess, Bucket, BucketEncryption, ObjectOwnership, type IBuc
 import { BucketDeployment, Source } from 'aws-cdk-lib/aws-s3-deployment';
 import { Schedule, ScheduleExpression } from 'aws-cdk-lib/aws-scheduler';
 import { LambdaInvoke } from 'aws-cdk-lib/aws-scheduler-targets';
-import { Topic } from 'aws-cdk-lib/aws-sns';
-import { EmailSubscription } from 'aws-cdk-lib/aws-sns-subscriptions';
+import { Subscription, SubscriptionProtocol, Topic } from 'aws-cdk-lib/aws-sns';
 import { Construct } from 'constructs';
 import { LAMBDA_ENTRIES, REPO_ROOT, SYNC_SCHEDULE_MINUTES } from './settings.js';
 import { SPA_REWRITE_FUNCTION, WEB_CSP } from './web-headers.js';
@@ -204,7 +203,9 @@ export class AppStack extends Stack {
 
     // ---------- Ops ----------
     const topic = new Topic(ops, 'AlarmTopic', { displayName: 'Budget Helper alarms' });
-    topic.addSubscription(new EmailSubscription(props.alarmEmail));
+    // A fixed ID: `EmailSubscription` would name the resource after the address, putting it in the resource's logical
+    // ID (console, every `cdk diff`, CI logs) and not only in its endpoint (ADR-0029's one exception).
+    new Subscription(ops, 'AlarmEmail', { topic, protocol: SubscriptionProtocol.EMAIL, endpoint: props.alarmEmail });
     const alarm = (
       id: string,
       description: string,
