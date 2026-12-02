@@ -20,6 +20,7 @@ import {
   DialogTitle,
 } from '../../components/ui/dialog';
 import { timeAgo } from '../../format';
+import { LIST_CARD, LIST_CARD_SELECTED, PANE_CARD } from '../../lib/card-styles';
 import { capitalize, resolveEffect } from '../../lib/resolve-copy';
 import { useNow } from '../../lib/use-now';
 import { cn } from '../../lib/utils';
@@ -112,10 +113,7 @@ export function EmailRow({ email: e, to, selected }: { email: SourceEmail; to: s
     <Link
       to={to}
       aria-current={selected ? 'true' : undefined}
-      className={cn(
-        'hover:bg-accent block rounded-lg border p-3 text-sm transition-colors',
-        selected && 'border-primary bg-accent',
-      )}
+      className={cn(LIST_CARD, selected && LIST_CARD_SELECTED)}
     >
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate font-medium">{title(e)}</span>
@@ -158,7 +156,7 @@ export function EmailPane({
   const { email: e, suggestions } = detail.data;
   const unreadable = e.disposition === 'unreadable';
   return (
-    <article className="flex flex-col gap-4 p-4" aria-label="Open email">
+    <article className={PANE_CARD} aria-label="Open email">
       <header className="flex flex-col gap-1">
         <h2 className="text-lg font-semibold">{title(e)}</h2>
         <p className="text-muted-foreground text-sm">

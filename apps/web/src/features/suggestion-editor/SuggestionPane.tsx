@@ -5,6 +5,7 @@ import { describeError, describePublishError } from '../../api/messages';
 import { useSuggestion } from '../../api/queries';
 import { Badge } from '../../components/ui/badge';
 import { KIND_LABEL, timeAgo, WARNING_LABEL } from '../../format';
+import { PANE_CARD } from '../../lib/card-styles';
 import { useNow } from '../../lib/use-now';
 import { isStuckPublishing, writtenRows } from '../../lib/publish-result';
 import { SourceEmails } from '../email-viewer/SourceEmails';
@@ -45,7 +46,7 @@ export function SuggestionPane({
   const { suggestion: s, emails, missingMessageIds } = detail.data;
 
   return (
-    <article className="flex flex-col gap-4 rounded-xl border bg-card p-4 shadow-sm" aria-label="Open suggestion">
+    <article className={PANE_CARD} aria-label="Open suggestion">
       <header className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-semibold">{KIND_LABEL[s.kind]}</h2>
         <Badge variant={s.status === 'publish_failed' ? 'destructive' : 'secondary'}>{STATUS_LABEL[s.status]}</Badge>

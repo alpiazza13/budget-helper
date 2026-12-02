@@ -20,6 +20,7 @@ import {
 import { Label } from '../../components/ui/label';
 import { Textarea } from '../../components/ui/textarea';
 import { timeAgo } from '../../format';
+import { LIST_CARD, LIST_CARD_SELECTED } from '../../lib/card-styles';
 import { useNow } from '../../lib/use-now';
 import { cn } from '../../lib/utils';
 import { MeContext } from '../auth/me-context';
@@ -99,7 +100,8 @@ function RulesEditor({ active }: { active: ParsingRules | null }) {
           onChange={(e) => {
             edit(e.target.value);
           }}
-          className="min-h-[50vh] font-mono"
+          // On the page canvas, not in a card: give it the card colour so it reads as a white box (issue #24).
+          className="bg-card min-h-[50vh] font-mono"
           aria-describedby="rules-size"
         />
         <p id="rules-size" className={cn('text-xs', tooLong ? 'text-destructive' : 'text-muted-foreground')}>
@@ -141,10 +143,7 @@ function RulesEditor({ active }: { active: ParsingRules | null }) {
             <li key={v.version}>
               <button
                 type="button"
-                className={cn(
-                  'hover:bg-accent w-full rounded-md border p-2 text-left',
-                  viewing?.version === v.version && 'border-primary bg-accent',
-                )}
+                className={cn(LIST_CARD, 'w-full text-left', viewing?.version === v.version && LIST_CARD_SELECTED)}
                 onClick={() => {
                   setViewing(v);
                 }}
