@@ -101,14 +101,17 @@ export const NEVER_IN_LAMBDA_ENV: readonly ConfigKey[] = [...SECRET_KEYS, ...PRI
 /** `/budget-helper/prod`: letters, digits, `-` and `_` per segment, no trailing slash. */
 const PREFIX_PATTERN = /^(\/[A-Za-z0-9_-]+)+$/;
 
-/** `<prefix>/<scope>/`: the path `GetParametersByPath` reads for one scope. */
+/**
+ * `<prefix>/<scope>`: the path `GetParametersByPath` reads for one scope, in AWS's documented form (no trailing slash),
+ * which is also the IAM resource `parameter<path>` the Lambda's role is granted.
+ */
 export function ssmScopePath(prefix: string, scope: SsmScope): string {
   if (!PREFIX_PATTERN.test(prefix)) throw new AwsEnvError('invalid SSM prefix');
-  return `${prefix}/${scope}/`;
+  return `${prefix}/${scope}`;
 }
 
 export function ssmParameterName(prefix: string, scope: SsmScope, key: ConfigKey): string {
-  return `${ssmScopePath(prefix, scope)}${key}`;
+  return `${ssmScopePath(prefix, scope)}/${key}`;
 }
 
 /** One page of `GetParametersByPath`: names and decrypted values. A port, so tests need no AWS. */
@@ -162,11 +165,11 @@ export async function loadAwsEnv(opts: {
     do {
       const page = await opts.getByPath(path, token);
       for (const p of page.parameters) {
-        const key = p.name.startsWith(path) ? p.name.slice(path.length) : '';
+        const key = p.name.startsWith(`${path}/`) ? p.name.slice(path.length + 1) : '';
         const placement = (AWS_PLACEMENT as Readonly<Record<string, Placement>>)[key];
         if (placement?.where !== 'ssm' || placement.scope !== scope) {
           // A name under our own path is ours to report; nothing else is printed.
-          throw new AwsEnvError(`unexpected SSM parameter ${key === '' ? '(outside the path)' : path + key}`);
+          throw new AwsEnvError(`unexpected SSM parameter ${key === '' ? '(outside the path)' : `${path}/${key}`}`);
         }
         if (key in fromSsm) throw new AwsEnvError(`SSM parameter ${key} is set twice`);
         fromSsm[key] = p.value;

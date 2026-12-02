@@ -20,7 +20,7 @@ function fakeSsm(params: Record<string, string>, pageSize = 2) {
   const getByPath: ParametersByPath = (path, nextToken) => {
     paths.push(path);
     const all = Object.entries(params)
-      .filter(([name]) => name.startsWith(path) && !name.slice(path.length).includes('/'))
+      .filter(([name]) => name.startsWith(`${path}/`) && !name.slice(path.length + 1).includes('/'))
       .map(([name, value]) => ({ name, value }));
     const start = nextToken === undefined ? 0 : Number(nextToken);
     const page = all.slice(start, start + pageSize);
@@ -90,7 +90,8 @@ describe('loadAwsEnv', () => {
       CARD_ROUTES: '{}',
       ANTHROPIC_API_KEY: 'sk-sentinel',
     });
-    expect(ssm.paths).toEqual([`${PREFIX}/shared/`, `${PREFIX}/shared/`, `${PREFIX}/sync/`]);
+    // AWS's documented path form, no trailing slash (also the IAM resource the role is granted).
+    expect(ssm.paths).toEqual([`${PREFIX}/shared`, `${PREFIX}/shared`, `${PREFIX}/sync`]);
   });
 
   it('refuses a key set both in SSM and in the environment, naming the key only', async () => {
