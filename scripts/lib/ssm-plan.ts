@@ -9,10 +9,12 @@ import {
   AWS_PROD,
   ConfigError,
   LAMBDA_ENV_OVERRIDES,
+  LAMBDA_FIXED_ENV,
   LAMBDA_SCOPES,
   loadApiConfig,
   loadSyncConfig,
   ssmParameterName,
+  ssmScopePath,
   type ConfigKey,
   type LambdaName,
   type SsmScope,
@@ -37,9 +39,20 @@ function cdkEnv(lambda: LambdaName): Record<string, string> {
     BLOB_STORE: 's3',
     BLOB_S3_BUCKET: 'placeholder-bucket',
     AWS_REGION: AWS_PROD.region,
-    ...(lambda === 'api' && { NODE_ENV: 'production', API_PORT: '8787', SYNC_FUNCTION_NAME: 'placeholder-function' }),
+    ...(lambda === 'api' && { SYNC_FUNCTION_NAME: 'placeholder-function' }),
     ...LAMBDA_ENV_OVERRIDES[lambda],
+    ...LAMBDA_FIXED_ENV[lambda],
   };
+}
+
+/** The SSM paths `ssm:put` manages: one per scope, read like the Lambdas read them (not recursively). */
+export const MANAGED_PATHS: readonly string[] = [...new Set(Object.values(LAMBDA_SCOPES).flat())].map((scope) =>
+  ssmScopePath(AWS_PROD.ssmPrefix, scope),
+);
+
+/** Whether `name` sits directly under one of `paths`; anything else under the prefix is never touched. */
+export function isManagedName(name: string, paths: readonly string[] = MANAGED_PATHS): boolean {
+  return paths.some((p) => name.startsWith(`${p}/`) && !name.slice(p.length + 1).includes('/'));
 }
 
 /**
@@ -114,15 +127,23 @@ export function planParameters(
 export type Change = { name: string; action: 'create' | 'update' | 'unchanged' | 'delete' };
 
 /**
- * Compare the plan with what is stored under the prefix (names → values). Parameters no longer in the file (e.g. an
- * optional label removed) are deleted, so SSM matches the file. Values are compared, never returned.
+ * Compare the plan with what is stored (names → values). Parameters directly under a managed scope path that the file
+ * no longer sets (e.g. an optional label removed) are deleted, so what the Lambdas read matches the file; anything
+ * else (a hand-made parameter, a future `ci/` path) is never deleted, since a deleted SecureString can't be recovered
+ * (review). Values are compared, never returned.
  */
-export function diffParameters(planned: readonly PlannedParameter[], stored: ReadonlyMap<string, string>): Change[] {
+export function diffParameters(
+  planned: readonly PlannedParameter[],
+  stored: ReadonlyMap<string, string>,
+  managedPaths: readonly string[] = MANAGED_PATHS,
+): Change[] {
   const changes: Change[] = planned.map((p) => {
     const current = stored.get(p.name);
     return { name: p.name, action: current === undefined ? 'create' : current === p.value ? 'unchanged' : 'update' };
   });
   const plannedNames = new Set(planned.map((p) => p.name));
-  for (const name of stored.keys()) if (!plannedNames.has(name)) changes.push({ name, action: 'delete' });
+  for (const name of stored.keys()) {
+    if (!plannedNames.has(name) && isManagedName(name, managedPaths)) changes.push({ name, action: 'delete' });
+  }
   return changes.sort((a, b) => a.name.localeCompare(b.name));
 }

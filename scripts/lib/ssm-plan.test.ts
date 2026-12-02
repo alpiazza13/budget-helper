@@ -1,6 +1,6 @@
 import { AWS_PLACEMENT, AWS_PROD } from '@budget-helper/adapters';
 import { describe, expect, it } from 'vitest';
-import { diffParameters, planParameters, type PlannedParameter } from './ssm-plan.js';
+import { MANAGED_PATHS, diffParameters, planParameters, type PlannedParameter } from './ssm-plan.js';
 
 // Synthetic `.env.aws` values only.
 const KEY_JSON = JSON.stringify({
@@ -126,11 +126,27 @@ describe('diffParameters', () => {
       ['/p/shared/CARD_ROUTES', 'same'],
       ['/p/api/PARTNER_TAB_LABEL', 'gone'],
     ]);
-    expect(diffParameters(planned, stored)).toEqual([
+    expect(diffParameters(planned, stored, ['/p/shared', '/p/api', '/p/sync'])).toEqual([
       { name: '/p/api/PARTNER_TAB_LABEL', action: 'delete' },
       { name: '/p/shared/CARD_ROUTES', action: 'unchanged' },
       { name: '/p/shared/GMAIL_ACCOUNT', action: 'create' },
       { name: '/p/shared/TAB_CALCIO_TITLE', action: 'update' },
     ]);
+  });
+
+  it('never deletes anything outside the managed scope paths', () => {
+    const stored = new Map([
+      ['/p/ci/DEPLOY_ROLE', 'x'], // another path under the prefix
+      ['/p/shared/nested/KEY', 'x'], // below a scope path, not directly under it
+      ['/p/shared-x/KEY', 'x'], // a look-alike path
+      ['/p/shared/OLD_KEY', 'x'],
+    ]);
+    expect(diffParameters([], stored, ['/p/shared', '/p/api', '/p/sync'])).toEqual([
+      { name: '/p/shared/OLD_KEY', action: 'delete' },
+    ]);
+  });
+
+  it('manages exactly the three scope paths of the AWS prefix', () => {
+    expect([...MANAGED_PATHS].sort()).toEqual(['api', 'shared', 'sync'].map((s) => `${AWS_PROD.ssmPrefix}/${s}`));
   });
 });

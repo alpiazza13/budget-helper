@@ -101,6 +101,15 @@ export const LAMBDA_ENV_OVERRIDES: Readonly<Record<LambdaName, Partial<Record<Co
   sync: {},
 };
 
+/**
+ * Fixed `lambda`-placed values CDK sets, shared by `infra` and `ssm:put`'s validation so they can't drift apart. The
+ * API config requires `NODE_ENV=production` on Lambda and a port it doesn't use there.
+ */
+export const LAMBDA_FIXED_ENV: Readonly<Record<LambdaName, Partial<Record<ConfigKey, string>>>> = {
+  api: { NODE_ENV: 'production', API_PORT: '8787' },
+  sync: {},
+};
+
 /** Keys a Lambda's config needs, for the placement test and `ssm:put`'s summary. */
 export const LAMBDA_CONFIG_KEYS: Readonly<Record<LambdaName, readonly ConfigKey[]>> = {
   api: API_CONFIG_KEYS,

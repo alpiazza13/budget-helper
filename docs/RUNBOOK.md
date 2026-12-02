@@ -77,7 +77,7 @@ Emailed to `ALARM_EMAIL` through SNS (confirm the subscription once, DEPLOY step
 
 ### Config on AWS
 - **Change a value** (rotate a key, new model ID, a label): edit `.env.aws`, `pnpm secrets:gitleaks`, `pnpm ssm:put` (try `--dry-run` first), then restart the Lambdas (DEPLOY "Changing config"); warm ones keep the old values otherwise.
-- **`… is set in SSM but not expected under <path>`** or **`… is set both in SSM and in the Lambda environment`** at cold start: a parameter was added by hand or in the wrong scope. `pnpm ssm:put` deletes what `.env.aws` doesn't set and puts every key in its scope.
+- **`unexpected SSM parameter <path>/<KEY>`** or **`<KEY> is set both in SSM and in the Lambda environment`** at cold start: a parameter was added by hand or in the wrong scope. `pnpm ssm:put` deletes what `.env.aws` doesn't set from the three scope paths and puts every key in its scope (it never touches anything else under the prefix).
 - **`SSM_PREFIX must be set in the Lambda`**: the function was changed outside CDK; `pnpm cdk deploy --all`.
 
 ### Lambda concurrency

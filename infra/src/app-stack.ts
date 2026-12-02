@@ -14,6 +14,7 @@
  */
 import {
   LAMBDA_ENV_OVERRIDES,
+  LAMBDA_FIXED_ENV,
   LAMBDA_SCOPES,
   SSM_PREFIX_ENV,
   SYNC_SUCCESS_METRIC,
@@ -110,7 +111,7 @@ export class AppStack extends Stack {
       entry: LAMBDA_ENTRIES.sync,
       timeout: Duration.minutes(15),
       memorySize: 512,
-      environment: { ...commonEnv, ...LAMBDA_ENV_OVERRIDES.sync },
+      environment: { ...commonEnv, ...LAMBDA_ENV_OVERRIDES.sync, ...LAMBDA_FIXED_ENV.sync },
     });
     this.grantData(this.syncFunction, props, SYNC_TABLES, 'read_write');
     this.grantSsm(this.syncFunction, props.ssmPrefix, 'sync');
@@ -130,8 +131,7 @@ export class AppStack extends Stack {
       environment: {
         ...commonEnv,
         ...LAMBDA_ENV_OVERRIDES.api,
-        NODE_ENV: 'production',
-        API_PORT: '8787', // required by the API config, unused in Lambda
+        ...LAMBDA_FIXED_ENV.api,
         SYNC_FUNCTION_NAME: this.syncFunction.functionName,
       },
     });
