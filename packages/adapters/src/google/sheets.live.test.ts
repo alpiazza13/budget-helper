@@ -13,8 +13,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadSheetsConfig, type SheetsConfig } from '../config.js';
 import { newId } from '../ids.js';
 import { callGoogle } from './errors.js';
-import { liveEnv, repoPath } from './live-env.js';
-import { readServiceAccountKeyFile } from './service-account.js';
+import { REPO_ROOT, liveEnv } from './live-env.js';
+import { loadServiceAccountKey } from './service-account.js';
 import { a1, createSheetsClient, SheetsAdapter } from './sheets-adapter.js';
 
 let config: SheetsConfig;
@@ -69,7 +69,7 @@ async function batchUpdate(operation: string, requests: sheets_v4.Schema$Request
 beforeAll(async () => {
   config = loadSheetsConfig(liveEnv());
   spreadsheetId = config.BUDGET_SPREADSHEET_ID;
-  client = createSheetsClient(readServiceAccountKeyFile(repoPath(config.GOOGLE_SERVICE_ACCOUNT_KEY_FILE)));
+  client = createSheetsClient(loadServiceAccountKey(config, REPO_ROOT));
 
   const meta = await callGoogle('sheets', 'live.title', () =>
     client.spreadsheets.get({ spreadsheetId, fields: 'properties.title' }),

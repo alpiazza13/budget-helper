@@ -138,7 +138,7 @@ export function termGroupsFromEnv(env: Readonly<Record<string, string | undefine
       id: 'private-email',
       description: 'Private email address',
       kind: 'literal',
-      terms: [...splitList(env.SELF_EMAILS), env.GMAIL_ACCOUNT ?? ''],
+      terms: [...splitList(env.SELF_EMAILS), env.GMAIL_ACCOUNT ?? '', env.ALARM_EMAIL ?? ''],
     },
     { id: 'private-spreadsheet-id', description: 'Budget spreadsheet ID', kind: 'literal', terms: spreadsheetIds },
     {

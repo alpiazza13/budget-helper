@@ -6,7 +6,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { apiError, fakeGoogle, type FakeCall, type FakeRoute } from './fake-google.js';
-import { parseServiceAccountKey, readServiceAccountKeyFile, ServiceAccountKeyError } from './service-account.js';
+import {
+  loadServiceAccountKey,
+  parseServiceAccountKey,
+  readServiceAccountKeyFile,
+  ServiceAccountKeyError,
+} from './service-account.js';
 import { a1, createSheetsAdapter, createSheetsClient, SheetsAdapter } from './sheets-adapter.js';
 
 // A throwaway key generated per run: synthetic, never a real credential.
@@ -122,6 +127,28 @@ describe('service account', () => {
         TAB_CALCIO_TITLE: 'calcio',
       });
       expect(built).toBeInstanceOf(SheetsAdapter);
+    });
+
+    it('builds the adapter from the key JSON (AWS), without reading any file', () => {
+      const built = createSheetsAdapter({
+        GOOGLE_SERVICE_ACCOUNT_KEY_JSON: JSON.stringify(key),
+        BUDGET_SPREADSHEET_ID: 'SheetId_0123456789abcdef',
+        TAB_SPENDING_TITLE: 'Spending',
+        TAB_PARTNER_SPENDING_TITLE: 'Partner',
+        TAB_CALCIO_TITLE: 'calcio',
+      });
+      expect(built).toBeInstanceOf(SheetsAdapter);
+      expect(loadServiceAccountKey({ GOOGLE_SERVICE_ACCOUNT_KEY_JSON: JSON.stringify(key) }).client_email).toBe(
+        key.client_email,
+      );
+    });
+
+    it('resolves a relative key file against baseDir, and needs one of the two keys', () => {
+      writeFileSync(join(dir, 'rel.json'), JSON.stringify(key), { mode: 0o600 });
+      expect(loadServiceAccountKey({ GOOGLE_SERVICE_ACCOUNT_KEY_FILE: 'rel.json' }, dir).client_email).toBe(
+        key.client_email,
+      );
+      expect(() => loadServiceAccountKey({})).toThrow(ServiceAccountKeyError);
     });
 
     it('names only the error code for a missing file', () => {

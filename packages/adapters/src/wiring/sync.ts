@@ -11,9 +11,9 @@ import { SyncService, type Clock, type Logger, type SuggesterPort } from '@budge
 import { ClaudeSuggester, createAnthropicClient } from '../claude/claude-suggester.js';
 import type { DataConfig, SheetsConfig, SyncConfig } from '../config.js';
 import { createGmailAdapter, type GmailAdapter } from '../google/gmail-adapter.js';
-import { readServiceAccountKeyFile } from '../google/service-account.js';
+import { loadServiceAccountKey } from '../google/service-account.js';
 import type { GoogleClientOptions } from '../google/errors.js';
-import { SheetsAdapter, createSheetsAdapter, createSheetsClient, tabTitlesOf } from '../google/sheets-adapter.js';
+import { SheetsAdapter, createSheetsClient, tabTitlesOf } from '../google/sheets-adapter.js';
 import { systemClock } from '../ids.js';
 import { createBlobStore, type Repos } from '../persistence.js';
 import { FakeSuggester } from '../suggester/fake-suggester.js';
@@ -38,11 +38,15 @@ export function createSuggester(
   return new ClaudeSuggester({ client, modelId: config.ANTHROPIC_MODEL_ID, logger });
 }
 
-/** A Sheets adapter with the key file resolved against `baseDir`. One per run or request (header cache). */
+/**
+ * A Sheets adapter with the key file resolved against `baseDir` (or the key's JSON on AWS). One per run or request
+ * (header cache).
+ */
 export function createSheetsFor(config: SheetsConfig, baseDir: string): SheetsAdapter {
-  return createSheetsAdapter({
-    ...config,
-    GOOGLE_SERVICE_ACCOUNT_KEY_FILE: under(baseDir, config.GOOGLE_SERVICE_ACCOUNT_KEY_FILE),
+  return new SheetsAdapter({
+    client: createSheetsClient(loadServiceAccountKey(config, baseDir)),
+    spreadsheetId: config.BUDGET_SPREADSHEET_ID,
+    titles: tabTitlesOf(config),
   });
 }
 
@@ -56,7 +60,7 @@ export function sheetsAdapterFactory(
   baseDir: string,
   opts: GoogleClientOptions = {},
 ): () => SheetsAdapter {
-  const key = readServiceAccountKeyFile(under(baseDir, config.GOOGLE_SERVICE_ACCOUNT_KEY_FILE));
+  const key = loadServiceAccountKey(config, baseDir);
   const client = createSheetsClient(key, opts);
   const titles = tabTitlesOf(config);
   return () => new SheetsAdapter({ client, spreadsheetId: config.BUDGET_SPREADSHEET_ID, titles });
