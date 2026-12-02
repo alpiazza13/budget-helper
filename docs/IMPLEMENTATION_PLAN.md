@@ -187,7 +187,7 @@ Two PRs: a usable review loop first, then everything else.
 - Stage 9a: bundle Lambdas from their entries (`src/e2e/` and `test-helpers.ts` compile into `apps/api/dist`).
 
 ## Fixes and enhancements before Stage 8
-**Progress:** done: 1 (`fix-sheet-text-quote`), 2 (`feature-sheet-dropdowns`), 6 (`feature-resolve-action`), 3 (`fix-needs-attention-emails`), 5 (`feature-add-from-email`), 4 (`feature-ask-partner`), 7 (`feature-ai-health`). All items done; next is Stage 5c. *Keep this line up to date: the PR that finishes an item moves it to "done" here.*
+**Progress:** done: 1 (`fix-sheet-text-quote`), 2 (`feature-sheet-dropdowns`), 6 (`feature-resolve-action`), 3 (`fix-needs-attention-emails`), 5 (`feature-add-from-email`), 4 (`feature-ask-partner`), 7 (`feature-ai-health`). All items done, and Stage 5c is done too (issue #11); next is Stage 8. *Keep this line up to date: the PR that finishes an item moves it to "done" here.*
 
 Found while verifying Stage 7a (items 1–2) and Stage 7b (items 3–6). Each is its own branch and PR from an up-to-date `main` (`fix-…` / `feature-…`, `/implement`), after the Stage 7a PR is merged, and done before the Stage 8 dogfooding week starts. Order after item 2: 6, then 3, then 5; item 4 any time. Item 7 was found while verifying Stage 5b on the Anthropic API.
 
