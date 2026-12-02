@@ -27,6 +27,8 @@ pnpm gmail:authorize
 ```
 Needs `GMAIL_OAUTH_CLIENT_ID`, `GMAIL_OAUTH_CLIENT_SECRET` and `GMAIL_ACCOUNT` in `.env`. A browser opens. Sign in **as the budget inbox account** (not your personal one); Google warns "Google hasn't verified this app" → **Continue**, then approve `gmail.modify`. The script writes the refresh token straight into `.env` as `GMAIL_REFRESH_TOKEN` (it is never printed) and refuses, and revokes, a token for any account other than `GMAIL_ACCOUNT`. Then run `pnpm config:check` and `pnpm secrets:gitleaks`. While the app is in *Testing* the token expires after about 7 days: fine for capturing fixtures, not for sync. Redo this if you see `invalid_grant` (see RUNBOOK).
 
+Then, signed in to Gmail as the budget inbox, turn **Conversation View off** (web: Settings → See all settings → General → Conversation View → off → Save changes; the Gmail phone app has its own Conversation view switch in its Settings). The app labels and marks read one email at a time, never a thread (DESIGN §11). With conversations on, Gmail shows a thread with every label of any of its emails, and as unread while any of them is, so a thread half done looks `processed` and unread (issue #22).
+
 ## 4. AWS account
 1. Create an AWS account (or reuse one). Turn on MFA for root. Create an admin **IAM Identity Center** user for yourself; this isn't a classic IAM user with access keys, so no permanent secret sits on disk:
    1. IAM Identity Center → choose the region you use for `AWS_REGION` → **Enable** (organization instance).
