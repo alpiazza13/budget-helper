@@ -1,5 +1,6 @@
 export * from './config.js';
 export * from './aws.js';
+export * from './aws-env.js';
 export * from './ids.js';
 export * from './persistence.js';
 export * from './dynamo/tables.js';
@@ -27,3 +28,4 @@ export * from './suggester/fake-suggester.js';
 export * from './claude/claude-suggester.js';
 export * from './wiring/sync.js';
 export * from './wiring/sync-trigger.js';
+export * from './wiring/metrics.js';
