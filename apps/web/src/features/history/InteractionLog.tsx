@@ -13,7 +13,7 @@ const ACTION_LABEL: Record<InteractionAction, string> = {
   dismiss: 'Dismissed',
   create: 'Added from email',
   // Generic on purpose: the log reads the same whatever PARTNER_REVIEW_LABEL says now (item 4).
-  ask_partner: 'Flagged for the partner',
+  ask_partner: 'Flagged for review',
   answer_partner: 'Handed back',
 };
 

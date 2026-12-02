@@ -220,7 +220,7 @@ describe('Ask partner', () => {
     }));
     renderApp(`/suggestions/${ID2}`);
     const log = await screen.findByRole('region', { name: 'History of this suggestion' });
-    expect(log).toHaveTextContent('Flagged for the partner');
+    expect(log).toHaveTextContent('Flagged for review');
     expect(log).toHaveTextContent('Question: What was this?');
     expect(log).toHaveTextContent('Handed back');
     expect(log).toHaveTextContent('Reply: It was coffee');
