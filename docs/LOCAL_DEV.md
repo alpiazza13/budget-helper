@@ -23,7 +23,7 @@ No AWS account is needed: with `DYNAMODB_ENDPOINT` set, the app uses dummy crede
 
 **Start, stop, and where the data lives**
 - `docker compose up -d` starts it; `docker compose stop` stops it. Data is kept in the `dynamodb-data` Docker volume, so it survives restarts and reboots.
-- `pnpm db:reset --yes` deletes and recreates the `bh-dev-*` tables: all local data is lost, including your user (re-run `users:add`). It refuses without `--yes` and refuses any non-localhost endpoint. Raw email files in `.data/blobs/` are not touched.
+- `pnpm db:reset --yes` deletes and recreates the tables of the `--env` file's `TABLE_PREFIX` (default `.env`: `bh-dev-*`; never run it with `.env.prod-local`, whose tables hold the real sheet's suggestions, cursor and users): all local data is lost, including your user (re-run `users:add`). It refuses without `--yes` and refuses any non-localhost endpoint. Raw email files in `.data/blobs/` are not touched.
 - `docker compose down -v` also deletes the volume, wiping everything, including tables. Rarely what you want; prefer `db:reset`.
 
 **Look at the data**
@@ -213,11 +213,11 @@ curl -s "${H[@]}" -X POST localhost:8787/api/sync; curl -s -b "$S" localhost:878
 - "Sync now" runs in the API process (one JSON line `sync.run.finished` when done) and is refused within 5 minutes of the last run or request (`429`, `Retry-After`).
 
 ## Running against the real sheet (after cut-over)
-Only after Stage 8 sign-off: set `BUDGET_SPREADSHEET_ID` to the real ID and `GMAIL_RESOLVE_ACTION` (`label` first, then `trash` once you trust it: Stage 8 step 3) in a separate `.env.prod-local`, and run the two halves in two terminals:
+From the Stage 8 cut-over ([ADR-0028](adr/0028-keep-label-trash-opt-in.md)): a separate `.env.prod-local` with `BUDGET_SPREADSHEET_ID` = the real ID, `GMAIL_RESOLVE_ACTION=label` (`trash` only if you choose to switch) and `TABLE_PREFIX=bh-local-prod-`, its own local tables, so nothing from dev testing reaches the real sheet. Set them up once, each with `--env .env.prod-local`: `pnpm db:create-tables`, `pnpm migrate`, `pnpm users:add …`, `pnpm rules:set ./my-rules.md` (fresh tables have no rules), then `pnpm sync:init --from-now` (IMPLEMENTATION_PLAN Stage 8). Each set of tables counts its own daily AI limit, so run dev sync only when needed afterwards. Set the dev `.env` to `GMAIL_RESOLVE_ACTION=none` at the same time: it reads the same real inbox. Sync with `pnpm sync:watch --env .env.prod-local`, and run the two halves in two terminals:
 
 ```
 pnpm dev:api --env .env.prod-local   # the API, with the real sheet's config
 pnpm dev:web                         # the web app (no config of its own; it forwards /api to :8787)
 ```
 
-`pnpm dev --env .env.prod-local` doesn't work: `pnpm dev` passes the flag to both halves, and the web dev server (Vite) stops with "Unknown option `--env`". Don't make `.env.prod-local` your default `.env`. Emails labeled before the switch to `trash` stay labeled in the inbox; bulk-trash the `processed` label in Gmail if you want them gone (RUNBOOK).
+`pnpm dev --env .env.prod-local` doesn't work: `pnpm dev` passes the flag to both halves, and the web dev server (Vite) stops with "Unknown option `--env`". Don't make `.env.prod-local` your default `.env`. If you ever switch to `trash`, emails labeled before the switch stay labeled in the inbox; bulk-trash the `processed` label in Gmail if you want them gone (RUNBOOK).
