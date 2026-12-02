@@ -2,7 +2,7 @@
 import { useNavigate } from 'react-router';
 import { isApiError } from '../../api/client';
 import { describeError, describePublishError } from '../../api/messages';
-import { useSuggestion } from '../../api/queries';
+import { useSuggestion, useTabLabels } from '../../api/queries';
 import { Badge } from '../../components/ui/badge';
 import { KIND_LABEL, timeAgo, WARNING_LABEL } from '../../format';
 import { PANE_CARD } from '../../lib/card-styles';
@@ -32,6 +32,7 @@ export function SuggestionPane({
   onResolved?: () => void;
 }) {
   const detail = useSuggestion(id);
+  const labels = useTabLabels();
   const navigate = useNavigate();
   const now = useNow();
 
@@ -68,7 +69,7 @@ export function SuggestionPane({
         </p>
       ) : null}
       {s.status === 'published' ? (
-        <p className="rounded-md border p-3 text-sm">Published. {writtenRows(s).join(', ')}</p>
+        <p className="rounded-md border p-3 text-sm">Published. {writtenRows(s, labels).join(', ')}</p>
       ) : null}
 
       {s.warnings.length > 0 ? (

@@ -498,6 +498,7 @@ describe('reject', () => {
           resolveAction: 'label',
           gmailAccount: 'inbox@example.com',
           partnerReviewLabel: 'Ask partner',
+          partnerTabLabel: 'Partner spending',
         }),
       ),
     );

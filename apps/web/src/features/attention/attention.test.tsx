@@ -109,6 +109,7 @@ describe('Needs attention', () => {
           resolveAction: action,
           gmailAccount: 'inbox@example.com',
           partnerReviewLabel: 'Ask partner',
+          partnerTabLabel: 'Partner spending',
         }),
       ),
     );
@@ -318,6 +319,7 @@ describe('Needs attention: Couldn’t be read (messages sync gave up on)', () =>
           resolveAction: action,
           gmailAccount: 'inbox@example.com',
           partnerReviewLabel: 'Ask partner',
+          partnerTabLabel: 'Partner spending',
         }),
       ),
     );

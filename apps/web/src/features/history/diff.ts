@@ -5,7 +5,7 @@
  */
 import { Operation } from '@budget-helper/contracts';
 import { z } from 'zod';
-import { TAB_LABEL, formatCents, formatDate } from '../../format';
+import { formatCents, formatDate, type TabLabels } from '../../format';
 
 const Snapshot = z.looseObject({ operations: z.array(Operation) });
 
@@ -20,8 +20,8 @@ const rowField =
     return v === undefined || v === '' ? undefined : show(v);
   };
 
-const FIELDS: Field[] = [
-  { label: 'Tab', value: (op) => TAB_LABEL[op.tabKey] },
+const fields = (labels: TabLabels): Field[] => [
+  { label: 'Tab', value: (op) => labels[op.tabKey] },
   { label: 'Date', value: rowField('date', (v) => formatDate(String(v))) },
   { label: 'Description', value: rowField('description') },
   { label: 'Category', value: rowField('category') },
@@ -43,10 +43,12 @@ const FIELDS: Field[] = [
 
 const shown = (v: string | undefined) => v ?? '(blank)';
 
-export function changes(before: unknown, after: unknown): string[] {
+/** `labels`: the tabs' names now (`useTabLabels`), so a tab change reads with today's partner tab name. */
+export function changes(before: unknown, after: unknown, labels: TabLabels): string[] {
   const b = Snapshot.safeParse(before);
   const a = Snapshot.safeParse(after);
   if (!b.success || !a.success) return [];
+  const FIELDS = fields(labels);
   const ops = Math.max(b.data.operations.length, a.data.operations.length);
   const out: string[] = [];
   for (let i = 0; i < ops; i++) {

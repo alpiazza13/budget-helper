@@ -17,6 +17,7 @@ describe('sync chip', () => {
           resolveAction: 'none',
           gmailAccount: 'inbox@example.com',
           partnerReviewLabel: 'Ask partner',
+          partnerTabLabel: 'Partner spending',
         }),
       ),
     );
@@ -112,6 +113,7 @@ describe('sync chip', () => {
           resolveAction: 'none',
           gmailAccount: 'inbox@example.com',
           partnerReviewLabel: 'Ask partner',
+          partnerTabLabel: 'Partner spending',
         }),
       ),
     );

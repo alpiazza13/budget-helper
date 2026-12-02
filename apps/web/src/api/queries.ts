@@ -41,6 +41,7 @@ import {
 } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { z } from 'zod';
+import { tabLabels, type TabLabels } from '../format';
 import { announcePublishResult } from '../lib/publish-result';
 import { api, isApiError, unwrap } from './client';
 import { describeAddError, describeEmailError, describeError } from './messages';
@@ -215,6 +216,16 @@ export function useLastAiIssue() {
 /** `PARTNER_REVIEW_LABEL` (from the sync status): the "Ask partner" flag's label; the default while loading. */
 export function usePartnerReviewLabel(): string {
   return useSyncStatusConfig()?.partnerReviewLabel ?? DEFAULT_PARTNER_REVIEW_LABEL;
+}
+
+/** The tabs' names, with `partner_spending` from `PARTNER_TAB_LABEL` (the sync status); the defaults while loading. */
+export function useTabLabels(): TabLabels {
+  return tabLabels(useSyncStatusConfig()?.partnerTabLabel);
+}
+
+/** `useTabLabels` for code outside components (a mutation's toast): whatever sync status is cached. */
+function cachedTabLabels(qc: QueryClient): TabLabels {
+  return tabLabels(qc.getQueryData<SyncStatus>(keys.syncStatus)?.partnerTabLabel);
 }
 
 /**
@@ -396,7 +407,7 @@ export function useApprove(id: string) {
     },
     onSuccess: (s) => {
       storeSuggestion(qc, s);
-      announcePublishResult(s);
+      announcePublishResult(s, cachedTabLabels(qc));
     },
     onSettled: () => {
       refreshAfterWrite(qc, id);
@@ -484,7 +495,7 @@ export function useRetry(id: string) {
     onError: toastError,
     onSuccess: (s) => {
       storeSuggestion(qc, s);
-      announcePublishResult(s);
+      announcePublishResult(s, cachedTabLabels(qc));
     },
     onSettled: () => {
       refreshAfterWrite(qc, id);

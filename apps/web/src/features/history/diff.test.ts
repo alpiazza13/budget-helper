@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_TAB_LABELS, tabLabels } from '../../format';
 import { purchaseOp, purchaseRow, reimbursementOp, suggestion } from '../../test/factories';
 import { changes } from './diff';
 
@@ -8,7 +9,7 @@ describe('changes', () => {
     const after = suggestion({
       operations: [{ ...purchaseOp, row: { ...purchaseRow, priceCents: 3850, category: 'Dining', period: 'Nov' } }],
     });
-    expect(changes(before, after)).toEqual([
+    expect(changes(before, after, DEFAULT_TAB_LABELS)).toEqual([
       'Category: Groceries → Dining',
       'Price: $42.17 → $38.50',
       'Period: (blank) → Nov',
@@ -26,12 +27,20 @@ describe('changes', () => {
         { ...purchaseOp, tabKey: 'partner_spending' },
       ],
     });
-    expect(changes(before, after)).toEqual(['Row 1: Row: (blank) → 12', 'Row 2: added']);
+    expect(changes(before, after, DEFAULT_TAB_LABELS)).toEqual(['Row 1: Row: (blank) → 12', 'Row 2: added']);
+  });
+
+  it('names a tab move with the configured partner tab label', () => {
+    const after = suggestion({ operations: [{ ...purchaseOp, tabKey: 'partner_spending' }] });
+    expect(changes(suggestion(), after, tabLabels('Partner Name spending'))).toEqual([
+      'Tab: Spending → Partner Name spending',
+    ]);
+    expect(changes(suggestion(), after, DEFAULT_TAB_LABELS)).toEqual(['Tab: Spending → Partner spending']);
   });
 
   it('is empty when nothing changed or a snapshot has an unknown shape', () => {
-    expect(changes(suggestion(), suggestion())).toEqual([]);
-    expect(changes({ operations: 'x' }, suggestion())).toEqual([]);
-    expect(changes(undefined, undefined)).toEqual([]);
+    expect(changes(suggestion(), suggestion(), DEFAULT_TAB_LABELS)).toEqual([]);
+    expect(changes({ operations: 'x' }, suggestion(), DEFAULT_TAB_LABELS)).toEqual([]);
+    expect(changes(undefined, undefined, DEFAULT_TAB_LABELS)).toEqual([]);
   });
 });

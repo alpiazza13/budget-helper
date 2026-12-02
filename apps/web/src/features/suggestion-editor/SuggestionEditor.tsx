@@ -18,6 +18,7 @@ import {
   usePartnerReviewLabel,
   useReject,
   useRetry,
+  useTabLabels,
   useTabsMeta,
   useWriting,
 } from '../../api/queries';
@@ -42,6 +43,7 @@ interface Props {
 
 export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
   const tabs = useTabsMeta();
+  const labels = useTabLabels();
   const canWrite = useCanWrite();
   const now = useNow();
   // A pending `manual` suggestion ("Add to budget") has no operations yet: it opens with its row already added
@@ -342,8 +344,8 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
         onOpenChange={setRejecting}
         onConfirm={onReject}
         busy={busy}
-        written={failed ? writtenRows(s) : []}
-        maybeWritten={failed ? maybeWrittenRows(s) : []}
+        written={failed ? writtenRows(s, labels) : []}
+        maybeWritten={failed ? maybeWrittenRows(s, labels) : []}
       />
     </div>
   );

@@ -5,7 +5,8 @@
  * Location picks from the past year's venues there, or takes a new one ("New location…", Stage 5c).
  */
 import { TabKey, type TabMeta } from '@budget-helper/contracts';
-import { formatCents, formatDate, TAB_LABEL } from '../../format';
+import { useTabLabels } from '../../api/queries';
+import { formatCents, formatDate } from '../../format';
 import { PickField, TextAreaField, TextField } from './fields';
 import {
   changeTab,
@@ -31,10 +32,9 @@ const TAB_KEYS = TabKey.options;
 
 export function OperationFields({ index, draft, errors, tabs, disabled, onChange }: Props) {
   const tab = tabOf(draft);
+  const labels = useTabLabels();
   const title =
-    draft.type === 'adjust'
-      ? `Reimbursement · ${TAB_LABEL[draft.tabKey]}`
-      : `New row${tab ? ` · ${TAB_LABEL[tab]}` : ''}`;
+    draft.type === 'adjust' ? `Reimbursement · ${labels[draft.tabKey]}` : `New row${tab ? ` · ${labels[tab]}` : ''}`;
   return (
     <fieldset className="rounded-lg border p-3" aria-label={`Operation ${index + 1}`}>
       <legend className="px-1 text-sm font-medium">{title}</legend>
@@ -46,7 +46,7 @@ export function OperationFields({ index, draft, errors, tabs, disabled, onChange
             label="Tab"
             value={tab ?? ''}
             options={TAB_KEYS}
-            labels={TAB_LABEL}
+            labels={labels}
             placeholder="Pick a tab"
             error={errors['tab']}
             disabled={disabled}

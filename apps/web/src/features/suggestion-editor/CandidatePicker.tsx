@@ -5,10 +5,10 @@
 import type { Suggestion } from '@budget-helper/contracts';
 import { useState } from 'react';
 import { describeError } from '../../api/messages';
-import { useCandidates, usePickRow, useWriting } from '../../api/queries';
+import { useCandidates, usePickRow, useTabLabels, useWriting } from '../../api/queries';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { formatCents, formatDate, TAB_LABEL } from '../../format';
+import { formatCents, formatDate } from '../../format';
 
 interface Props {
   suggestion: Suggestion;
@@ -22,6 +22,7 @@ export function CandidatePicker({ suggestion: s, opIndex, disabledReason }: Prop
   const pick = usePickRow(s.id);
   // Shared with approve/save/reject/retry: no pick while another write to this suggestion runs, and vice versa.
   const busy = useWriting(s.id);
+  const labels = useTabLabels();
   const [typed, setTyped] = useState('');
   const op = s.operations[opIndex];
   if (op?.type !== 'adjust') return null;
@@ -41,8 +42,8 @@ export function CandidatePicker({ suggestion: s, opIndex, disabledReason }: Prop
       {candidates.isError ? <p className="text-destructive">{describeError(candidates.error)}</p> : null}
       {entry && entry.candidates.length === 0 ? (
         <p className="text-muted-foreground">
-          No matching rows in the recent rows of {TAB_LABEL[op.tabKey]}. If the original purchase is still waiting in
-          the inbox, approve it first, then refresh. Or type the row number.
+          No matching rows in the recent rows of {labels[op.tabKey]}. If the original purchase is still waiting in the
+          inbox, approve it first, then refresh. Or type the row number.
         </p>
       ) : null}
       {entry && entry.candidates.length > 0 ? (

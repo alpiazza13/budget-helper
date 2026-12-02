@@ -15,6 +15,7 @@ export const SYNC_STATUS = {
   resolveAction: 'none',
   gmailAccount: 'inbox@example.com',
   partnerReviewLabel: 'Ask partner',
+  partnerTabLabel: 'Partner spending',
 };
 
 export const TABS = {

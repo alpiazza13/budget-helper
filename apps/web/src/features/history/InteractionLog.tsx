@@ -1,5 +1,6 @@
 /** A suggestion's audit log (F8): who did what and when, the reject note, and what an edit changed. */
 import type { Interaction, InteractionAction } from '@budget-helper/contracts';
+import { useTabLabels } from '../../api/queries';
 import { timeAgo } from '../../format';
 import { useNow } from '../../lib/use-now';
 import { changes } from './diff';
@@ -23,6 +24,7 @@ const NOTE_LABEL: Partial<Record<InteractionAction, string>> = {
 
 export function InteractionLog({ interactions }: { interactions: Interaction[] }) {
   const now = useNow();
+  const labels = useTabLabels();
   if (interactions.length === 0) return null;
   const ordered = [...interactions].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
   return (
@@ -30,7 +32,7 @@ export function InteractionLog({ interactions }: { interactions: Interaction[] }
       <h3 className="font-semibold">History</h3>
       <ol className="flex flex-col gap-2">
         {ordered.map((i) => {
-          const lines = changes(i.before, i.after);
+          const lines = changes(i.before, i.after, labels);
           return (
             <li key={i.id} className="rounded-md border p-2">
               <p>
