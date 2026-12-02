@@ -5,7 +5,7 @@
  * protection: removing data takes a deliberate step outside CDK.
  */
 import { TABLES, TABLE_KEYS, toCreateTableInput, type TableKey } from '@budget-helper/adapters';
-import { Duration, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
+import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
 import { CfnTable } from 'aws-cdk-lib/aws-dynamodb';
 import { BlockPublicAccess, Bucket, BucketEncryption, ObjectOwnership } from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
@@ -67,6 +67,11 @@ export class DataStack extends Stack {
         { id: 'abort-incomplete-uploads', abortIncompleteMultipartUploadAfter: Duration.days(1) },
         { id: 'expire-checks', prefix: BLOB_CHECK_PREFIX, expiration: Duration.days(1) },
       ],
+    });
+
+    new CfnOutput(this, 'BlobBucketName', {
+      description: 'BLOB_S3_BUCKET for .env.aws (used by pnpm blobs:check)',
+      value: this.blobBucket.bucketName,
     });
   }
 }
