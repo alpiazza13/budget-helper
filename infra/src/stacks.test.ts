@@ -201,7 +201,11 @@ describe('App stack', () => {
     for (const doc of [api, sync]) {
       expect(doc).toContain('s3:ListBucket');
       expect(doc).toContain('/emails/*');
+      expect(doc).toContain('s3:GetObject');
     }
+    // Only sync stores emails; the internet-facing API can read them but never overwrite one.
+    expect(sync).toContain('s3:PutObject');
+    expect(api).not.toContain('s3:PutObject');
   });
 
   it('throttles the HTTP API', () => {

@@ -112,7 +112,7 @@ export class AppStack extends Stack {
       memorySize: 512,
       environment: { ...commonEnv, ...LAMBDA_ENV_OVERRIDES.sync },
     });
-    this.grantData(this.syncFunction, props, SYNC_TABLES);
+    this.grantData(this.syncFunction, props, SYNC_TABLES, 'read_write');
     this.grantSsm(this.syncFunction, props.ssmPrefix, 'sync');
 
     new Schedule(worker, 'SyncSchedule', {
@@ -135,7 +135,7 @@ export class AppStack extends Stack {
         SYNC_FUNCTION_NAME: this.syncFunction.functionName,
       },
     });
-    this.grantData(this.apiFunction, props, Object.keys(TABLES) as TableKey[]);
+    this.grantData(this.apiFunction, props, Object.keys(TABLES) as TableKey[], 'read');
     this.grantSsm(this.apiFunction, props.ssmPrefix, 'api');
     // "Sync now": an async invoke of the sync Lambda only.
     this.syncFunction.grantInvoke(this.apiFunction);
@@ -205,27 +205,33 @@ export class AppStack extends Stack {
     // ---------- Ops ----------
     const topic = new Topic(ops, 'AlarmTopic', { displayName: 'Budget Helper alarms' });
     topic.addSubscription(new EmailSubscription(props.alarmEmail));
-    const alarm = (id: string, description: string, metric: IMetric, threshold: number, missing: TreatMissingData) => {
+    const alarm = (
+      id: string,
+      description: string,
+      metric: IMetric,
+      fires: { when: ComparisonOperator; threshold: number; missing: TreatMissingData },
+    ) => {
       const a = new Alarm(ops, id, {
         alarmDescription: description,
         metric,
-        threshold,
+        threshold: fires.threshold,
+        comparisonOperator: fires.when,
+        treatMissingData: fires.missing,
         evaluationPeriods: 1,
-        comparisonOperator:
-          threshold === 1 && missing === TreatMissingData.BREACHING
-            ? ComparisonOperator.LESS_THAN_THRESHOLD
-            : ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
-        treatMissingData: missing,
       });
       a.addAlarmAction(new SnsAction(topic));
       return a;
     };
+    const atLeast = (threshold: number) => ({
+      when: ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      threshold,
+      missing: TreatMissingData.NOT_BREACHING,
+    });
     alarm(
       'SyncErrors',
       'The sync Lambda failed at least once in the last hour (RUNBOOK "Alarms")',
       this.syncFunction.metricErrors({ period: Duration.hours(1), statistic: 'Sum' }),
-      1,
-      TreatMissingData.NOT_BREACHING,
+      atLeast(1),
     );
     alarm(
       'SyncStale',
@@ -236,22 +242,20 @@ export class AppStack extends Stack {
         period: Duration.hours(2),
         statistic: 'Sum',
       }),
-      1,
-      TreatMissingData.BREACHING,
+      // No data at all (no run succeeded, or none ran) counts as stale too.
+      { when: ComparisonOperator.LESS_THAN_THRESHOLD, threshold: 1, missing: TreatMissingData.BREACHING },
     );
     alarm(
       'ApiErrors',
       'The API Lambda failed at least once in the last hour, e.g. at cold start (RUNBOOK "Alarms")',
       this.apiFunction.metricErrors({ period: Duration.hours(1), statistic: 'Sum' }),
-      1,
-      TreatMissingData.NOT_BREACHING,
+      atLeast(1),
     );
     alarm(
       'Api5xx',
       'The API answered 5xx at least 5 times in the last hour (RUNBOOK "Alarms")',
       httpApi.metricServerError({ period: Duration.hours(1), statistic: 'Sum' }),
-      5,
-      TreatMissingData.NOT_BREACHING,
+      atLeast(5),
     );
 
     new CfnOutput(this, 'AppUrl', {
@@ -262,8 +266,17 @@ export class AppStack extends Stack {
     new CfnOutput(this, 'ApiFunctionName', { value: this.apiFunction.functionName });
   }
 
-  /** Item-level access to `keys`' tables and their indexes, and the raw-email bucket (List + Get/Put objects). */
-  private grantData(fn: NodejsFunction, props: AppStackProps, keys: readonly TableKey[]): void {
+  /**
+   * Item-level access to `keys`' tables and their indexes, and the raw-email bucket: List + Get, and Put only for the
+   * sync Lambda, which stores emails. The API only reads them (the email viewer), so the internet-facing function can't
+   * overwrite one (review).
+   */
+  private grantData(
+    fn: NodejsFunction,
+    props: AppStackProps,
+    keys: readonly TableKey[],
+    blobs: 'read' | 'read_write',
+  ): void {
     const arns = keys.map((k) => props.tables[k].attrArn);
     fn.addToRolePolicy(
       new PolicyStatement({ actions: TABLE_ACTIONS, resources: [...arns, ...arns.map((a) => `${a}/index/*`)] }),
@@ -272,7 +285,7 @@ export class AppStack extends Stack {
     fn.addToRolePolicy(new PolicyStatement({ actions: ['s3:ListBucket'], resources: [props.blobBucket.bucketArn] }));
     fn.addToRolePolicy(
       new PolicyStatement({
-        actions: ['s3:GetObject', 's3:PutObject'],
+        actions: blobs === 'read_write' ? ['s3:GetObject', 's3:PutObject'] : ['s3:GetObject'],
         resources: [props.blobBucket.arnForObjects('emails/*')],
       }),
     );
