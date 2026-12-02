@@ -181,7 +181,7 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
                   setAnswering(true);
                 }}
               >
-                Done, hand back
+                Done, submit review
               </Button>
               {answerBlocked ? (
                 <span className="text-muted-foreground text-xs">Fix or discard your changes first.</span>
@@ -322,7 +322,7 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
         onConfirm={onAsk}
         busy={busy}
         title={`${partnerLabel}?`}
-        description="The suggestion stays pending and shows in the filtered list until it is handed back."
+        description="The suggestion stays pending and shows in the filtered list until its review is submitted."
         fieldLabel="Question (optional)"
         placeholder="e.g. What was this?"
         confirmLabel="Flag"
@@ -332,11 +332,11 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
         onOpenChange={setAnswering}
         onConfirm={onAnswer}
         busy={busy}
-        title="Hand back?"
+        title="Submit review?"
         description={dirty ? 'Your changes are saved first. It stays pending.' : 'It stays pending.'}
         fieldLabel="Reply (optional)"
         placeholder="e.g. Coffee with a friend"
-        confirmLabel="Hand back"
+        confirmLabel="Submit review"
       />
       <UnsavedChangesGuard dirty={dirty} writing={busy} allowLeaving={allowLeaving} />
       <RejectDialog

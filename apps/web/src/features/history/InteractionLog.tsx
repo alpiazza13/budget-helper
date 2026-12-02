@@ -14,7 +14,7 @@ const ACTION_LABEL: Record<InteractionAction, string> = {
   create: 'Added from email',
   // Generic on purpose: the log reads the same whatever PARTNER_REVIEW_LABEL says now (item 4).
   ask_partner: 'Flagged for review',
-  answer_partner: 'Handed back',
+  answer_partner: 'Review submitted',
 };
 
 const NOTE_LABEL: Partial<Record<InteractionAction, string>> = {

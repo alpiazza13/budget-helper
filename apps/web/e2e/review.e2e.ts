@@ -90,11 +90,11 @@ test('Ask partner: flag with a question, the filtered list, hand back with an ed
   await expect(list.getByRole('listitem')).toHaveCount(1);
 
   await page.getByLabel('Description').fill('Coffee with a friend');
-  await page.getByRole('button', { name: 'Done, hand back' }).click();
-  const back = page.getByRole('dialog', { name: 'Hand back?' });
+  await page.getByRole('button', { name: 'Done, submit review' }).click();
+  const back = page.getByRole('dialog', { name: 'Submit review?' });
   await back.getByLabel('Reply (optional)').fill('It was coffee');
-  await back.getByRole('button', { name: 'Hand back' }).click();
-  await expect(page.getByText('Handed back.')).toBeVisible();
+  await back.getByRole('button', { name: 'Submit review' }).click();
+  await expect(page.getByText('Review submitted.')).toBeVisible();
   await expect(list.getByRole('button', { name: 'Ask Partner Name (0)' })).toBeVisible();
   await expect(list.getByRole('listitem')).toHaveCount(0);
 

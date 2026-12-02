@@ -599,7 +599,7 @@ export function useAnswerPartner(id: string) {
     onError: toastError,
     onSuccess: (s) => {
       storeSuggestion(qc, s);
-      toast.success('Handed back.');
+      toast.success('Review submitted.');
     },
     onSettled: () => {
       refreshAfterWrite(qc, id);
