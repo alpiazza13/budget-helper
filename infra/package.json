@@ -2,13 +2,22 @@
   "name": "@budget-helper/infra",
   "version": "0.0.0",
   "private": true,
-  "description": "AWS CDK app (Stage 9).",
+  "description": "AWS CDK app (Stage 9a): Data and App stacks.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
+  "scripts": {
+    "cdk": "cdk"
+  },
   "dependencies": {
+    "@budget-helper/adapters": "workspace:*",
     "@budget-helper/contracts": "workspace:*",
-    "@budget-helper/adapters": "workspace:*"
+    "aws-cdk-lib": "2.277.0",
+    "constructs": "10.8.1"
+  },
+  "devDependencies": {
+    "aws-cdk": "2.1148.1",
+    "esbuild": "0.28.2"
   }
 }

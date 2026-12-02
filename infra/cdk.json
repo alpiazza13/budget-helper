@@ -1,0 +1,10 @@
+{
+  "app": "pnpm exec tsx src/main.ts",
+  "output": "cdk.out",
+  "requireApproval": "broadening",
+  "context": {
+    "@aws-cdk/core:checkSecretUsage": true,
+    "@aws-cdk/core:defaultCrossStackReferences": "strong",
+    "@aws-cdk/aws-iam:minimizePolicies": true
+  }
+}
