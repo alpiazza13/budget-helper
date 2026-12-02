@@ -23,7 +23,7 @@ import { sheets, type sheets_v4 } from '@googleapis/sheets';
 import { JWT } from 'google-auth-library';
 import type { SheetsConfig } from '../config.js';
 import { authOptions, callGoogle, clientOptions, type GoogleClientOptions } from './errors.js';
-import { readServiceAccountKeyFile, type ServiceAccountKey } from './service-account.js';
+import { loadServiceAccountKey, type ServiceAccountKey } from './service-account.js';
 
 export const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
 
@@ -356,9 +356,9 @@ export function tabTitlesOf(config: SheetsConfig): Readonly<Record<TabKey, strin
   };
 }
 
-/** The Sheets adapter for `BUDGET_SPREADSHEET_ID`, from config (reads the key file). */
+/** The Sheets adapter for `BUDGET_SPREADSHEET_ID`, from config (the key's JSON, or reads the key file). */
 export function createSheetsAdapter(config: SheetsConfig, opts: GoogleClientOptions = {}): SheetsAdapter {
-  const key = readServiceAccountKeyFile(config.GOOGLE_SERVICE_ACCOUNT_KEY_FILE);
+  const key = loadServiceAccountKey(config);
   return new SheetsAdapter({
     client: createSheetsClient(key, opts),
     spreadsheetId: config.BUDGET_SPREADSHEET_ID,

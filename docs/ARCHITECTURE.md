@@ -77,7 +77,9 @@ budget-helper/
 │  │                       #   blob (fs/s3), claude suggester, fake suggester, clock, config,
 │  │                       #   wiring/ (SyncService from config, Sync-now triggers; shared by scripts and api)
 │  └─ api-client/          # generated OpenAPI spec + types (src/generated/, committed; pnpm gen:openapi)
-├─ infra/                  # AWS CDK (TypeScript)
+├─ infra/                  # AWS CDK (TypeScript): BudgetHelper-Data (tables, raw-email bucket) and
+│                          #   BudgetHelper-App (Worker, Api, Web, Ops); Lambdas bundled with esbuild
+│                          #   from apps/api/src/lambda/*.ts (pnpm cdk …; DEPLOY, ADR-0029)
 ├─ scripts/                # gmail-authorize, users, create-local-tables, migrations,
 │                          #   fixtures-capture, fixtures-scrub, gen-private-gitleaks, eval
 │  ├─ lib/                 #   shared helpers: env file, Google OAuth + read-only Gmail (fetch), scrubber
@@ -366,13 +368,13 @@ On the 404 fallback, `messages.list` excludes Trash and the search excludes `lab
 
 ## 8. Configuration
 
-All config is read once by `packages/adapters/src/config.ts`, validated with zod, and fails fast with a clear message. Locally it comes from `.env`; on AWS from Lambda env vars (non-secret) and SSM (secret or private). See [.env.example](../.env.example) for the full list.
+All config is read once by `packages/adapters/src/config.ts`, validated with zod, and fails fast with a clear message. Locally it comes from `.env` (or another file with `--env`: `.env.prod-local` for the real sheet, `.env.aws` for the AWS tables from the laptop). On AWS, each Lambda's environment holds only what CDK derives (tables, bucket, function name, `SSM_PREFIX`), and the rest is read once per cold start from SSM SecureStrings under `/budget-helper/prod/<shared|api|sync>/`, the API Lambda reading `shared` + `api` and the sync Lambda `shared` + `sync` (`loadLambdaEnv`, `AWS_PLACEMENT` in `packages/adapters/src/aws-env.ts`; `pnpm ssm:put` writes them; [DEPLOY](DEPLOY.md), ADR-0029). See [.env.example](../.env.example) for the full list.
 
 ## 9. Observability
 
-- JSON logs with a `requestId`/`runId` on every line (the API's `jsonLogger` since Stage 6a; pino with redaction paths configured centrally in Stage 9).
+- JSON logs with a `requestId`/`runId` on every line (`jsonLogger`, which logs only the fields passed to it; no pino, ADR-0029). On AWS, CloudWatch Logs keep them 30 days.
 - Sync run summary log: counts of messages seen, stored, ignored, suggestions created, errors.
-- CloudWatch alarm (Stage 9): sync Lambda errors ≥ 1 in 1 hour, and `lastSuccessAt` older than 2 hours (custom metric) → email via SNS.
+- CloudWatch alarms (Stage 9a, emailed through SNS to `ALARM_EMAIL`; RUNBOOK "Alarms"): `SyncErrors` (sync Lambda errors ≥ 1 in 1 hour, timeouts included), `SyncStale` (the `BudgetHelper/SyncSucceeded` metric, which the sync Lambda emits as an EMF log line after a run that completed and advanced the cursor, sums < 1 over 2 hours; no data counts as stale), `ApiErrors` (API Lambda errors ≥ 1 in 1 hour, e.g. a config error at cold start) and `Api5xx` (≥ 5 in 1 hour).
 - UI shows "last successful sync" so staleness is visible.
 
 ## 10. Testing strategy

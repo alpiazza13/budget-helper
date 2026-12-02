@@ -42,11 +42,15 @@
     "rules:set": "tsx scripts/rules.ts set",
     "rules:show": "tsx scripts/rules.ts show",
     "sheets:lists": "tsx scripts/sheets-lists.ts",
-    "eval": "tsx scripts/eval.ts"
+    "eval": "tsx scripts/eval.ts",
+    "cdk": "pnpm --filter @budget-helper/infra exec cdk",
+    "ssm:put": "tsx scripts/ssm-put.ts",
+    "blobs:check": "tsx scripts/blobs-check.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "24.19.2",
+    "esbuild": "0.28.2",
     "eslint": "10.15.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.14.0",

@@ -4,6 +4,7 @@
  * file is a credential and its contents are never echoed.
  */
 import { readFileSync } from 'node:fs';
+import { isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
 
 export const ServiceAccountKey = z.object({
@@ -30,6 +31,29 @@ export function parseServiceAccountKey(json: string): ServiceAccountKey {
     throw new ServiceAccountKeyError(`service-account key is missing or has invalid fields: ${fields}`);
   }
   return parsed.data;
+}
+
+/**
+ * The key from config: the JSON itself on AWS (`GOOGLE_SERVICE_ACCOUNT_KEY_JSON`, from SSM), else the key file
+ * (relative paths resolved against `baseDir`). Config validation already requires exactly one of them.
+ */
+export function loadServiceAccountKey(
+  config: {
+    GOOGLE_SERVICE_ACCOUNT_KEY_FILE?: string | undefined;
+    GOOGLE_SERVICE_ACCOUNT_KEY_JSON?: string | undefined;
+  },
+  baseDir?: string,
+): ServiceAccountKey {
+  if (config.GOOGLE_SERVICE_ACCOUNT_KEY_JSON !== undefined) {
+    return parseServiceAccountKey(config.GOOGLE_SERVICE_ACCOUNT_KEY_JSON);
+  }
+  const file = config.GOOGLE_SERVICE_ACCOUNT_KEY_FILE;
+  if (file === undefined) {
+    throw new ServiceAccountKeyError(
+      'set GOOGLE_SERVICE_ACCOUNT_KEY_FILE (or, on AWS, GOOGLE_SERVICE_ACCOUNT_KEY_JSON); see docs/SETUP.md §2.7',
+    );
+  }
+  return readServiceAccountKeyFile(baseDir === undefined || isAbsolute(file) ? file : resolve(baseDir, file));
 }
 
 export function readServiceAccountKeyFile(path: string): ServiceAccountKey {

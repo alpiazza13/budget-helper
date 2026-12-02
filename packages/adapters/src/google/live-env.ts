@@ -26,8 +26,3 @@ export function liveEnv(): Record<string, string | undefined> {
   if (flag !== '1') throw new Error('Live tests need LIVE_TESTS=1 (in .env or the environment).');
   return { ...file, LIVE_TESTS: flag };
 }
-
-/** A config path from `.env` (relative paths are relative to the repo root, as for the CLIs). */
-export function repoPath(path: string): string {
-  return resolve(REPO_ROOT, path);
-}

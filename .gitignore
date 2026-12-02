@@ -22,5 +22,6 @@ fixtures-raw/
 # Build output
 node_modules/
 dist/
+cdk.out/
 coverage/
 *.tsbuildinfo

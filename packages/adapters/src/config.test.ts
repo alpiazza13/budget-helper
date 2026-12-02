@@ -118,6 +118,62 @@ describe('config', () => {
     expect(isConfigOk(checkConfig(fake))).toBe(true);
   });
 
+  describe('service-account key: the file locally, the JSON on AWS (Stage 9a)', () => {
+    const json = JSON.stringify({
+      type: 'service_account',
+      client_email: 'sa-sentinel@example.iam.gserviceaccount.com',
+      private_key: '-----BEGIN PRIVATE KEY-----\nSentinelKeyBody\n-----END PRIVATE KEY-----\n',
+    });
+    const withJson = () => {
+      const env: Record<string, string> = { ...validEnv(), GOOGLE_SERVICE_ACCOUNT_KEY_JSON: json };
+      delete env.GOOGLE_SERVICE_ACCOUNT_KEY_FILE;
+      return env;
+    };
+
+    it('accepts the JSON instead of the file, in every loader that reads Sheets', () => {
+      expect(loadConfig(withJson()).GOOGLE_SERVICE_ACCOUNT_KEY_JSON).toBe(json);
+      expect(loadSheetsConfig(withJson()).GOOGLE_SERVICE_ACCOUNT_KEY_FILE).toBeUndefined();
+      expect(loadApiConfig(withJson()).GOOGLE_SERVICE_ACCOUNT_KEY_JSON).toBe(json);
+    });
+
+    it('requires one of them', () => {
+      const env = withJson();
+      delete env.GOOGLE_SERVICE_ACCOUNT_KEY_JSON;
+      expect(statusOf(env, 'GOOGLE_SERVICE_ACCOUNT_KEY_FILE')).toEqual({
+        key: 'GOOGLE_SERVICE_ACCOUNT_KEY_FILE',
+        status: 'missing',
+        reason: 'required unless GOOGLE_SERVICE_ACCOUNT_KEY_JSON is set (AWS)',
+      });
+      expect(() => loadSheetsConfig(env)).toThrow(ConfigError);
+    });
+
+    it('refuses both, so it is never unclear which key is used', () => {
+      const both = { ...validEnv(), GOOGLE_SERVICE_ACCOUNT_KEY_JSON: json };
+      expect(statusOf(both, 'GOOGLE_SERVICE_ACCOUNT_KEY_JSON')?.status).toBe('invalid');
+      expect(() => loadConfig(both)).toThrow(/set only one of/);
+      expect(() => loadSyncConfig(both)).toThrow(/set only one of/);
+    });
+
+    it('refuses a value that is not a service-account key, without echoing it', () => {
+      const env = { ...withJson(), GOOGLE_SERVICE_ACCOUNT_KEY_JSON: '{"type":"Sentinel"}' };
+      let err: Error | undefined;
+      try {
+        loadConfig(env);
+      } catch (e) {
+        err = e as Error;
+      }
+      expect(err).toBeInstanceOf(ConfigError);
+      expect(err?.message).toContain('GOOGLE_SERVICE_ACCOUNT_KEY_JSON');
+      expect(err?.message).not.toContain('Sentinel');
+    });
+
+    it('is a secret (a gitleaks rule), and ALARM_EMAIL is private', () => {
+      expect(SECRET_KEYS).toContain('GOOGLE_SERVICE_ACCOUNT_KEY_JSON');
+      expect(PRIVATE_KEYS).toContain('ALARM_EMAIL');
+      expect(statusOf({ ...validEnv(), ALARM_EMAIL: 'not-an-address' }, 'ALARM_EMAIL')?.status).toBe('invalid');
+    });
+  });
+
   it('refuses the former SUGGESTER=bedrock, and reports leftover BEDROCK_* lines as unknown (ADR-0027)', () => {
     const old = { ...validEnv(), SUGGESTER: 'bedrock' };
     expect(statusOf(old, 'SUGGESTER')).toEqual({

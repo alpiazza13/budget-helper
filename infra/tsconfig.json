@@ -4,7 +4,10 @@
     "rootDir": "src",
     "outDir": "dist",
     "tsBuildInfoFile": "dist/.tsbuildinfo",
-    "types": ["node"]
+    "types": ["node"],
+    // aws-cdk-lib's own classes don't satisfy its interfaces under this option (e.g. Bucket vs IBucket's
+    // `isWebsite?: boolean`), so it is off for the CDK app only. Every other strict option stays on.
+    "exactOptionalPropertyTypes": false
   },
   "include": ["src"],
   "references": [

@@ -12,6 +12,7 @@ import {
   SpendingTabKey,
 } from '@budget-helper/contracts';
 import { z } from 'zod';
+import { parseServiceAccountKey } from './google/service-account.js';
 
 /** Raw env input: empty strings are treated as "not set". */
 export type RawEnv = Readonly<Record<string, string | undefined>>;
@@ -122,7 +123,24 @@ const fields = {
   CALCIO_SUBJECT_REGEX: regexSource,
 
   // Google Sheets
-  GOOGLE_SERVICE_ACCOUNT_KEY_FILE: nonEmpty,
+  /** Locally: the gitignored key file (SETUP §2.7). Exactly one of this and `GOOGLE_SERVICE_ACCOUNT_KEY_JSON`. */
+  GOOGLE_SERVICE_ACCOUNT_KEY_FILE: nonEmpty.optional(),
+  /**
+   * On AWS (Stage 9a): the key file's JSON itself, from SSM (`pnpm ssm:put` reads the file named by
+   * `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` and stores its contents under this key). Secret. Checked with the same parser as
+   * the file, so a bad value fails at cold start with field names only.
+   */
+  GOOGLE_SERVICE_ACCOUNT_KEY_JSON: z
+    .string()
+    .refine((s) => {
+      try {
+        parseServiceAccountKey(s);
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'must be a service-account key (JSON with type, client_email and private_key)')
+    .optional(),
   BUDGET_SPREADSHEET_ID: z.string().regex(/^[A-Za-z0-9_-]{20,}$/, 'must look like a spreadsheet ID'),
   TAB_SPENDING_TITLE: nonEmpty,
   TAB_PARTNER_SPENDING_TITLE: nonEmpty,
@@ -160,6 +178,13 @@ const fields = {
   /** The sync Lambda that "Sync now" invokes (AWS, Stage 9a). Unset locally: the API runs sync in-process. */
   SYNC_FUNCTION_NAME: nonEmpty.optional(),
 
+  // AWS deploy (Stage 9a)
+  /**
+   * Where CloudWatch alarms are emailed (the `Ops` part of the CDK app's SNS topic). Read only by `infra/` from
+   * `.env.aws`; no Lambda reads it. Private: an address.
+   */
+  ALARM_EMAIL: email.optional(),
+
   // Testing
   LIVE_TESTS: z.enum(['0', '1']).transform((v) => v === '1'),
 } as const;
@@ -181,6 +206,7 @@ export const PRIVATE_KEYS = [
   'BUDGET_SPREADSHEET_ID',
   'TAB_PARTNER_SPENDING_TITLE',
   'CARD_ROUTES',
+  'ALARM_EMAIL',
 ] as const satisfies readonly ConfigKey[];
 
 /** Credentials. Also turned into gitleaks rules: generic secret rules don't catch bare tokens or base64 keys. */
@@ -190,6 +216,7 @@ export const SECRET_KEYS = [
   'LOGIN_OAUTH_CLIENT_SECRET',
   'SESSION_JWT_SECRET',
   'ANTHROPIC_API_KEY',
+  'GOOGLE_SERVICE_ACCOUNT_KEY_JSON',
 ] as const satisfies readonly ConfigKey[];
 
 /**
@@ -221,11 +248,30 @@ const conditional: readonly { key: ConfigKey; when: (c: Record<string, unknown>)
   { key: 'BLOB_S3_BUCKET', when: (c) => c.BLOB_STORE === 's3', reason: 'required when BLOB_STORE=s3' },
   { key: 'ANTHROPIC_API_KEY', when: (c) => c.SUGGESTER === 'anthropic', reason: 'required when SUGGESTER=anthropic' },
   { key: 'ANTHROPIC_MODEL_ID', when: (c) => c.SUGGESTER === 'anthropic', reason: 'required when SUGGESTER=anthropic' },
+  {
+    key: 'GOOGLE_SERVICE_ACCOUNT_KEY_FILE',
+    when: (c) => c.GOOGLE_SERVICE_ACCOUNT_KEY_JSON === undefined,
+    reason: 'required unless GOOGLE_SERVICE_ACCOUNT_KEY_JSON is set (AWS)',
+  },
+];
+
+/** Pairs where at most one may be set: `key` is refused when `other` is set too. */
+const exclusive: readonly { key: ConfigKey; other: ConfigKey; reason: string }[] = [
+  {
+    key: 'GOOGLE_SERVICE_ACCOUNT_KEY_JSON',
+    other: 'GOOGLE_SERVICE_ACCOUNT_KEY_FILE',
+    reason: 'set only one of GOOGLE_SERVICE_ACCOUNT_KEY_FILE (local) and GOOGLE_SERVICE_ACCOUNT_KEY_JSON (AWS)',
+  },
 ];
 
 export const ConfigSchema = z.object(fields).superRefine((c, ctx) => {
   for (const rule of conditional) {
     if (rule.when(c) && c[rule.key] === undefined) {
+      ctx.addIssue({ code: 'custom', path: [rule.key], message: rule.reason });
+    }
+  }
+  for (const rule of exclusive) {
+    if (c[rule.key] !== undefined && c[rule.other] !== undefined) {
       ctx.addIssue({ code: 'custom', path: [rule.key], message: rule.reason });
     }
   }
@@ -294,6 +340,15 @@ export function checkConfig(env: RawEnv, unknownKeysFrom: readonly string[] = []
   for (const rule of conditional) {
     const already = reasons.get(rule.key)?.some((i) => i.code === 'custom') ?? false;
     if (!already && rule.when(input) && !(rule.key in input)) {
+      reasons.set(rule.key, [
+        ...(reasons.get(rule.key) ?? []),
+        { code: 'custom', path: [rule.key], message: rule.reason, input: undefined },
+      ]);
+    }
+  }
+  for (const rule of exclusive) {
+    const already = reasons.get(rule.key)?.some((i) => i.code === 'custom' && i.message === rule.reason) ?? false;
+    if (!already && rule.key in input && rule.other in input) {
       reasons.set(rule.key, [
         ...(reasons.get(rule.key) ?? []),
         { code: 'custom', path: [rule.key], message: rule.reason, input: undefined },
@@ -377,6 +432,12 @@ function subsetSchema<const K extends ConfigKey>(keys: readonly K[]) {
           ctx.addIssue({ code: 'custom', path: [rule.key], message: rule.reason });
         }
       }
+      const values = c as Record<string, unknown>;
+      for (const rule of exclusive) {
+        if (keySet.has(rule.key) && values[rule.key] !== undefined && values[rule.other] !== undefined) {
+          ctx.addIssue({ code: 'custom', path: [rule.key], message: rule.reason });
+        }
+      }
     });
 }
 
@@ -433,6 +494,7 @@ export function loadGmailConfig(env: RawEnv): GmailConfig {
 /** What the Sheets adapter needs: the service-account key, the spreadsheet and the tab titles. */
 export const SHEETS_CONFIG_KEYS = [
   'GOOGLE_SERVICE_ACCOUNT_KEY_FILE',
+  'GOOGLE_SERVICE_ACCOUNT_KEY_JSON',
   'BUDGET_SPREADSHEET_ID',
   'TAB_SPENDING_TITLE',
   'TAB_PARTNER_SPENDING_TITLE',

@@ -58,4 +58,31 @@
 | Signed in, but every request is 401 | the session cookie isn't sent back: a browser that refuses `Secure` cookies on `http://localhost`, or the session expired (12 h) | Use Chrome or Firefox locally; sign in again. |
 | Remove someone's access | — | `pnpm users:remove <email>`: takes effect on their next request, even for a copied session token. |
 | Everyone logged out | `session-jwt-secret` rotated | Expected; sign in again. |
-| Bill alarm | something outside the design (VPC/NAT, logs) | Cost Explorer by service; check that sync Lambda isn't erroring in a retry loop; reserved concurrency is 1. AI spending isn't on the AWS bill: it shows in the Anthropic Console (Usage and Cost, per workspace), capped by the prepaid credit and the $5/month workspace limit. |
+| Bill alarm | something outside the design (VPC/NAT, logs), or a flood of requests to the HTTP API's public endpoint | Cost Explorer by service. API Gateway or the API Lambda high: a flood (see "Alarms" below). Sync Lambda high: it is erroring on every run (the scheduler doesn't retry). AI spending isn't on the AWS bill: it shows in the Anthropic Console (Usage and Cost, per workspace), capped by the prepaid credit and the $5/month workspace limit. |
+
+## AWS (Stage 9a)
+Commands use `--profile budget-helper` (`aws sso login --profile budget-helper` first) and the outputs of `pnpm cdk deploy` (`aws cloudformation describe-stacks --stack-name BudgetHelper-App --query "Stacks[0].Outputs" --profile budget-helper` shows them again). Logs (30 days): CDK names the log groups itself, not `/aws/lambda/<function name>`: CloudWatch → Log groups → `BudgetHelper-App-WorkerSyncFunctionLogs…` (sync) or `BudgetHelper-App-ApiApiFunctionLogs…` (API). From the terminal: `aws logs describe-log-groups --log-group-name-prefix BudgetHelper-App --query "logGroups[].logGroupName" --profile budget-helper` for the names, then `aws logs tail <name> --since 1h --format short --profile budget-helper`. Sync's run summary is the `sync.run.finished` line (`outcome`, counts; no content).
+
+### Alarms
+Emailed to `ALARM_EMAIL` through SNS (confirm the subscription once, DEPLOY step 5). Each clears by itself once the cause is gone.
+
+| Alarm | Means | What to do |
+|---|---|---|
+| `SyncErrors` | the sync Lambda failed at least once in the last hour (a thrown error or a 15-minute timeout; not a run that only logged AI or sheet errors) | Read the sync log group for `sync.run.failed` or the error, then the matching row above (expired Gmail token, lost lock, config error at cold start). A config error names the key: fix `.env.aws`, `pnpm ssm:put`, restart the Lambdas (DEPLOY "Changing config"). Nothing to re-run: the next scheduled run is the retry. |
+| `SyncStale` | no sync completed and advanced the cursor in 2 hours (no data counts as stale, so it also fires right after the first deploy, and if the schedule stops) | Check the schedule is enabled (EventBridge → Schedules), then the sync log: every run `locked` (a stuck lease: `pnpm meta:unlock sync --env .env.aws` once no run is active), "Cursor NOT advanced" (rows above), or the flood breaker (`sync.flood`: as in the row above, but run the one-off from the laptop: `pnpm sync --allow-flood --env .env.aws`). |
+| `ApiErrors` | the API Lambda failed at least once in the last hour; usually a config error at cold start (every request then fails) | API log group: a config error names the key (fix as for `SyncErrors`). |
+| `Api5xx` | the API answered 5xx at least 5 times in an hour | API log group for the failing route (`error` lines). Sheets or DynamoDB errors are in the rows above. |
+
+**A flood of requests** (API Gateway and Lambda costs climbing, the app slow, many 429s): the HTTP API is throttled to 20 requests/s (burst 40), shared with real users. To stop it at once, set reserved concurrency 0 on the API function (`aws lambda put-function-concurrency --function-name <ApiFunctionName> --reserved-concurrent-executions 0`; the app is then down for everyone, sync keeps running), or lower the stage throttle in the console. Undo with `aws lambda delete-function-concurrency`.
+
+### Config on AWS
+- **Change a value** (rotate a key, new model ID, a label): edit `.env.aws`, `pnpm secrets:gitleaks`, `pnpm ssm:put` (try `--dry-run` first), then restart the Lambdas (DEPLOY "Changing config"); warm ones keep the old values otherwise.
+- **`unexpected SSM parameter <path>/<KEY>`** or **`<KEY> is set both in SSM and in the Lambda environment`** at cold start: a parameter was added by hand or in the wrong scope. `pnpm ssm:put` deletes what `.env.aws` doesn't set from the three scope paths and puts every key in its scope (it never touches anything else under the prefix).
+- **`SSM_PREFIX must be set in the Lambda`**: the function was changed outside CDK; `pnpm cdk deploy --all`.
+
+### Lambda concurrency
+The account's limit is 10 concurrent executions (a new account's; the AWS default is 1000), so neither function reserves any and `lock#sync` alone keeps sync runs apart (ADR-0029). AWS may raise the limit on its own, without notice. Check it:
+```
+aws service-quotas get-service-quota --service-code lambda --quota-code L-B99A9384 --query "Quota.Value" --profile budget-helper
+```
+With 10, a flood of API requests can use all of it and delay a scheduled sync (it is throttled, not lost: the next run catches up). Nothing to do unless that happens often; a support case can then ask for a higher limit.

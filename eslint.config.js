@@ -7,7 +7,13 @@ import tseslint from 'typescript-eslint';
 import { boundaryConfigs } from './eslint.boundaries.js';
 
 export default defineConfig(
-  globalIgnores(['**/dist/**', '**/coverage/**', '**/node_modules/**', 'packages/api-client/src/generated/**']),
+  globalIgnores([
+    '**/dist/**',
+    '**/coverage/**',
+    '**/node_modules/**',
+    'packages/api-client/src/generated/**',
+    '**/cdk.out/**', // CDK's synthesized templates and bundled Lambdas
+  ]),
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   {
