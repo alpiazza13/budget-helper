@@ -21,12 +21,12 @@ console.log(`(${describeTarget(config)}, blobs in S3)`);
 
 const blobs = createBlobStore(config);
 const id = newId();
-const key = `checks/${id}.txt`;
+const key = `${AWS_PROD.blobCheckPrefix}${id}.txt`;
 const body = `budget-helper blob check ${id}`;
 
 await blobs.put(key, body);
 const back = await blobs.get(key);
-const missing = await blobs.get(`checks/${id}-missing.txt`);
+const missing = await blobs.get(`${AWS_PROD.blobCheckPrefix}${id}-missing.txt`);
 
 const results = {
   putWorked: true,

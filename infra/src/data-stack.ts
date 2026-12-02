@@ -4,14 +4,14 @@
  * drift apart, and the raw-email bucket. Both are retained if the stack is deleted, and the tables have deletion
  * protection: removing data takes a deliberate step outside CDK.
  */
-import { TABLES, TABLE_KEYS, toCreateTableInput, type TableKey } from '@budget-helper/adapters';
+import { AWS_PROD, TABLES, TABLE_KEYS, toCreateTableInput, type TableKey } from '@budget-helper/adapters';
 import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
 import { CfnTable } from 'aws-cdk-lib/aws-dynamodb';
 import { BlockPublicAccess, Bucket, BucketEncryption, ObjectOwnership } from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 
 /** Objects `pnpm blobs:check` writes; they expire after a day. Never an email key (`emails/…`). */
-export const BLOB_CHECK_PREFIX = 'checks/';
+export const BLOB_CHECK_PREFIX = AWS_PROD.blobCheckPrefix;
 
 export interface DataStackProps extends StackProps {
   tablePrefix: string;

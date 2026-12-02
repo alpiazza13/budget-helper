@@ -5,7 +5,14 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AWS_PLACEMENT, LAMBDA_ENV_OVERRIDES, SSM_PREFIX_ENV, TABLES, TABLE_KEYS } from '@budget-helper/adapters';
+import {
+  AWS_PLACEMENT,
+  AWS_PROD,
+  LAMBDA_ENV_OVERRIDES,
+  SSM_PREFIX_ENV,
+  TABLES,
+  TABLE_KEYS,
+} from '@budget-helper/adapters';
 import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -105,6 +112,14 @@ describe('Data stack', () => {
     ).Properties.LifecycleConfiguration.Rules;
     for (const rule of rules.filter((r) => r.ExpirationInDays !== undefined))
       expect(rule.Prefix).toBe(BLOB_CHECK_PREFIX);
+    // blobs:check writes under the same prefix the bucket expires, and never among the emails.
+    expect(BLOB_CHECK_PREFIX).toBe(AWS_PROD.blobCheckPrefix);
+    expect(BLOB_CHECK_PREFIX.startsWith('emails/')).toBe(false);
+  });
+
+  it('outputs the raw-email bucket name for .env.aws (BLOB_S3_BUCKET)', () => {
+    const [id] = Object.keys(data.findResources('AWS::S3::Bucket'));
+    data.hasOutput('BlobBucketName', { Value: { Ref: id } });
   });
 });
 

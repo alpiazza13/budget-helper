@@ -29,6 +29,8 @@ export const AWS_PROD = {
   tablePrefix: 'bh-prod-',
   ssmPrefix: '/budget-helper/prod',
   envFile: '.env.aws',
+  /** Objects `pnpm blobs:check` writes in the raw-email bucket; the bucket expires them after a day. Never `emails/`. */
+  blobCheckPrefix: 'checks/',
 } as const;
 
 export type SsmScope = 'shared' | 'api' | 'sync';
