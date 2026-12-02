@@ -3,12 +3,13 @@
  * (the alarm address) come from `.env.aws` at synth time; everything else private is in SSM (ADR-0029).
  */
 import { resolve } from 'node:path';
+import { AWS_PROD } from '@budget-helper/adapters';
 
-export const REGION = 'us-east-1';
+export const REGION = AWS_PROD.region;
 /** Table names are `<TABLE_PREFIX><Table>` (ARCHITECTURE §4). Must equal `TABLE_PREFIX` in `.env.aws`. */
-export const TABLE_PREFIX = 'bh-prod-';
+export const TABLE_PREFIX = AWS_PROD.tablePrefix;
 /** SSM parameters live at `<SSM_PREFIX>/{shared,api,sync}/<KEY>` (`pnpm ssm:put`). */
-export const SSM_PREFIX = '/budget-helper/prod';
+export const SSM_PREFIX = AWS_PROD.ssmPrefix;
 export const STACK_NAMES = { data: 'BudgetHelper-Data', app: 'BudgetHelper-App' } as const;
 
 /** Every 15 minutes (DESIGN F10, ARCHITECTURE §6.2). Owner decision D2: on from the first deploy. */

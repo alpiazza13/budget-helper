@@ -19,6 +19,18 @@ export class AwsEnvError extends Error {
   override readonly name = 'AwsEnvError';
 }
 
+/**
+ * The one AWS environment (DEPLOY.md), shared by `infra/` and the AWS CLIs (`ssm:put`), so they can't disagree.
+ * Names only, nothing private.
+ */
+export const AWS_PROD = {
+  region: 'us-east-1',
+  /** Must equal `TABLE_PREFIX` in `.env.aws`. */
+  tablePrefix: 'bh-prod-',
+  ssmPrefix: '/budget-helper/prod',
+  envFile: '.env.aws',
+} as const;
+
 export type SsmScope = 'shared' | 'api' | 'sync';
 export type Placement = { where: 'lambda' } | { where: 'ssm'; scope: SsmScope } | { where: 'not_on_aws' };
 
