@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- docs: turn Gmail's Conversation View off in the budget inbox (issue #22; SETUP §3, RUNBOOK, DESIGN §11). With it on, a thread with one email approved showed `processed` while still unread, because Gmail shows a thread with every label of any of its emails. The app's per-message resolve was right; no code change (owner decision over a thread-aware `partially_processed` label).
 - docs: the owner's mailbox now auto-forwards Venmo and Target mail too (issue #13). No code change: a direct copy addressed to one of `SELF_EMAILS` is the owner's (DESIGN §7), so every owner address Venmo notifies must be listed there (card alerts, Target's included, route by last 4 and don't depend on it). DESIGN §4.2, §7 and Q1, PARSERS and the Target parser's comment updated; a test for an auto-forwarded Target alert.
 - Stage 5c done (issue #11): verified by the owner. `pnpm eval --only calcio` 6/6 on date, duration, team and notes; a real "Calcio update" email synced with `SUGGESTER=anthropic` into one calcio suggestion (one AI call), checked and approved in the app against the dev sheet. The leading `'` in a written Notes cell (formula bar only) stays: it is the documented forced-text marker for text with a digit (DESIGN §10; owner decision while verifying Stage 5c, over writing text cells as literal strings).
 - fix: the **Ask partner** dialog starts empty on every open. Reopening it before the editor reloaded showed the earlier question and could send it again (the cause of a flaky web test).
