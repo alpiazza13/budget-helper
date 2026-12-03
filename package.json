@@ -45,7 +45,11 @@
     "eval": "tsx scripts/eval.ts",
     "cdk": "pnpm --filter @budget-helper/infra exec cdk",
     "ssm:put": "tsx scripts/ssm-put.ts",
-    "blobs:check": "tsx scripts/blobs-check.ts"
+    "blobs:check": "tsx scripts/blobs-check.ts",
+    "lambdas:stop": "tsx scripts/lambdas.ts stop",
+    "lambdas:start": "tsx scripts/lambdas.ts start",
+    "lambdas:status": "tsx scripts/lambdas.ts status",
+    "deploy:check-migrations": "tsx scripts/deploy-check-migrations.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

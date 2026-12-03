@@ -5,6 +5,9 @@
   "description": "Developer CLIs: config, secrets, Gmail/fixtures, DynamoDB tables, migrations and users.",
   "type": "module",
   "dependencies": {
+    "@aws-sdk/client-cloudformation": "3.1175.0",
+    "@aws-sdk/client-dynamodb": "3.1175.0",
+    "@aws-sdk/client-lambda": "3.1175.0",
     "@aws-sdk/client-ssm": "3.1175.0",
     "@aws-sdk/lib-dynamodb": "3.1175.0",
     "@budget-helper/adapters": "workspace:*",
