@@ -1,8 +1,8 @@
 /**
  * `pnpm lambdas:stop | lambdas:start | lambdas:status [--env .env.aws]` (Stage 9b; DEPLOY "A deploy that bumps a
  * schema version"). Stops or starts both AWS Lambdas by their reserved concurrency (0 = AWS starts no new run), finding
- * them from `BudgetHelper-App`'s outputs. `stop` then waits until no sync run holds `lock#sync`, so a migration can't
- * race a run that was already going. Uses the env file's AWS profile. Prints which Lambda and its state, nothing else.
+ * them from `BudgetHelper-App`'s outputs. `stop` then waits a 45 s grace for requests already in flight and then until
+ * no sync run holds `lock#sync`, so a migration can't race a run that was already going. Uses the env file's AWS profile. Prints which Lambda and its state, nothing else.
  */
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
