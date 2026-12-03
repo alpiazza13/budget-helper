@@ -4,7 +4,8 @@
  * first (`pnpm build:web`). Prints key names only, never values.
  *
  * The Deploy stack (GitHub's trust) is built only on the owner's machine with `GITHUB_REPO` set, never inside GitHub
- * Actions, so the pipeline can't deploy it even by naming it (ADR-0030).
+ * Actions, so the pipeline doesn't deploy it by accident (ADR-0030). Inside GitHub Actions `WEB_DOMAIN` is required: a
+ * synth without it would take the custom domain off CloudFront.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -35,6 +36,8 @@ const invalid = checkConfig(env).filter(
 if (invalid.length > 0) fail(`Fix in ${envFile}:\n${invalid.map((s) => `  ${formatStatus(s)}`).join('\n')}`);
 if (!existsSync(resolve(WEB_DIST, 'index.html'))) fail('No web build: run `pnpm build:web` first.');
 const webDomain = env.WEB_DOMAIN?.trim() || undefined;
+const inGitHubActions = process.env.GITHUB_ACTIONS === 'true';
+if (inGitHubActions && webDomain === undefined) fail('WEB_DOMAIN must be set for a pipeline deploy (ADR-0030).');
 
 const app = new App();
 const account = process.env.CDK_DEFAULT_ACCOUNT;
@@ -53,7 +56,7 @@ new AppStack(app, STACK_NAMES.app, {
   ...(cert && webDomain !== undefined && { web: { domain: webDomain, certificate: cert.certificate } }),
 });
 const githubRepo = env.GITHUB_REPO?.trim() || undefined;
-if (githubRepo !== undefined && process.env.GITHUB_ACTIONS !== 'true') {
+if (githubRepo !== undefined && !inGitHubActions) {
   new DeployStack(app, STACK_NAMES.deploy, {
     env: stackEnv,
     githubRepo,

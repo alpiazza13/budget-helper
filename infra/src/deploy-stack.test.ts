@@ -65,7 +65,7 @@ describe('Deploy stack', () => {
     const [assume, guard] = all;
     expect(assume?.Action).toBe('sts:AssumeRole');
     expect(assume?.Resource).toEqual(
-      ['deploy', 'file-publishing', 'lookup'].map(
+      ['deploy', 'file-publishing'].map(
         (k) => `arn:aws:iam::${ACCOUNT}:role/cdk-${CDK_QUALIFIER}-${k}-role-${ACCOUNT}-us-east-1`,
       ),
     );
@@ -79,6 +79,8 @@ describe('Deploy stack', () => {
         StringEqualsIfExists: { 'dynamodb:Select': 'SPECIFIC_ATTRIBUTES' },
       },
     });
+    // Never the lookup role: AWS's ReadOnlyAccess would let a workflow read every table and raw email (review).
+    expect(JSON.stringify(all)).not.toContain('lookup-role');
     t.resourceCountIs('AWS::IAM::ManagedPolicy', 0);
     const role = Object.values(t.findResources('AWS::IAM::Role'))[0] as { Properties: Record<string, unknown> };
     expect(role.Properties.ManagedPolicyArns).toBeUndefined();
