@@ -93,6 +93,10 @@ describe('planParameters', () => {
     const ok = planParameters({ ...awsEnv(), WEB_DOMAIN: domain, APP_BASE_URL: `https://${domain}` }, readKey);
     if (!ok.ok) throw new Error(ok.problems.join('; '));
     expect(ok.parameters.some((x) => x.key === 'WEB_DOMAIN' || x.key === 'GITHUB_REPO')).toBe(false);
+    // Surrounding spaces in the file don't matter (the loaders trim too).
+    expect(
+      planParameters({ ...awsEnv(), WEB_DOMAIN: ` ${domain} `, APP_BASE_URL: `https://${domain}` }, readKey).ok,
+    ).toBe(true);
     // Without WEB_DOMAIN, the CloudFront address (any https origin) is still accepted.
     expect(planParameters(awsEnv(), readKey).ok).toBe(true);
   });

@@ -46,15 +46,22 @@ const isPlaceholder = (term: string) => {
 };
 
 /**
- * `WEB_DOMAIN` as rule terms: the hostname itself and, when it is a subdomain, the domain under it
- * (`budget.mydomain.com` → also `mydomain.com`), never a bare public suffix (`com`).
+ * `WEB_DOMAIN` as rule terms: the hostname itself and, for a subdomain, its last two labels, which are the registered
+ * domain for the usual endings (`app.budget.mydomain.com` → also `mydomain.com`); never a single label (`com`). A
+ * trailing dot is dropped. Known limit: under a two-part ending (`budget.mydomain.co.uk`) the last two labels are the
+ * ending itself, so only the hostname becomes a term; add the registered domain to PRIVATE_TERMS by hand (SETUP §5).
  */
 export function domainTerms(value: string | undefined): string[] {
-  const host = (value ?? '').trim(); // literal rules ignore case
+  const host = (value ?? '').trim().replace(/\.$/, ''); // literal rules ignore case
   if (!host) return [];
   const labels = host.split('.');
-  return labels.length > 2 ? [host, labels.slice(1).join('.')] : [host];
+  if (labels.length <= 2) return [host];
+  const registered = labels.slice(-2).join('.');
+  return KNOWN_TWO_PART_ENDINGS.has(registered.toLowerCase()) ? [host] : [host, registered];
 }
+
+/** Two-label endings under which the last two labels are not a registered domain (never made a term). */
+const KNOWN_TWO_PART_ENDINGS = new Set(['co.uk', 'org.uk', 'me.uk', 'com.au', 'net.au', 'co.nz', 'co.jp', 'com.br']);
 
 const splitList = (value: string | undefined) =>
   (value ?? '')
