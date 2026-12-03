@@ -2,5 +2,6 @@
 export * from './settings.js';
 export * from './data-stack.js';
 export * from './cert-stack.js';
+export * from './deploy-stack.js';
 export * from './app-stack.js';
 export * from './web-headers.js';
