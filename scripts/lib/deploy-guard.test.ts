@@ -25,7 +25,9 @@ describe('the migration guard', () => {
     await expect(checkMigrationsRecorded(ids, () => Promise.reject(new Error('AccessDenied')))).rejects.toThrow();
   });
 
-  it('passes trivially with no migrations at all', async () => {
-    expect(describeGuard(await checkMigrationsRecorded([], () => Promise.resolve(false))).ok).toBe(true);
+  it('fails closed when no migration files are found (they are never deleted, so the path is wrong)', async () => {
+    const out = describeGuard(await checkMigrationsRecorded([], () => Promise.resolve(true)));
+    expect(out.ok).toBe(false);
+    expect(out.lines.join('\n')).toMatch(/No migration files found/);
   });
 });

@@ -3,7 +3,9 @@
  *
  * Stopping sets each Lambda's reserved concurrency to 0, so AWS starts no new run of it (the schedule's and "Sync now"'s
  * invokes are dropped: no retries); starting removes the setting. A run already going when you stop it carries on to
- * its end, so `stop` then waits for the sync lease (`lock#sync`) to be free before saying it's safe to migrate.
+ * its end, so `stop` then waits: a fixed grace for an API request in flight (approve writes data inside the request,
+ * up to 29 s) and a sync still starting up before it takes its lease, then until the sync lease (`lock#sync`) is free,
+ * before saying it's safe to migrate (review).
  */
 
 export const LAMBDA_OUTPUTS = { sync: 'SyncFunctionName', api: 'ApiFunctionName' } as const;
@@ -35,6 +37,11 @@ export function syncLeaseHeld(item: { expiresAt?: unknown } | undefined, nowMs: 
   return item !== undefined && typeof item.expiresAt === 'number' && item.expiresAt > nowMs;
 }
 
-/** Waiting for a run in progress: a sync Lambda times out at 15 minutes, so a little more than that. */
-export const SYNC_WAIT_LIMIT_MS = 16 * 60 * 1000;
+/** After stopping, before reading the lease: longer than the API's 29 s timeout plus a sync's start-up. */
+export const STOP_GRACE_MS = 45 * 1000;
+/**
+ * Waiting for a run in progress: a sync Lambda times out at 15 minutes, and a run killed by the timeout leaves its
+ * 5-minute lease to expire on its own, so 15 + 5 + 1. Past it, `stop` exits 1 (so `&& pnpm migrate` doesn't run).
+ */
+export const SYNC_WAIT_LIMIT_MS = 21 * 60 * 1000;
 export const SYNC_WAIT_POLL_MS = 10 * 1000;

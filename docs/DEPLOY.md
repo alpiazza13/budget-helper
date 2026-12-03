@@ -90,12 +90,12 @@ Starting the run is the approval (the repository is private on GitHub Free: no r
 
 **A deploy that bumps a `*_SCHEMA_VERSION`**: stop the writers, migrate, deploy, start them again ([ADR-0015](adr/0015-schema-versions-and-migrations.md)). Old code still running after the migration can write items in the old shape that the recorded migration won't revisit, and a write during the migration makes it stop (re-run it; RUNBOOK). The pipeline's migration guard refuses to deploy until the migration is recorded, but it can't tell whether the Lambdas were stopped first:
 ```
-pnpm lambdas:stop                 # sync stopped, api stopped; waits for a run in progress; "safe to migrate"
+pnpm lambdas:stop                 # sync stopped, api stopped; waits 45 s, then for a run in progress; "safe to migrate"
 pnpm migrate --env .env.aws
 # Actions → Deploy → Run workflow → deploy   (or the laptop's pnpm cdk deploy --all)
 pnpm lambdas:start                # sync running, api running
 ```
-`lambdas:stop` sets both functions' reserved concurrency to 0 (allowed even with the account's limit of 10), so AWS starts no new run: scheduled syncs are dropped (no retries; the first one after `start` catches up) and the app answers errors until `start`. Over 2 hours, `SyncStale` emails you; it clears after the next sync. `pnpm lambdas:status` shows the state. A bump of the `vocab#` cache's version needs no migration (`migrate` is then a harmless no-op): its items are re-read from the sheet.
+`lambdas:stop` sets both functions' reserved concurrency to 0 (allowed even with the account's limit of 10), so AWS starts no new run. What already started carries on, so it waits 45 s (an approve in flight writes for up to 29 s; a sync may still be starting up) and then until no sync holds `lock#sync` (at most 21 minutes; past that it exits with an error, so `migrate` doesn't start). Meanwhile: scheduled syncs are dropped (no retries; the first one after `start` catches up) and the app answers errors until `start`. Over 2 hours, `SyncStale` emails you; it clears after the next sync. `pnpm lambdas:status` shows the state. A bump of the `vocab#` cache's version needs no migration (`migrate` is then a harmless no-op): its items are re-read from the sheet.
 
 ## Custom domain (Stage 9b, once)
 The app moves from `https://…cloudfront.net` to `https://budget.<your-domain>` ([ADR-0030](adr/0030-deploy-pipeline.md)). Needs: a domain at Porkbun with its DNS at Porkbun (the default; keep WHOIS privacy on), the AWS session, and Google Cloud console access. Steps 4–7 break sign-in for a few minutes (the old address redirects to the new one before `APP_BASE_URL` names it), so do them in one sitting.

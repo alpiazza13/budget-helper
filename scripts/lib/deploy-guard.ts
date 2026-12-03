@@ -27,6 +27,11 @@ export async function checkMigrationsRecorded(
 /** What the deploy job prints: migration ids only (they're file names in git, nothing private). */
 export function describeGuard(result: GuardResult): { ok: boolean; lines: string[] } {
   const lines = [...result.recorded.map((id) => `applied  ${id}`), ...result.missing.map((id) => `MISSING  ${id}`)];
+  // Migrations are never deleted (scripts/migrations/README.md), so none found means a wrong path: fail closed.
+  if (result.recorded.length === 0 && result.missing.length === 0) {
+    lines.push('No migration files found in scripts/migrations/: not deploying (wrong checkout or path?).');
+    return { ok: false, lines };
+  }
   if (result.missing.length === 0) {
     lines.push(`All ${String(result.recorded.length)} migration(s) are applied on AWS.`);
     return { ok: true, lines };

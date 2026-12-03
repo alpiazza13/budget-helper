@@ -18,6 +18,7 @@ import { AWS_PROD, createPersistence } from '@budget-helper/adapters';
 import { loadDataEnvOrExit } from './lib/data-env.js';
 import { REPO_ROOT } from './lib/env-file.js';
 import {
+  STOP_GRACE_MS,
   SYNC_WAIT_LIMIT_MS,
   SYNC_WAIT_POLL_MS,
   describeConcurrency,
@@ -78,7 +79,11 @@ for (const role of roles) {
 }
 
 if (command === 'stop') {
-  // A run started before the stop carries on; wait until its lease is gone before anything is migrated.
+  // Runs already started carry on. First a fixed grace: an API request in flight (approve writes data, up to 29 s) and
+  // a sync that started but hasn't taken lock#sync yet (cold start, config) must be done or holding the lease.
+  console.log(`Waiting ${String(STOP_GRACE_MS / 1000)} s for requests already in flight…`);
+  await new Promise((r) => setTimeout(r, STOP_GRACE_MS));
+  // Then wait until no sync run holds its lease before anything is migrated.
   const p = createPersistence(config);
   const deadline = Date.now() + SYNC_WAIT_LIMIT_MS;
   try {
@@ -94,7 +99,7 @@ if (command === 'stop') {
       }
       if (Date.now() > deadline) {
         console.error(
-          'A sync run still holds lock#sync after 16 minutes: check the sync logs (RUNBOOK) before migrating.',
+          `A sync run still holds lock#sync after ${String(SYNC_WAIT_LIMIT_MS / 60_000)} minutes: check the sync logs (RUNBOOK) before migrating.`,
         );
         process.exitCode = 1;
         break;
