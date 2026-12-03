@@ -24,6 +24,7 @@ import {
   type TableKey,
 } from '@budget-helper/adapters';
 import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
+import type { ICertificate } from 'aws-cdk-lib/aws-certificatemanager';
 import { HttpApi, type CfnStage } from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import { Alarm, ComparisonOperator, Metric, TreatMissingData, type IMetric } from 'aws-cdk-lib/aws-cloudwatch';
@@ -56,7 +57,7 @@ import { LambdaInvoke } from 'aws-cdk-lib/aws-scheduler-targets';
 import { Subscription, SubscriptionProtocol, Topic } from 'aws-cdk-lib/aws-sns';
 import { Construct } from 'constructs';
 import { LAMBDA_ENTRIES, REPO_ROOT, SYNC_SCHEDULE_MINUTES } from './settings.js';
-import { SPA_REWRITE_FUNCTION, WEB_CSP } from './web-headers.js';
+import { WEB_CSP, webRequestFunction } from './web-headers.js';
 
 /** Tables each Lambda uses (the sync Lambda's repos; the API uses all of them). */
 export const SYNC_TABLES: readonly TableKey[] = ['emails', 'suggestions', 'meta', 'rules', 'memory'];
@@ -83,6 +84,11 @@ export interface AppStackProps extends StackProps {
   alarmEmail: string;
   /** The web app's build output to upload. */
   webDist: string;
+  /**
+   * The custom domain (`WEB_DOMAIN`, Stage 9b) and its certificate from the Cert stack; both or neither. Without them
+   * the app is served at its `…cloudfront.net` address only.
+   */
+  web?: { domain: string; certificate: ICertificate };
 }
 
 export class AppStack extends Stack {
@@ -168,12 +174,13 @@ export class AppStack extends Stack {
       },
     });
     const spaRewrite = new CfFunction(web, 'SpaRewrite', {
-      code: FunctionCode.fromInline(SPA_REWRITE_FUNCTION),
+      code: FunctionCode.fromInline(webRequestFunction(props.web?.domain)),
       runtime: FunctionRuntime.JS_2_0,
-      comment: 'App routes without a file extension get /index.html',
+      comment: 'App routes without a file extension get /index.html; other hosts go to the custom domain',
     });
     this.distribution = new Distribution(web, 'Distribution', {
       comment: 'Budget Helper',
+      ...(props.web && { domainNames: [props.web.domain], certificate: props.web.certificate }),
       defaultRootObject: 'index.html',
       priceClass: PriceClass.PRICE_CLASS_100,
       defaultBehavior: {
@@ -261,7 +268,11 @@ export class AppStack extends Stack {
 
     new CfnOutput(this, 'AppUrl', {
       description: 'APP_BASE_URL for .env.aws (then pnpm ssm:put)',
-      value: `https://${this.distribution.distributionDomainName}`,
+      value: `https://${props.web?.domain ?? this.distribution.distributionDomainName}`,
+    });
+    new CfnOutput(this, 'DistributionDomainName', {
+      description: 'Where the custom domain points: the target of its CNAME at Porkbun (DEPLOY "Custom domain")',
+      value: this.distribution.distributionDomainName,
     });
     new CfnOutput(this, 'SyncFunctionName', { value: this.syncFunction.functionName });
     new CfnOutput(this, 'ApiFunctionName', { value: this.apiFunction.functionName });
