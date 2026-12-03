@@ -172,6 +172,16 @@ describe('config', () => {
       expect(PRIVATE_KEYS).toContain('ALARM_EMAIL');
       expect(statusOf({ ...validEnv(), ALARM_EMAIL: 'not-an-address' }, 'ALARM_EMAIL')?.status).toBe('invalid');
     });
+
+    it('takes WEB_DOMAIN as a bare lowercase hostname (private) and GITHUB_REPO as owner/repo', () => {
+      expect(PRIVATE_KEYS).toContain('WEB_DOMAIN');
+      expect(statusOf({ ...validEnv(), WEB_DOMAIN: 'budget.example.com' }, 'WEB_DOMAIN')?.status).toBe('set');
+      for (const bad of ['https://budget.example.com', 'budget.example.com/', 'Budget.Example.com', 'localhost']) {
+        expect(statusOf({ ...validEnv(), WEB_DOMAIN: bad }, 'WEB_DOMAIN')?.status).toBe('invalid');
+      }
+      expect(statusOf({ ...validEnv(), GITHUB_REPO: 'someone/budget-helper' }, 'GITHUB_REPO')?.status).toBe('set');
+      expect(statusOf({ ...validEnv(), GITHUB_REPO: 'budget-helper' }, 'GITHUB_REPO')?.status).toBe('invalid');
+    });
   });
 
   it('refuses the former SUGGESTER=bedrock, and reports leftover BEDROCK_* lines as unknown (ADR-0027)', () => {

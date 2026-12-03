@@ -42,8 +42,19 @@ export const NAME_PREFIX = 'name:';
 
 const isPlaceholder = (term: string) => {
   const t = term.trim().toLowerCase();
-  return PLACEHOLDERS.has(t) || t.endsWith('@example.com');
+  return PLACEHOLDERS.has(t) || t.endsWith('@example.com') || t === 'example.com' || t.endsWith('.example.com');
 };
+
+/**
+ * `WEB_DOMAIN` as rule terms: the hostname itself and, when it is a subdomain, the domain under it
+ * (`budget.mydomain.com` → also `mydomain.com`), never a bare public suffix (`com`).
+ */
+export function domainTerms(value: string | undefined): string[] {
+  const host = (value ?? '').trim(); // literal rules ignore case
+  if (!host) return [];
+  const labels = host.split('.');
+  return labels.length > 2 ? [host, labels.slice(1).join('.')] : [host];
+}
 
 const splitList = (value: string | undefined) =>
   (value ?? '')
@@ -141,6 +152,14 @@ export function termGroupsFromEnv(env: Readonly<Record<string, string | undefine
       terms: [...splitList(env.SELF_EMAILS), env.GMAIL_ACCOUNT ?? '', env.ALARM_EMAIL ?? ''],
     },
     { id: 'private-spreadsheet-id', description: 'Budget spreadsheet ID', kind: 'literal', terms: spreadsheetIds },
+    {
+      // The whole hostname (`budget.<domain>`) and the registered domain under it, so neither the app's address nor a
+      // bare mention of the domain reaches git (use budget.example.com).
+      id: 'private-domain',
+      description: 'WEB_DOMAIN (use budget.example.com)',
+      kind: 'literal',
+      terms: domainTerms(env.WEB_DOMAIN),
+    },
     {
       id: 'private-secret',
       description: 'Credential from .env',

@@ -84,6 +84,8 @@ export const AWS_PLACEMENT: Readonly<Record<ConfigKey, Placement>> = {
   ANTHROPIC_MODEL_ID: sync,
   SYNC_FUNCTION_NAME: lambda,
   ALARM_EMAIL: local, // read by infra/ at synth time
+  WEB_DOMAIN: local, // read by infra/ at synth time; the Lambdas get APP_BASE_URL
+  GITHUB_REPO: local, // read by infra/ at synth time (the Deploy stack's OIDC trust)
   LIVE_TESTS: local,
 };
 

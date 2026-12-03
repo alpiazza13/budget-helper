@@ -84,6 +84,19 @@ describe('planParameters', () => {
     expect(plan.problems.join('\n')).toMatch(/APP_BASE_URL must be the https address/);
   });
 
+  it('requires APP_BASE_URL to be https://<WEB_DOMAIN> once WEB_DOMAIN is set, and never stores WEB_DOMAIN', () => {
+    const domain = 'budget.example.com';
+    const mismatch = planParameters({ ...awsEnv(), WEB_DOMAIN: domain }, readKey);
+    expect(mismatch.ok || mismatch.problems.join('\n')).toMatch(/APP_BASE_URL must be https:\/\/<WEB_DOMAIN>/);
+    const trailing = planParameters({ ...awsEnv(), WEB_DOMAIN: domain, APP_BASE_URL: `https://${domain}/` }, readKey);
+    expect(trailing.ok).toBe(false);
+    const ok = planParameters({ ...awsEnv(), WEB_DOMAIN: domain, APP_BASE_URL: `https://${domain}` }, readKey);
+    if (!ok.ok) throw new Error(ok.problems.join('; '));
+    expect(ok.parameters.some((x) => x.key === 'WEB_DOMAIN' || x.key === 'GITHUB_REPO')).toBe(false);
+    // Without WEB_DOMAIN, the CloudFront address (any https origin) is still accepted.
+    expect(planParameters(awsEnv(), readKey).ok).toBe(true);
+  });
+
   it("validates each Lambda's view: the sync Lambda needs the AI key with SUGGESTER=anthropic", () => {
     const env = awsEnv();
     delete env.ANTHROPIC_API_KEY;

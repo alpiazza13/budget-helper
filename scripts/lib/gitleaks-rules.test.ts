@@ -7,6 +7,7 @@ import {
   KEYS_REQUIRING_RULES,
   buildPrivateGitleaksConfig,
   cleanGroup,
+  domainTerms,
   escapeRegex,
   termGroupsFromEnv,
   termGroupsFromList,
@@ -75,6 +76,14 @@ describe('termGroupsFromEnv', () => {
     const expected = key === 'CARD_ROUTES' ? L4 : value;
     const terms = termGroupsFromEnv({ [key]: value }).flatMap((g) => cleanGroup(g).terms);
     expect(terms).toContain(expected);
+  });
+
+  it('blocks the app domain and the domain under it, never a bare suffix or the placeholder', () => {
+    expect(domainTerms('budget.synthdomain.test')).toEqual(['budget.synthdomain.test', 'synthdomain.test']);
+    expect(domainTerms(' synthdomain.test ')).toEqual(['synthdomain.test']);
+    expect(domainTerms(undefined)).toEqual([]);
+    const terms = termsById(termGroupsFromEnv({ WEB_DOMAIN: 'budget.example.com' }));
+    expect(terms['private-domain']).toEqual([]);
   });
 
   it('rejects invalid CARD_ROUTES without echoing it', () => {
