@@ -82,7 +82,7 @@ pnpm hooks:install          # lefthook pre-commit + commit-msg
 In GitHub: add a repo secret `PRIVATE_TERMS` so CI can run the same private scan. One term per line:
 - `name: <full name>` for the partner and the owner (each name in it is also matched on its own as a whole word, case-insensitive and accent-aware). This already covers a `PARTNER_REVIEW_LABEL` like `Ask <her name>` and a `PARTNER_TAB_LABEL` like `<her name> spending`; if a label uses a nickname or spelling not listed here, add it as its own `name:` line;
 - each card last-4 (4 digits);
-- everything else as an exact value (case-insensitive): the partner tab title, each private email, each spreadsheet ID, and optionally the credentials (refresh token, client secrets, JWT secret, Anthropic API key).
+- everything else as an exact value (case-insensitive): the partner tab title, each private email, each spreadsheet ID, the app's domain from Stage 9b (two lines: the hostname `budget.<your-domain>` and the domain `<your-domain>` itself; the local rule from `WEB_DOMAIN` makes both, but CI only has this list), and optionally the credentials (refresh token, client secrets, JWT secret, Anthropic API key).
 
 Lines starting with `#` are ignored. CI **fails** on pushes and same-repo PRs if the secret is missing or empty; fork and Dependabot PRs (which can't read secrets) scan with the default rules and a warning.
 
@@ -93,3 +93,8 @@ pnpm rules:set ./my-rules.md     # my-rules.md is gitignored; rules live in the 
 pnpm rules:show                  # the active version (--text prints it)
 ```
 `my-rules.md` is plain English for the AI: how you write descriptions, which category to use when, and period rules (e.g. groceries → the store name; subway → the week as `11/17-11/23`). The AI already sees your categories and recent rows, so write the rules those don't show. Refer to the partner as "partner". The text is sent with every AI request.
+
+## 7. Domain and deploy pipeline (Stage 9b)
+Once the app runs on AWS (DEPLOY "First deploy"):
+1. **Domain**: buy one at Porkbun (any name; keep Porkbun's free WHOIS privacy on and its DNS). The app lives at `budget.<your-domain>`. Setting it up is DEPLOY "Custom domain".
+2. **GitHub Actions**: the repository's secrets `AWS_DEPLOY_ROLE_ARN`, `ALARM_EMAIL` and `WEB_DOMAIN` (repository secrets: on GitHub Free a private repository has no environments) and the AWS role they point to: DEPLOY "Pipeline". After that, every release is DEPLOY "Releasing".

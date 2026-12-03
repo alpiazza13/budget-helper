@@ -77,15 +77,18 @@ budget-helper/
 │  │                       #   blob (fs/s3), claude suggester, fake suggester, clock, config,
 │  │                       #   wiring/ (SyncService from config, Sync-now triggers; shared by scripts and api)
 │  └─ api-client/          # generated OpenAPI spec + types (src/generated/, committed; pnpm gen:openapi)
-├─ infra/                  # AWS CDK (TypeScript): BudgetHelper-Data (tables, raw-email bucket) and
-│                          #   BudgetHelper-App (Worker, Api, Web, Ops); Lambdas bundled with esbuild
-│                          #   from apps/api/src/lambda/*.ts (pnpm cdk …; DEPLOY, ADR-0029)
+├─ infra/                  # AWS CDK (TypeScript): BudgetHelper-Data (tables, raw-email bucket),
+│                          #   BudgetHelper-App (Worker, Api, Web, Ops), and from Stage 9b BudgetHelper-Cert
+│                          #   (the domain's certificate) and BudgetHelper-Deploy (GitHub OIDC + deploy role,
+│                          #   laptop only); Lambdas bundled with esbuild from apps/api/src/lambda/*.ts
+│                          #   (pnpm cdk …; DEPLOY, ADR-0029, ADR-0030)
 ├─ scripts/                # gmail-authorize, users, create-local-tables, migrations,
 │                          #   fixtures-capture, fixtures-scrub, gen-private-gitleaks, eval
 │  ├─ lib/                 #   shared helpers: env file, Google OAuth + read-only Gmail (fetch), scrubber
 │  └─ hooks/               #   gitleaks.sh (shared by the lefthook pre-commit and commit-msg hooks)
 ├─ docs/
-├─ .github/workflows/      # ci.yml: typecheck, lint, test, build, gitleaks (default + private rules)
+├─ .github/workflows/      # ci.yml: typecheck, lint, test, build, gitleaks (default + private rules);
+│                          #   deploy.yml: manual diff/deploy from main via GitHub OIDC (Stage 9b, ADR-0030)
 ├─ docker-compose.yml      # dynamodb-local (+ optional dynamodb-admin)
 ├─ eslint.config.js        # flat config; eslint.boundaries.js enforces the dependency rule
 ├─ lefthook.yml            # git hooks (pnpm hooks:install)
@@ -368,7 +371,7 @@ On the 404 fallback, `messages.list` excludes Trash and the search excludes `lab
 
 ## 8. Configuration
 
-All config is read once by `packages/adapters/src/config.ts`, validated with zod, and fails fast with a clear message. Locally it comes from `.env` (or another file with `--env`: `.env.prod-local` for the real sheet, `.env.aws` for the AWS tables from the laptop). On AWS, each Lambda's environment holds only what CDK derives (tables, bucket, function name, `SSM_PREFIX`), and the rest is read once per cold start from SSM SecureStrings under `/budget-helper/prod/<shared|api|sync>/`, the API Lambda reading `shared` + `api` and the sync Lambda `shared` + `sync` (`loadLambdaEnv`, `AWS_PLACEMENT` in `packages/adapters/src/aws-env.ts`; `pnpm ssm:put` writes them; [DEPLOY](DEPLOY.md), ADR-0029). See [.env.example](../.env.example) for the full list.
+All config is read once by `packages/adapters/src/config.ts`, validated with zod, and fails fast with a clear message. Locally it comes from `.env` (or another file with `--env`: `.env.prod-local` for the real sheet, `.env.aws` for the AWS tables from the laptop). On AWS, each Lambda's environment holds only what CDK derives (tables, bucket, function name, `SSM_PREFIX`), and the rest is read once per cold start from SSM SecureStrings under `/budget-helper/prod/<shared|api|sync>/`, the API Lambda reading `shared` + `api` and the sync Lambda `shared` + `sync` (`loadLambdaEnv`, `AWS_PLACEMENT` in `packages/adapters/src/aws-env.ts`; `pnpm ssm:put` writes them; [DEPLOY](DEPLOY.md), ADR-0029). Three keys are read only by the CDK app from `.env.aws`, never by a Lambda: `ALARM_EMAIL`, `WEB_DOMAIN` (the custom domain; `APP_BASE_URL` must then be `https://<WEB_DOMAIN>`) and `GITHUB_REPO` (the Deploy stack's trust); in GitHub Actions the first two come from repository secrets (ADR-0030). See [.env.example](../.env.example) for the full list.
 
 ## 9. Observability
 
