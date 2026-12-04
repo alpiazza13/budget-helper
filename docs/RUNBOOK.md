@@ -87,6 +87,22 @@ aws service-quotas get-service-quota --service-code lambda --quota-code L-B99A93
 ```
 With 10, a flood of API requests can use all of it and delay a scheduled sync (it is throttled, not lost: the next run catches up). Nothing to do unless that happens often; a support case can then ask for a higher limit.
 
+### Looking at the data
+This is the real data. The console can change and delete it with a couple of clicks, and nothing undoes that: look, don't edit. For regular browsing, a second permission set with the predefined `ReadOnlyAccess` (same steps as SETUP §1, then `aws configure sso` for a separate profile) is safer than `AdministratorAccess`.
+
+**In the browser.** Open the AWS access portal (the portal URL from `aws configure sso`; `grep sso_start_url ~/.aws/config` shows it), sign in, expand the account and click **Management console** next to the permission set. Set the region (top right) to **us-east-1**: every other region looks empty.
+- **DynamoDB** → **Tables**: the seven `bh-prod-*` tables (ARCHITECTURE §4 says what each holds). Click one → **Explore table items**: **Scan** to browse, **Query** with a key value to find one item (e.g. `SourceEmails` by `messageId`, `Suggestions` by `id`). The sync cursor is `bh-prod-Meta`, `pk = sync#gmail`.
+- **S3** → **Buckets** → the raw-email bucket (the `BlobBucketName` output: `aws cloudformation describe-stacks --stack-name BudgetHelper-Data --query "Stacks[0].Outputs" --profile budget-helper`). Each email has up to three objects: its HTML body, its plain-text body and its headers (JSON); the item in `SourceEmails` names them (`blobKeyHtml`, `blobKeyText`, `blobKeyHeaders`). Attachments and the raw message aren't stored. **Open** shows one in the browser. These are full email bodies: never save one inside the repository (only `fixtures-raw/`, which is ignored, takes raw mail).
+
+**From the terminal** (read-only):
+```
+aws dynamodb scan --table-name bh-prod-<Table> --max-items 5 --profile budget-helper
+aws dynamodb get-item --table-name bh-prod-Meta --key '{"pk":{"S":"sync#gmail"}}' --profile budget-helper
+aws s3 ls s3://<BlobBucketName>/ --recursive --profile budget-helper | head
+```
+
+**NoSQL Workbench** (AWS's free desktop app) has a friendlier table viewer and connects both to AWS (the `budget-helper` profile) and to DynamoDB Local (`localhost:8000`). The `bh-dev-*` tables exist only in DynamoDB Local, never on AWS.
+
 ### Deploy pipeline and domain (Stage 9b)
 Releases are a manual run of Actions → Deploy (DEPLOY "Releasing", [ADR-0030](adr/0030-deploy-pipeline.md)). The run's log says which step failed; it prints migration ids, stack names and CloudFormation events, with the domain and the alarm address masked (`***`).
 
