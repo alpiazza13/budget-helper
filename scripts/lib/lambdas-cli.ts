@@ -3,10 +3,9 @@
  *
  * Stopping sets each Lambda's reserved concurrency to 0, so AWS starts no new run of it (the schedule's and "Sync now"'s
  * invokes are dropped, or held in AWS's async queue, up to the max event age, and run after `start`); starting removes
- * the setting. A run already going when you stop it carries on to
- * its end, so `stop` then waits: a fixed grace for an API request in flight (approve writes data inside the request,
- * up to 29 s) and a sync still starting up before it takes its lease, then until the sync lease (`lock#sync`) is free,
- * before saying it's safe to migrate (review).
+ * the setting. A run already going when you stop it carries on to its end, so `stop` then waits: a fixed grace for an
+ * API request in flight (approve writes data inside the request, up to 29 s) and a sync still starting up before it
+ * takes its lease, then until the sync lease (`lock#sync`) is free, before saying it's safe to migrate (review).
  */
 
 export const LAMBDA_OUTPUTS = { sync: 'SyncFunctionName', api: 'ApiFunctionName' } as const;

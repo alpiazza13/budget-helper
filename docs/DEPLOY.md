@@ -8,7 +8,7 @@ Stage 9a: a manual `cdk deploy` from the owner's machine ("First deploy"). Stage
   - `BudgetHelper-App`: Worker (sync Lambda + a 15-minute EventBridge schedule), Api (API Lambda + HTTP API), Web (S3 + CloudFront; `/api/*` goes to the HTTP API; with `WEB_DOMAIN`, the custom domain, and every other host redirected to it), Ops (30-day logs, alarms emailed through SNS).
   - `BudgetHelper-Cert` (Stage 9b, only with `WEB_DOMAIN`): the domain's ACM certificate, DNS-validated at Porkbun.
   - `BudgetHelper-Deploy` (Stage 9b, only with `GITHUB_REPO`, deployed from the laptop only): GitHub's OIDC provider and the role the pipeline uses.
-- **No VPC**, no reserved concurrency (the account's Lambda limit of 10 allows none; `lock#sync` keeps sync runs apart), no retries of the sync Lambda.
+- **No VPC**, no reserved concurrency (the account's Lambda limit of 10 allows none; `lock#sync` keeps sync runs apart) except 0, which `pnpm lambdas:stop` sets to stop them ("Releasing"), no retries of the sync Lambda.
 - The AWS Budget ($5, SETUP §4) is made by hand, not by CDK.
 
 ## Config: `.env.aws` → SSM
@@ -123,4 +123,4 @@ GitHub Actions deploys with short-lived AWS credentials from GitHub's OIDC (no A
 - Data: DynamoDB point-in-time recovery is **off** (it costs money); enable it if the data ever matters beyond the sheet (the sheet is the system of record for budget rows).
 
 ## Tearing down
-`pnpm cdk destroy --all --profile budget-helper` removes the App, Cert and Deploy stacks (the last only with `GITHUB_REPO` set; delete the repository secrets too) and the Data stack's definition, but **keeps** the tables and the raw-email bucket (retained on purpose). Remove the two CNAMEs at Porkbun. To delete them too: turn off each table's deletion protection and delete it in the DynamoDB console, and empty and delete the bucket in S3. Delete the SSM parameters under `/budget-helper/prod/` separately (`aws ssm delete-parameters`), and `CDKToolkit` if nothing else uses CDK in the account.
+`pnpm cdk destroy --all --profile budget-helper` removes the App, Cert and Deploy stacks (the last only with `GITHUB_REPO` set; delete the repository secrets too) and the Data stack's definition, but **keeps** the tables and the raw-email bucket (retained on purpose). To delete the tables and the bucket too: turn off each table's deletion protection and delete it in the DynamoDB console, and empty and delete the bucket in S3. Delete the SSM parameters under `/budget-helper/prod/` separately (`aws ssm delete-parameters`), and `CDKToolkit` if nothing else uses CDK in the account. With a custom domain, remove its two CNAMEs at Porkbun (the certificate's validation record and `budget`).
