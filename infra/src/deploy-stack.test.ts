@@ -97,4 +97,37 @@ describe('Deploy stack', () => {
         }),
     ).toThrow(/owner\/repo/);
   });
+
+  it("trusts GitHub's immutable subject verbatim when GITHUB_REPO carries the ids", () => {
+    const immutable = 'someone@111/budget-helper@222';
+    const stack = new DeployStack(new App(), 'Immutable', {
+      env: { account: ACCOUNT, region: 'us-east-1' },
+      githubRepo: immutable,
+      metaTableName: 'bh-prod-Meta',
+    });
+    Template.fromStack(stack).hasResourceProperties('AWS::IAM::Role', {
+      AssumeRolePolicyDocument: {
+        Statement: [
+          Match.objectLike({
+            Condition: {
+              StringEquals: {
+                'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
+                'token.actions.githubusercontent.com:sub': `repo:${immutable}:ref:${DEPLOY_REF}`,
+              },
+            },
+          }),
+        ],
+      },
+    });
+    for (const bad of ['someone@111/budget-helper', 'someone/budget-helper@222']) {
+      expect(
+        () =>
+          new DeployStack(new App(), `Bad${String(bad.length)}`, {
+            env: { account: ACCOUNT, region: 'us-east-1' },
+            githubRepo: bad,
+            metaTableName: 'bh-prod-Meta',
+          }),
+      ).toThrow(/owner@<id>\/repo@<id>/);
+    }
+  });
 });

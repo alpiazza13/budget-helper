@@ -32,6 +32,12 @@ const csv = <T extends z.ZodType<string, string>>(item: T) =>
 
 const email = z.email();
 
+/**
+ * `GITHUB_REPO` as GitHub's OIDC subject names the repository: `owner/repo`, or with GitHub's immutable subject
+ * `owner@<owner id>/repo@<repo id>` (both ids or neither). Shared with `infra/`'s Deploy stack.
+ */
+export const GITHUB_REPO_PATTERN = /^(?:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+|[A-Za-z0-9-]+@[0-9]+\/[A-Za-z0-9._-]+@[0-9]+)$/;
+
 // Card-routed purchases only ever land on the spending-style tabs.
 const CardRouteTab = SpendingTabKey;
 const CardRouteKey = z.string().regex(/^[a-z][a-z0-9-]*:(\d{4}|\*)$/, 'keys must be issuer:last4 or issuer:*');
@@ -201,13 +207,15 @@ const fields = {
     )
     .optional(),
   /**
-   * `owner/repo` of the GitHub repository whose `main` branch may deploy (the `BudgetHelper-Deploy` stack's OIDC trust,
-   * ADR-0030). Read only by `infra/` from `.env.aws`; in GitHub Actions it comes from `github.repository`.
+   * The GitHub repository whose `main` branch may deploy, exactly as its OIDC token's subject names it (the
+   * `BudgetHelper-Deploy` stack's trust, ADR-0030): `owner/repo`, or `owner@<id>/repo@<id>` when the repository uses
+   * GitHub's immutable subject (`gh api repos/<owner>/<repo>/actions/oidc/customization/sub` shows `sub_claim_prefix`;
+   * DEPLOY "Pipeline"). Read only by `infra/` from `.env.aws`.
    */
   GITHUB_REPO: z
     .string()
     .trim()
-    .regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, 'must be owner/repo')
+    .regex(GITHUB_REPO_PATTERN, 'must be owner/repo, or owner@<id>/repo@<id> (DEPLOY "Pipeline")')
     .optional(),
 
   // Testing

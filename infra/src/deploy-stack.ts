@@ -7,7 +7,8 @@
  *
  * - GitHub's OIDC provider (`token.actions.githubusercontent.com`, audience `sts.amazonaws.com`).
  * - One role, trusted only for workflows running on `refs/heads/main` of `GITHUB_REPO` (owner decision D1b: GitHub Free,
- *   so no environments), and only `deploy.yml` may ask for a token (test). It may:
+ *   so no environments), and only `deploy.yml` may ask for a token (test). The subject must match the token exactly,
+ *   so a repository on GitHub's immutable subject needs `GITHUB_REPO` with its ids (`owner@<id>/repo@<id>`). It may:
  *   - assume CDK's deploy and file-publishing roles, which do the actual work. The deploy role hands templates to
  *     CloudFormation, whose execution role is CDK's default AdministratorAccess: an accepted risk, limited by the trust
  *     above and by deploys being started by hand (ADR-0030). Not the lookup role: it has AWS's ReadOnlyAccess, so it
@@ -15,6 +16,7 @@
  *   - read whether a data migration is recorded (`migration#<id>` keys of the Meta table, key attribute only), for the
  *     deploy job's guard (`pnpm deploy:check-migrations`). Nothing else in the tables directly.
  */
+import { GITHUB_REPO_PATTERN } from '@budget-helper/adapters';
 import { CfnOutput, Duration, Stack, type StackProps } from 'aws-cdk-lib';
 import { Effect, OidcProviderNative, PolicyStatement, Role, WebIdentityPrincipal } from 'aws-cdk-lib/aws-iam';
 import type { Construct } from 'constructs';
@@ -34,7 +36,10 @@ export const DEPLOY_ROLE_NAME = 'budget-helper-github-deploy';
 export const DEPLOY_REF = 'refs/heads/main';
 
 export interface DeployStackProps extends StackProps {
-  /** `owner/repo` (`GITHUB_REPO` from `.env.aws`). */
+  /**
+   * `GITHUB_REPO` from `.env.aws`, as the token's subject names the repository: `owner/repo`, or
+   * `owner@<id>/repo@<id>` with GitHub's immutable subject (the token's `sub` must match exactly).
+   */
   githubRepo: string;
   /** The Meta table's name (`bh-prod-Meta`), for the migration guard. */
   metaTableName: string;
@@ -45,7 +50,9 @@ export class DeployStack extends Stack {
 
   constructor(scope: Construct, id: string, props: DeployStackProps) {
     super(scope, id, props);
-    if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(props.githubRepo)) throw new Error('githubRepo must be owner/repo');
+    if (!GITHUB_REPO_PATTERN.test(props.githubRepo)) {
+      throw new Error('githubRepo must be owner/repo or owner@<id>/repo@<id>');
+    }
 
     const provider = new OidcProviderNative(this, 'GitHubOidc', {
       url: GITHUB_OIDC_URL,
