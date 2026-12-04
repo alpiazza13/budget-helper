@@ -173,7 +173,7 @@ describe('config', () => {
       expect(statusOf({ ...validEnv(), ALARM_EMAIL: 'not-an-address' }, 'ALARM_EMAIL')?.status).toBe('invalid');
     });
 
-    it('takes WEB_DOMAIN as a bare lowercase hostname (private) and GITHUB_REPO as owner/repo', () => {
+    it('takes WEB_DOMAIN as a bare lowercase hostname (private) and GITHUB_REPO as owner/repo or owner@id/repo@id', () => {
       expect(PRIVATE_KEYS).toContain('WEB_DOMAIN');
       expect(statusOf({ ...validEnv(), WEB_DOMAIN: 'budget.example.com' }, 'WEB_DOMAIN')?.status).toBe('set');
       for (const bad of ['https://budget.example.com', 'budget.example.com/', 'Budget.Example.com', 'localhost']) {
