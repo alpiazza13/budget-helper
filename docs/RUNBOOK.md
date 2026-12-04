@@ -92,7 +92,7 @@ This is the real data. With `AdministratorAccess` the console can change and del
 1. IAM Identity Center → **Permission sets → Create** → predefined `ReadOnlyAccess`, then **AWS accounts** → your account → **Assign users or groups** → your user with it (as SETUP §4 steps 1.3–1.4).
 2. `aws configure sso --profile budget-helper-readonly` (as SETUP §4 step 2, choosing `ReadOnlyAccess`); `aws sso login --profile budget-helper-readonly` renews it.
 
-The commands below use that profile. `ReadOnlyAccess` can read the tables and the bucket's objects; it can't write anything.
+The commands below use that profile. `ReadOnlyAccess` can read the tables and the bucket's objects; it can't write anything. For the Lambdas' logs, see the start of "AWS (Stage 9a)" above (CloudWatch log groups, `aws logs tail`); for alarms, "Alarms".
 
 **In the browser.** Open the AWS access portal (`grep sso_start_url ~/.aws/config` shows its URL), sign in, expand the account and click `ReadOnlyAccess` (or its **Management console** link). Set the region (top right) to **us-east-1**: DynamoDB shows nothing in other regions (S3's bucket list is the same in every region).
 - **DynamoDB** → **Tables**: the seven `bh-prod-*` tables (ARCHITECTURE §4 says what each holds). Click one → **Explore table items**: **Scan** to browse, **Query** with a key value to find one item (e.g. `SourceEmails` by `messageId`, `Suggestions` by `id`). The sync cursor is `bh-prod-Meta`, `pk = sync#gmail`.
