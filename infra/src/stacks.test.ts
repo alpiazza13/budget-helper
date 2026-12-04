@@ -17,8 +17,9 @@ import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { API_THROTTLE, AppStack, SYNC_TABLES } from './app-stack.js';
+import { CertStack } from './cert-stack.js';
 import { BLOB_CHECK_PREFIX, DataStack } from './data-stack.js';
-import { SSM_PREFIX, TABLE_PREFIX } from './settings.js';
+import { PIPELINE_STACKS, SSM_PREFIX, STACK_NAMES, TABLE_PREFIX } from './settings.js';
 
 const ALARM_EMAIL = 'alarms@example.com';
 let webDist: string;
@@ -322,5 +323,87 @@ describe('App stack', () => {
       );
       for (const v of vars) expect(allowed.has(v), `${lambda}: ${v}`).toBe(true);
     }
+  });
+
+  it('has no custom domain or certificate without WEB_DOMAIN, and AppUrl is the CloudFront address', () => {
+    const dist = Object.values(app.findResources('AWS::CloudFront::Distribution'))[0] as {
+      Properties: { DistributionConfig: Record<string, unknown> };
+    };
+    expect(dist.Properties.DistributionConfig.Aliases).toBeUndefined();
+    expect(dist.Properties.DistributionConfig.ViewerCertificate).toBeUndefined();
+    const fn = Object.values(app.findResources('AWS::CloudFront::Function'))[0] as {
+      Properties: { FunctionCode: string };
+    };
+    expect(fn.Properties.FunctionCode).not.toContain('statusCode: 301');
+    expect(JSON.stringify(app.findOutputs('AppUrl'))).toContain('DomainName');
+  });
+});
+
+describe('with a custom domain (Stage 9b)', () => {
+  const DOMAIN = 'budget.example.com';
+  let cert: Template;
+  let site: Template;
+
+  beforeAll(() => {
+    const cdkApp = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
+    const env = { account: '111111111111', region: 'us-east-1' };
+    const dataStack = new DataStack(cdkApp, 'Data', { env, tablePrefix: TABLE_PREFIX });
+    const certStack = new CertStack(cdkApp, 'Cert', { env, domain: DOMAIN });
+    const appStack = new AppStack(cdkApp, 'App', {
+      env,
+      tablePrefix: TABLE_PREFIX,
+      ssmPrefix: SSM_PREFIX,
+      tables: dataStack.tables,
+      blobBucket: dataStack.blobBucket,
+      alarmEmail: ALARM_EMAIL,
+      webDist,
+      web: { domain: DOMAIN, certificate: certStack.certificate },
+    });
+    cert = Template.fromStack(certStack);
+    site = Template.fromStack(appStack);
+  });
+
+  it('requests a DNS-validated certificate for exactly the domain, with no Route 53 zone', () => {
+    cert.resourceCountIs('AWS::CertificateManager::Certificate', 1);
+    cert.hasResourceProperties('AWS::CertificateManager::Certificate', {
+      DomainName: DOMAIN,
+      ValidationMethod: 'DNS',
+      SubjectAlternativeNames: Match.absent(),
+      DomainValidationOptions: Match.absent(), // no hosted zone: the CNAME is added at Porkbun by hand
+    });
+    cert.resourceCountIs('AWS::Route53::HostedZone', 0);
+  });
+
+  it('serves the domain over SNI with the certificate, and redirects other hosts to it', () => {
+    site.hasResourceProperties('AWS::CloudFront::Distribution', {
+      DistributionConfig: Match.objectLike({
+        Aliases: [DOMAIN],
+        ViewerCertificate: Match.objectLike({
+          AcmCertificateArn: Match.anyValue(),
+          SslSupportMethod: 'sni-only',
+          MinimumProtocolVersion: 'TLSv1.2_2021',
+        }),
+      }),
+    });
+    site.hasResourceProperties('AWS::CloudFront::Function', {
+      FunctionCode: Match.stringLikeRegexp(`host !== '${DOMAIN.replaceAll('.', '\\.')}'`),
+    });
+    site.hasOutput('AppUrl', { Value: `https://${DOMAIN}` });
+    site.hasOutput('DistributionDomainName', { Value: Match.anyValue() });
+  });
+
+  it('puts the domain only in the alias, the redirect and the AppUrl output, never in an ID or path', () => {
+    for (const t of [cert, site]) {
+      const resources = t.toJSON() as { Resources: Record<string, { Metadata?: Record<string, unknown> }> };
+      for (const [id, r] of Object.entries(resources.Resources)) {
+        expect(id.toLowerCase()).not.toContain('example');
+        expect(JSON.stringify(r.Metadata ?? {})).not.toContain(DOMAIN);
+      }
+    }
+  });
+
+  it('deploys the pipeline stacks in order, never the Deploy stack', () => {
+    expect(PIPELINE_STACKS).toEqual([STACK_NAMES.data, STACK_NAMES.cert, STACK_NAMES.app]);
+    expect(PIPELINE_STACKS).not.toContain(STACK_NAMES.deploy);
   });
 });

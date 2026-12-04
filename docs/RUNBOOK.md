@@ -86,3 +86,21 @@ The account's limit is 10 concurrent executions (a new account's; the AWS defaul
 aws service-quotas get-service-quota --service-code lambda --quota-code L-B99A9384 --query "Quota.Value" --profile budget-helper
 ```
 With 10, a flood of API requests can use all of it and delay a scheduled sync (it is throttled, not lost: the next run catches up). Nothing to do unless that happens often; a support case can then ask for a higher limit.
+
+### Deploy pipeline and domain (Stage 9b)
+Releases are a manual run of Actions → Deploy (DEPLOY "Releasing", [ADR-0030](adr/0030-deploy-pipeline.md)). The run's log says which step failed; it prints migration ids, stack names and CloudFormation events, with the domain and the alarm address masked (`***`).
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| "Deploys run only from main" | the run was started on another branch | Run it again with branch `main`. |
+| "Repository secret … is missing or empty" | a secret wasn't added, or was removed | DEPLOY "Pipeline" step 3. |
+| `configure-aws-credentials`: "Not authorized to perform sts:AssumeRoleWithWebIdentity" | the role's trust doesn't match this run: wrong `AWS_DEPLOY_ROLE_ARN`, a renamed repository (`GITHUB_REPO` is stale), or the Deploy stack isn't deployed | Check the secret against the `DeployRoleArn` output; fix `GITHUB_REPO` in `.env.aws` and `pnpm cdk deploy BudgetHelper-Deploy --profile budget-helper`. |
+| "Migration check failed: AccessDenied…" | the role can't read `migration#…` in `bh-prod-Meta` (table renamed, Deploy stack out of date) | Redeploy the Deploy stack from the laptop. Nothing was deployed. |
+| "MISSING 0003-…" / "Not deployed: migrations not yet applied on AWS" | the commit adds a data migration not yet run on AWS | DEPLOY "A deploy that bumps a schema version": `pnpm lambdas:stop`, `pnpm migrate --env .env.aws`, run the workflow again, `pnpm lambdas:start`. |
+| `cdk deploy` fails, stack `UPDATE_ROLLBACK_COMPLETE` | CloudFormation rejected a change and rolled the stack back; the app runs the previous version | Read the first `FAILED` event in the log (or CloudFormation → the stack → Events), fix in a PR, release again. |
+| a stack stuck `UPDATE_ROLLBACK_FAILED` | a rollback couldn't undo something (rare) | CloudFormation → the stack → *Continue update rollback* (skip only the resource named in the event), then deploy again. |
+| a run waits "Waiting for a pending job…" | another Deploy run is in progress (never cancelled, so CloudFormation isn't cut off) | Let it finish. |
+| `BudgetHelper-Cert` waits at `CREATE_IN_PROGRESS` for long | the validation CNAME isn't at Porkbun or is wrong (most often: the host kept `.<your-domain>`, so it became `….<your-domain>.<your-domain>`) | Compare with ACM's record (DEPLOY "Custom domain" step 3): `dig +short CNAME <the record name>` must print the value. ACM gives up after 72 hours, and the stack rolls back: fix the record and deploy again. |
+| the domain doesn't load; the old address loops or lands on an error | the `budget` CNAME is missing or points elsewhere | `dig +short budget.<your-domain>` must name the `DistributionDomainName`; fix it at Porkbun (DNS changes take minutes). |
+| sign-in on the domain ends on "sign-in expired" / Google says `redirect_uri_mismatch` | `APP_BASE_URL` still names the old address, or the Google client lacks the domain's redirect URI | DEPLOY "Custom domain" steps 6–7 (and restart the Lambdas). |
+| a renewed certificate's email from AWS ("action needed") | ACM can't renew because the validation CNAME was deleted | Add it back at Porkbun (ACM → the certificate → *Domains*). |

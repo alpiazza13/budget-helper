@@ -185,6 +185,31 @@ const fields = {
    */
   ALARM_EMAIL: email.optional(),
 
+  // AWS deploy (Stage 9b)
+  /**
+   * The app's own hostname, e.g. `budget.example.com` (no scheme, no path): CDK gives CloudFront this name and an ACM
+   * certificate for it (DNS at Porkbun). Unset: the app stays on its `…cloudfront.net` address. Read only by `infra/`
+   * from `.env.aws`; no Lambda reads it (they get `APP_BASE_URL`, which must then be `https://<WEB_DOMAIN>`).
+   * Private: the domain may carry the owner's name.
+   */
+  WEB_DOMAIN: z
+    .string()
+    .trim()
+    .regex(
+      /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/,
+      'must be a lowercase hostname like budget.example.com (no https://, no path)',
+    )
+    .optional(),
+  /**
+   * `owner/repo` of the GitHub repository whose `main` branch may deploy (the `BudgetHelper-Deploy` stack's OIDC trust,
+   * ADR-0030). Read only by `infra/` from `.env.aws`; in GitHub Actions it comes from `github.repository`.
+   */
+  GITHUB_REPO: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, 'must be owner/repo')
+    .optional(),
+
   // Testing
   LIVE_TESTS: z.enum(['0', '1']).transform((v) => v === '1'),
 } as const;
@@ -207,6 +232,7 @@ export const PRIVATE_KEYS = [
   'TAB_PARTNER_SPENDING_TITLE',
   'CARD_ROUTES',
   'ALARM_EMAIL',
+  'WEB_DOMAIN',
 ] as const satisfies readonly ConfigKey[];
 
 /** Credentials. Also turned into gitleaks rules: generic secret rules don't catch bare tokens or base64 keys. */

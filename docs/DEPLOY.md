@@ -1,12 +1,14 @@
 # Deploying to AWS
 
-Stage 9a: a manual `cdk deploy` from the owner's machine. Stage 9b adds the GitHub Actions pipeline and the custom domain. The why is in [ADR-0029](adr/0029-aws-shape.md).
+Stage 9a: a manual `cdk deploy` from the owner's machine ("First deploy"). Stage 9b: the custom domain, and releases through a GitHub Actions run the owner starts ("Pipeline", "Releasing"). The why is in [ADR-0029](adr/0029-aws-shape.md) and [ADR-0030](adr/0030-deploy-pipeline.md).
 
 ## Shape
 - CDK app in `infra/` (`pnpm cdk <command>`), region `us-east-1`, one environment (`prod`):
   - `BudgetHelper-Data`: the seven DynamoDB tables (`bh-prod-*`, from the same definitions as the local ones) and the raw-email bucket. Retained if the stack is deleted; the tables have deletion protection.
-  - `BudgetHelper-App`: Worker (sync Lambda + a 15-minute EventBridge schedule), Api (API Lambda + HTTP API), Web (S3 + CloudFront; `/api/*` goes to the HTTP API), Ops (30-day logs, alarms emailed through SNS).
-- **No VPC**, no reserved concurrency (the account's Lambda limit of 10 allows none; `lock#sync` keeps sync runs apart), no retries of the sync Lambda.
+  - `BudgetHelper-App`: Worker (sync Lambda + a 15-minute EventBridge schedule), Api (API Lambda + HTTP API), Web (S3 + CloudFront; `/api/*` goes to the HTTP API; with `WEB_DOMAIN`, the custom domain, and every other host redirected to it), Ops (30-day logs, alarms emailed through SNS).
+  - `BudgetHelper-Cert` (Stage 9b, only with `WEB_DOMAIN`): the domain's ACM certificate, DNS-validated at Porkbun.
+  - `BudgetHelper-Deploy` (Stage 9b, only with `GITHUB_REPO`, deployed from the laptop only): GitHub's OIDC provider and the role the pipeline uses.
+- **No VPC**, no reserved concurrency (the account's Lambda limit of 10 allows none; `lock#sync` keeps sync runs apart) except 0, which `pnpm lambdas:stop` sets to stop them ("Releasing"), no retries of the sync Lambda.
 - The AWS Budget ($5, SETUP §4) is made by hand, not by CDK.
 
 ## Config: `.env.aws` → SSM
@@ -18,7 +20,9 @@ Stage 9a: a manual `cdk deploy` from the owner's machine. Stage 9b adds the GitH
 | `TABLE_PREFIX` | `bh-prod-` (the CDK app and `ssm:put` refuse anything else) |
 | `BLOB_STORE` / `BLOB_S3_BUCKET` | `s3` / the `BlobBucketName` output of the first deploy |
 | `AWS_PROFILE` / `AWS_REGION` | `budget-helper` / `us-east-1` |
-| `APP_BASE_URL` | the `AppUrl` output of the first deploy (`https://…cloudfront.net`; Stage 9b: the custom domain) |
+| `APP_BASE_URL` | the `AppUrl` output of the first deploy (`https://…cloudfront.net`); with a custom domain, exactly `https://<WEB_DOMAIN>` (`ssm:put` refuses anything else) |
+| `WEB_DOMAIN` | Stage 9b: the app's hostname, e.g. `budget.example.com` (lowercase, no `https://`); private, with a gitleaks rule. Read only by the CDK app ("Custom domain") |
+| `GITHUB_REPO` | Stage 9b: `owner/repo` of this repository, whose `main` may deploy. Read only by the CDK app, for the Deploy stack ("Pipeline") |
 | `GMAIL_RESOLVE_ACTION` | `label` ([ADR-0028](adr/0028-keep-label-trash-opt-in.md)) |
 | `SUGGESTER` / `ANTHROPIC_MODEL_ID` | `anthropic` / `claude-haiku-5-5` (only the sync Lambda gets them; the API Lambda runs with `SUGGESTER=off`) |
 | `ANTHROPIC_API_KEY` | the `budget-helper-prod` key (SETUP §4b), not the local one |
@@ -77,32 +81,46 @@ Before you start: the AWS session is valid (`aws sso login --profile budget-help
 
 A run with a big backlog (over 500 new emails, e.g. a `--since` far back) stops with the flood breaker; finish it once from the laptop with `pnpm sync --allow-flood --env .env.aws`.
 
-## Every later deploy
-`pnpm build:web && pnpm cdk diff --profile budget-helper`, then `pnpm cdk deploy --all --profile budget-helper`. Changed config only: "Changing config" above, no deploy needed.
+## Releasing (every later deploy)
+After merging a PR: GitHub → **Actions → Deploy → Run workflow**, branch `main`:
+1. Mode **`diff`**. The run checks the migrations ("All N migration(s) are applied on AWS."), then prints `cdk diff` for `BudgetHelper-Data`, `-Cert` and `-App`. Read it: what you expect from the PR, and nothing touching IAM or the tables you didn't expect. (A line "Lookup role … was not assumed" is expected: the pipeline doesn't get CDK's read-everything lookup role, ADR-0030.)
+2. Mode **`deploy`**: the same checks, then `cdk deploy` of those three stacks (about 5–10 minutes; CloudFront is the slow part). A code change restarts the Lambdas, so new config is read too.
 
-**A deploy that bumps a `*_SCHEMA_VERSION`**: stop the writers, migrate, deploy, start them again ([ADR-0015](adr/0015-schema-versions-and-migrations.md)). Old code still running after the migration can write items in the old shape that the recorded migration won't revisit, and a write during the migration makes it stop (re-run it; RUNBOOK). Reserved concurrency 0 stops a function (allowed even with the account's limit of 10):
+Starting the run is the approval (the repository is private on GitHub Free: no required reviewers, ADR-0030). A run refuses anything but `main`; a second one waits for the first. From the laptop it still works the old way: `pnpm build:web && pnpm cdk diff --profile budget-helper`, then `pnpm cdk deploy --all --profile budget-helper` (with `GITHUB_REPO` set this includes the Deploy stack). Changed config only: "Changing config" above, no deploy needed.
+
+**A deploy that bumps a `*_SCHEMA_VERSION`**: stop the writers, migrate, deploy, start them again ([ADR-0015](adr/0015-schema-versions-and-migrations.md)). Old code still running after the migration can write items in the old shape that the recorded migration won't revisit, and a write during the migration makes it stop (re-run it; RUNBOOK). The pipeline's migration guard refuses to deploy until the migration is recorded, but it can't tell whether the Lambdas were stopped first:
 ```
-aws lambda put-function-concurrency --function-name <SyncFunctionName> --reserved-concurrent-executions 0 --profile budget-helper
-aws lambda put-function-concurrency --function-name <ApiFunctionName> --reserved-concurrent-executions 0 --profile budget-helper
+pnpm lambdas:stop                 # sync stopped, api stopped; waits 45 s, then for a run in progress; "safe to migrate"
 pnpm migrate --env .env.aws
-pnpm build:web && pnpm cdk deploy --all --profile budget-helper
-aws lambda delete-function-concurrency --function-name <SyncFunctionName> --profile budget-helper
-aws lambda delete-function-concurrency --function-name <ApiFunctionName> --profile budget-helper
+# Actions → Deploy → Run workflow → deploy   (or the laptop's pnpm cdk deploy --all)
+pnpm lambdas:start                # sync running, api running
 ```
-A bump of the `vocab#` cache's version needs no migration (`migrate` is then a harmless no-op): its items are re-read from the sheet.
+`lambdas:stop` sets both functions' reserved concurrency to 0 (allowed even with the account's limit of 10), so AWS starts no new run. What already started carries on, so it waits 45 s (an approve in flight writes for up to 29 s; a sync may still be starting up) and then until no sync holds `lock#sync` (at most 21 minutes; past that it exits with an error, so `migrate` doesn't start). Meanwhile no sync runs (scheduled invokes are dropped, or held by AWS and run after `start`; either way after the migration, and extra copies just find `lock#sync` held) and the app answers errors until `start`. Over 2 hours, `SyncStale` emails you; it clears after the next sync. `pnpm lambdas:status` shows the state. A bump of the `vocab#` cache's version needs no migration (`migrate` is then a harmless no-op): its items are re-read from the sheet.
 
-## Custom domain (Stage 9b)
-1. CDK requests an ACM certificate for `budget.<your-domain>` in `us-east-1` (DNS validation).
-2. At Porkbun, add the validation CNAME shown in ACM; wait for *Issued*.
-3. At Porkbun, add `CNAME budget → <distribution>.cloudfront.net`.
-4. Set `APP_BASE_URL` in `.env.aws`, `pnpm ssm:put`, restart the Lambdas ("Changing config"), and add the new redirect URI in Google Cloud.
+## Custom domain (Stage 9b, once)
+The app moves from `https://…cloudfront.net` to `https://budget.<your-domain>` ([ADR-0030](adr/0030-deploy-pipeline.md)). Needs: a domain at Porkbun with its DNS at Porkbun (the default; keep WHOIS privacy on), the AWS session, and Google Cloud console access. Steps 4–7 break sign-in for a few minutes (the old address redirects to the new one before `APP_BASE_URL` names it), so do them in one sitting.
+1. **Config**: in `.env.aws`, `WEB_DOMAIN=budget.<your-domain>` (lowercase, no `https://`). Then `pnpm config:check --env .env.aws` (`WEB_DOMAIN set`) and `pnpm secrets:gitleaks` (a rule for the hostname and the domain under it). Add both to the `PRIVATE_TERMS` repository secret (SETUP §5), so CI scans for them too.
+2. **Review**: `pnpm build:web && pnpm cdk diff --profile budget-helper`. Expect a new stack `BudgetHelper-Cert` (one certificate), and in `BudgetHelper-App` the distribution's aliases and certificate, the viewer-request function's code, and a new output `DistributionDomainName`. Nothing else.
+3. **Certificate**: `pnpm cdk deploy BudgetHelper-Cert --profile budget-helper`. It waits (minutes to hours) until the domain is validated. Find the record: AWS console (region us-east-1) → Certificate Manager → the pending certificate → *Domains* (a CNAME name `_<hash>.budget.<your-domain>.` and a value `_<hash>.<…>.acm-validations.aws.`), or CloudFormation → `BudgetHelper-Cert` → Events ("Content of DNS Record is: …"). At Porkbun → the domain → **DNS** → add a record: type `CNAME`, host = the name **without** `.<your-domain>.` at the end (Porkbun adds it), answer = the value. ACM issues the certificate a few minutes later and the deploy finishes. Leave the record in place: ACM renews with it.
+4. **CloudFront**: `pnpm cdk deploy BudgetHelper-App --profile budget-helper` (a few minutes). Note the `DistributionDomainName` output (`d…cloudfront.net`).
+5. **DNS**: at Porkbun, add a record: type `CNAME`, host `budget`, answer the `DistributionDomainName`. Check: `dig +short budget.<your-domain>` names CloudFront, and `curl -sI https://budget.<your-domain>/` answers `200`.
+6. **Google sign-in**: Google Cloud console → APIs & Services → Credentials → the web OAuth client (SETUP §2.6) → add the redirect URI `https://budget.<your-domain>/api/auth/google/callback`. Keep the old one until step 8.
+7. **`APP_BASE_URL`**: in `.env.aws`, `APP_BASE_URL=https://budget.<your-domain>`; `pnpm ssm:put --dry-run` (one `update`: `APP_BASE_URL`), `pnpm ssm:put`, then restart the Lambdas ("Changing config").
+8. **Check**: open `https://budget.<your-domain>`, sign in, **Sync now**. Opening the old `…cloudfront.net` address (any path) lands on the same path on the domain. Then remove the old redirect URI from the Google client.
 
-## CI/CD (Stage 9b)
-- GitHub Actions `deploy.yml`: on tag `v*` or manual dispatch, assume an AWS role via GitHub OIDC (no stored AWS keys), run `cdk deploy --all --require-approval never` behind a GitHub Environment with required reviewer. It will need `ALARM_EMAIL` as a secret (the CDK app reads it) and the web build.
+**Changing the domain later**: the App stack uses the certificate through a CloudFormation export, so the Cert stack can't replace it while it's in use. Remove `WEB_DOMAIN` and deploy `BudgetHelper-App` (the app is back on its CloudFront address), then set the new `WEB_DOMAIN` and run steps 2–8 again; delete the old validation CNAME at Porkbun.
+
+## Pipeline (Stage 9b, once)
+GitHub Actions deploys with short-lived AWS credentials from GitHub's OIDC (no AWS keys in GitHub; [ADR-0030](adr/0030-deploy-pipeline.md)). Needs the custom domain first (the pipeline refuses to run without `WEB_DOMAIN`).
+1. **Config**: in `.env.aws`, `GITHUB_REPO=<owner>/<repo>` (this repository; `git remote get-url origin` shows it).
+2. **Trust, from the laptop**: `pnpm cdk diff BudgetHelper-Deploy --profile budget-helper` shows one OIDC provider (`token.actions.githubusercontent.com`), one role `budget-helper-github-deploy` and its policy (assume the CDK deploy and file-publishing roles; `GetItem` on `bh-prod-Meta` for `migration#*`). Then `pnpm cdk deploy BudgetHelper-Deploy --profile budget-helper` (answer `y` to the IAM changes) and note the `DeployRoleArn` output. The pipeline never deploys this stack.
+3. **Repository secrets** (GitHub → Settings → Secrets and variables → Actions → *New repository secret*, or `gh secret set <NAME>`, which asks for the value): `AWS_DEPLOY_ROLE_ARN` (the output), `ALARM_EMAIL` and `WEB_DOMAIN` (the same values as `.env.aws`). Never paste them anywhere else.
+4. **First run**: Actions → Deploy → Run workflow → `main`, mode `diff`. Expect "All 2 migration(s) are applied on AWS." and a diff with no changes if the laptop deployed the same commit (otherwise the changes since).
+5. Then mode `deploy`, and open the app to check it still works.
 
 ## Rollback
-- Lambda code: redeploy the previous commit (`git switch --detach <commit>`, `pnpm install`, `pnpm build:web`, `pnpm cdk deploy --all`). Record schemas are strict, so code older than an additive field can't read items written with it (ADR-0015): e.g. rolling back past item 7 before Stage 8 (`feature-ai-health`) means first removing `lastAiIssue` from the Meta `sync#gmail` item (or sync stops on a validation error) and `noSuggestion` from the SourceEmails written since (or those emails fail to load).
+- Lambda code: the pipeline deploys only `main`'s latest commit, so either revert the change in a PR and release it ("Releasing"), or redeploy the previous commit from the laptop (`git switch --detach <commit>`, `pnpm install`, `pnpm build:web`, `pnpm cdk deploy --all`). Record schemas are strict, so code older than an additive field can't read items written with it (ADR-0015): e.g. rolling back past item 7 before Stage 8 (`feature-ai-health`) means first removing `lastAiIssue` from the Meta `sync#gmail` item (or sync stops on a validation error) and `noSuggestion` from the SourceEmails written since (or those emails fail to load).
 - Data: DynamoDB point-in-time recovery is **off** (it costs money); enable it if the data ever matters beyond the sheet (the sheet is the system of record for budget rows).
 
 ## Tearing down
-`pnpm cdk destroy --all --profile budget-helper` removes the App stack and the Data stack's definition, but **keeps** the tables and the raw-email bucket (retained on purpose). To delete them too: turn off each table's deletion protection and delete it in the DynamoDB console, and empty and delete the bucket in S3. Delete the SSM parameters under `/budget-helper/prod/` separately (`aws ssm delete-parameters`), and `CDKToolkit` if nothing else uses CDK in the account.
+`pnpm cdk destroy --all --profile budget-helper` removes the App, Cert and Deploy stacks (the last only with `GITHUB_REPO` set; delete the repository secrets too) and the Data stack's definition, but **keeps** the tables and the raw-email bucket (retained on purpose). To delete the tables and the bucket too: turn off each table's deletion protection and delete it in the DynamoDB console, and empty and delete the bucket in S3. Delete the SSM parameters under `/budget-helper/prod/` separately (`aws ssm delete-parameters`), and `CDKToolkit` if nothing else uses CDK in the account. With a custom domain, remove its two CNAMEs at Porkbun (the certificate's validation record and `budget`).

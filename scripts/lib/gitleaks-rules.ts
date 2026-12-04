@@ -42,8 +42,26 @@ export const NAME_PREFIX = 'name:';
 
 const isPlaceholder = (term: string) => {
   const t = term.trim().toLowerCase();
-  return PLACEHOLDERS.has(t) || t.endsWith('@example.com');
+  return PLACEHOLDERS.has(t) || t.endsWith('@example.com') || t === 'example.com' || t.endsWith('.example.com');
 };
+
+/**
+ * `WEB_DOMAIN` as rule terms: the hostname itself and, for a subdomain, its last two labels, which are the registered
+ * domain for the usual endings (`app.budget.mydomain.com` → also `mydomain.com`); never a single label (`com`). A
+ * trailing dot is dropped. Known limit: under a two-part ending (`budget.mydomain.co.uk`) the last two labels are the
+ * ending itself, so only the hostname becomes a term; add the registered domain to PRIVATE_TERMS by hand (SETUP §5).
+ */
+export function domainTerms(value: string | undefined): string[] {
+  const host = (value ?? '').trim().replace(/\.$/, ''); // literal rules ignore case
+  if (!host) return [];
+  const labels = host.split('.');
+  if (labels.length <= 2) return [host];
+  const registered = labels.slice(-2).join('.');
+  return KNOWN_TWO_PART_ENDINGS.has(registered.toLowerCase()) ? [host] : [host, registered];
+}
+
+/** Two-label endings under which the last two labels are not a registered domain (never made a term). */
+const KNOWN_TWO_PART_ENDINGS = new Set(['co.uk', 'org.uk', 'me.uk', 'com.au', 'net.au', 'co.nz', 'co.jp', 'com.br']);
 
 const splitList = (value: string | undefined) =>
   (value ?? '')
@@ -141,6 +159,14 @@ export function termGroupsFromEnv(env: Readonly<Record<string, string | undefine
       terms: [...splitList(env.SELF_EMAILS), env.GMAIL_ACCOUNT ?? '', env.ALARM_EMAIL ?? ''],
     },
     { id: 'private-spreadsheet-id', description: 'Budget spreadsheet ID', kind: 'literal', terms: spreadsheetIds },
+    {
+      // The whole hostname (`budget.<domain>`) and the registered domain under it, so neither the app's address nor a
+      // bare mention of the domain reaches git (use budget.example.com).
+      id: 'private-domain',
+      description: 'WEB_DOMAIN (use budget.example.com)',
+      kind: 'literal',
+      terms: domainTerms(env.WEB_DOMAIN),
+    },
     {
       id: 'private-secret',
       description: 'Credential from .env',

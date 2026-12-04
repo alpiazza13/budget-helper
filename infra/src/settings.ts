@@ -10,7 +10,17 @@ export const REGION = AWS_PROD.region;
 export const TABLE_PREFIX = AWS_PROD.tablePrefix;
 /** SSM parameters live at `<SSM_PREFIX>/{shared,api,sync}/<KEY>` (`pnpm ssm:put`). */
 export const SSM_PREFIX = AWS_PROD.ssmPrefix;
-export const STACK_NAMES = { data: 'BudgetHelper-Data', app: 'BudgetHelper-App' } as const;
+export const STACK_NAMES = {
+  data: 'BudgetHelper-Data',
+  /** The custom domain's certificate (Stage 9b): only when `WEB_DOMAIN` is set. */
+  cert: 'BudgetHelper-Cert',
+  app: 'BudgetHelper-App',
+  /** GitHub's OIDC provider and the deploy role (Stage 9b): from the owner's laptop only, never by the pipeline. */
+  deploy: 'BudgetHelper-Deploy',
+} as const;
+
+/** What the GitHub Actions deploy job deploys, in order (`.github/workflows/deploy.yml`; never the Deploy stack). */
+export const PIPELINE_STACKS = [STACK_NAMES.data, STACK_NAMES.cert, STACK_NAMES.app] as const;
 
 /** Every 15 minutes (DESIGN F10, ARCHITECTURE §6.2). Owner decision D2: on from the first deploy. */
 export const SYNC_SCHEDULE_MINUTES = 15;

@@ -72,6 +72,10 @@ export function planParameters(
   if (set('DYNAMODB_ENDPOINT')) problems.push('DYNAMODB_ENDPOINT must not be set (this file is for AWS)');
   if (!set('APP_BASE_URL') || !env.APP_BASE_URL?.startsWith('https://')) {
     problems.push('APP_BASE_URL must be the https address of the app (the AppUrl output of `pnpm cdk deploy`)');
+  } else if (set('WEB_DOMAIN') && env.APP_BASE_URL.trim() !== `https://${env.WEB_DOMAIN?.trim() ?? ''}`) {
+    // Sign-in sends Google to <APP_BASE_URL>/api/auth/google/callback, and CloudFront redirects every other host to
+    // WEB_DOMAIN, so the two must name the same host (DEPLOY "Custom domain").
+    problems.push('APP_BASE_URL must be https://<WEB_DOMAIN> once WEB_DOMAIN is set (no path, no trailing slash)');
   }
 
   const values: Partial<Record<ConfigKey, string>> = {};
