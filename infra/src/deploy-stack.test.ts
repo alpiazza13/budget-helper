@@ -70,7 +70,7 @@ describe('Deploy stack', () => {
       Action: ['cloudformation:DescribeStacks', 'cloudformation:GetTemplate'],
       Resource: PIPELINE_STACKS.map((name) => `arn:aws:cloudformation:us-east-1:${ACCOUNT}:stack/${name}/*`),
     });
-    expect(PIPELINE_STACKS).not.toContain('BudgetHelper-Deploy');
+    expect(JSON.stringify(templates)).not.toContain('BudgetHelper-Deploy');
     expect(assume?.Action).toBe('sts:AssumeRole');
     expect(assume?.Resource).toEqual(
       ['deploy', 'file-publishing'].map(
