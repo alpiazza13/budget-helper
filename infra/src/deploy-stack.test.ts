@@ -5,6 +5,7 @@ import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { CDK_QUALIFIER, DEPLOY_REF, DEPLOY_ROLE_NAME, DeployStack } from './deploy-stack.js';
+import { PIPELINE_STACKS } from './settings.js';
 
 const REPO = 'someone/budget-helper';
 const ACCOUNT = '111111111111';
@@ -59,10 +60,17 @@ describe('Deploy stack', () => {
     expect(DEPLOY_REF).toBe('refs/heads/main');
   });
 
-  it('may only assume the CDK bootstrap roles and read migration records: nothing else', () => {
+  it('may only assume the CDK bootstrap roles, read its stacks and read migration records: nothing else', () => {
     const all = statements();
-    expect(all).toHaveLength(2);
-    const [assume, guard] = all;
+    expect(all).toHaveLength(3);
+    const [assume, templates, guard] = all;
+    // CDK reads current templates with this role's own credentials when it can't use the lookup role.
+    expect(templates).toEqual({
+      Effect: 'Allow',
+      Action: ['cloudformation:DescribeStacks', 'cloudformation:GetTemplate'],
+      Resource: PIPELINE_STACKS.map((name) => `arn:aws:cloudformation:us-east-1:${ACCOUNT}:stack/${name}/*`),
+    });
+    expect(PIPELINE_STACKS).not.toContain('BudgetHelper-Deploy');
     expect(assume?.Action).toBe('sts:AssumeRole');
     expect(assume?.Resource).toEqual(
       ['deploy', 'file-publishing'].map(
