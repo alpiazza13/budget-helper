@@ -6,6 +6,8 @@
 # Claude Code personal files
 .claude/settings.local.json
 CLAUDE.local.md
+# Where each case study's conversation lives (local transcript paths)
+docs/case-studies/SOURCES.local.md
 
 # Private config and secrets: never commit (ADR-0009)
 .env
