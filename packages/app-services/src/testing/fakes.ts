@@ -9,6 +9,8 @@ import {
   Suggestion,
   SyncCursor,
   type CalcioRow,
+  type MfaMoneyRow,
+  type MfaOwesHeaders,
   type SpendingRow,
   type SyncRequest,
   type CalcioExtraction,
@@ -26,6 +28,7 @@ import {
   TABS,
   headersMatch,
   placeholderCalcio,
+  tabHeaders,
   type CalcioExtractionRequest,
   type FallbackRequest,
   type PurchaseEnrichmentRequest,
@@ -268,7 +271,17 @@ export class FakeRulesRepo implements RulesRepo {
   }
 }
 
-type AnyRow = SpendingRow | CalcioRow;
+type AnyRow = SpendingRow | CalcioRow | MfaMoneyRow;
+
+/**
+ * Placeholder `MFA_MONEY_OWES_HEADERS` for tests (the real ones name people, ADR-0032): the owner is owed in two
+ * columns, so "First Last" is the default payer.
+ */
+export const TEST_MFA_OWES_HEADERS: MfaOwesHeaders = [
+  'Partner Name owes First Last',
+  'Friend One owes First Last',
+  'Partner Name owes Friend One',
+];
 
 /** A tab's dropdown options as tests set them; a column left out has no dropdown (`no_table`). */
 export interface FakeDropdowns {
@@ -289,6 +302,7 @@ function fakeDropdownLists(d: FakeDropdowns | undefined): DropdownLists {
  * lost response).
  */
 export class FakeSheetBook implements SheetPort {
+  readonly mfaOwesHeaders: MfaOwesHeaders = TEST_MFA_OWES_HEADERS;
   readonly tabs = new Map<TabKey, (AnyRow | undefined)[]>();
   readonly headers = new Map<TabKey, string[]>();
   readonly writes: { tabKey: TabKey; rowNumber: number; kind: 'row' | 'cell' }[] = [];
@@ -325,7 +339,7 @@ export class FakeSheetBook implements SheetPort {
 
   readHeader(tabKey: TabKey) {
     if (this.failReads) return Promise.reject(this.failReads);
-    return Promise.resolve([...(this.headers.get(tabKey) ?? TABS[tabKey].headers)]);
+    return Promise.resolve([...(this.headers.get(tabKey) ?? tabHeaders(tabKey, this.mfaOwesHeaders) ?? [])]);
   }
   readRows<K extends TabKey>(tabKey: K, range: { fromRow: number; toRow: number }): Promise<SheetRowRead<K>[]> {
     if (this.failReads) return Promise.reject(this.failReads);
@@ -345,7 +359,7 @@ export class FakeSheetBook implements SheetPort {
   }
   private async guard(tabKey: TabKey, rowNumber: number): Promise<void> {
     const header = await this.readHeader(tabKey);
-    if (!headersMatch(tabKey, header)) throw new SchemaMismatchError(tabKey);
+    if (!headersMatch(tabKey, header, this.mfaOwesHeaders)) throw new SchemaMismatchError(tabKey);
     const err = this.beforeWrite?.(tabKey, rowNumber);
     if (err) throw err;
   }

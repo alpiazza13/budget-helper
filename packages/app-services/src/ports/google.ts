@@ -8,6 +8,7 @@
 import type {
   AppliedResolveAction,
   DecodedMessage,
+  MfaOwesHeaders,
   ResolveAction,
   SpendingTabKey,
   TabKey,
@@ -115,11 +116,11 @@ export interface MailPort {
 
 // ---------- Sheets ----------
 
-/** Row 1, A–F of the tab doesn't match the tab registry (DESIGN §10). Every write checks this first. */
+/** Row 1 of the tab (A–F, or A–H) doesn't match the tab registry (DESIGN §10). Every write checks this first. */
 export class SchemaMismatchError extends Error {
   override readonly name = 'SchemaMismatchError';
   constructor(readonly tabKey: TabKey) {
-    super(`the ${tabKey} tab's header row (A1:F1) does not match the tab registry`);
+    super(`the ${tabKey} tab's header row does not match the tab registry`);
   }
 }
 
@@ -144,20 +145,25 @@ export interface SheetRowRead<K extends TabKey> {
 }
 
 export interface SheetPort {
-  /** Row 1, A–F, as displayed (trailing empty cells omitted). */
+  /**
+   * `MFA_MONEY_OWES_HEADERS`: the `mfa_money` tab's owes headers (columns E–G), which name people and so come from
+   * config (ADR-0032). Needed to check that tab's header (`headersMatch`, `tabHeaders`); never logged.
+   */
+  readonly mfaOwesHeaders: MfaOwesHeaders;
+  /** Row 1, from A to the tab's last column (F, or H for `mfa_money`), as displayed (trailing empty cells omitted). */
   readHeader(tabKey: TabKey): Promise<string[]>;
   /** Rows `fromRow..toRow` (1-based, inclusive, `fromRow >= 2`). Empty rows are skipped. */
   readRows<K extends TabKey>(tabKey: K, range: { fromRow: number; toRow: number }): Promise<SheetRowRead<K>[]>;
   /** The row after the last non-empty cell in column A (at least 2). Never `values.append` (DESIGN §10). */
   findNextEmptyRow(tabKey: TabKey): Promise<number>;
   /**
-   * Write A–F of `rowNumber` with `USER_ENTERED`. Checks the header first and refuses a row that has any content. If
+   * Write the tab's columns (A–F, or A–H for `mfa_money`) of `rowNumber` with `USER_ENTERED`. Checks the header first and refuses a row that has any content. If
    * the row is past the end of a full tab, first adds the missing blank rows (at most 10) at the bottom (ADR-0017).
    * @throws SchemaMismatchError, RowNotEmptyError, GoogleApiError, RangeError (row too far past the end)
    */
   writeRow<K extends TabKey>(tabKey: K, rowNumber: number, row: RowFor<K>): Promise<void>;
   /**
-   * Write one cell in A–F (e.g. an adjusted price). Text is always written as plain text (leading apostrophe), so a
+   * Write one cell in A–F (an adjusted price: adjusts are on spending tabs only, so the wider `mfa_money` never needs it). Text is always written as plain text (leading apostrophe), so a
    * date can't be written through this; an empty string (clearing a cell) is refused.
    * @throws SchemaMismatchError, GoogleApiError, RangeError
    */

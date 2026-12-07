@@ -17,6 +17,7 @@
  * Every per-operation state change is persisted before the Sheets call it guards.
  */
 import {
+  isSpendingAppend,
   Operation,
   type AdjustOperation,
   type AppendOperation,
@@ -241,7 +242,8 @@ export class PublishService {
 
   private async checkHeaders(operations: readonly Operation[]): Promise<void> {
     for (const tab of tabsOf(operations)) {
-      if (!headersMatch(tab, await this.deps.sheets.readHeader(tab))) throw new SchemaMismatchError(tab);
+      const { sheets } = this.deps;
+      if (!headersMatch(tab, await sheets.readHeader(tab), sheets.mfaOwesHeaders)) throw new SchemaMismatchError(tab);
     }
   }
 
@@ -356,7 +358,8 @@ export class PublishService {
     const normalized = normalizeMerchant(event.merchantRaw);
     if (normalized === '') return;
     for (const op of s.operations) {
-      if (op.type !== 'append' || op.tabKey === 'calcio') continue;
+      // Merchant memory feeds the spending prompts only; an MFA row added to the purchase isn't remembered.
+      if (!isSpendingAppend(op)) continue;
       try {
         await this.deps.memory.put({
           key: `merchant#${normalized}`,

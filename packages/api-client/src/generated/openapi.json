@@ -268,6 +268,85 @@
                               "row"
                             ],
                             "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "append"
+                                ]
+                              },
+                              "tabKey": {
+                                "type": "string",
+                                "enum": [
+                                  "mfa_money"
+                                ]
+                              },
+                              "row": {
+                                "type": "object",
+                                "properties": {
+                                  "item": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "date": {
+                                    "type": "string"
+                                  },
+                                  "priceCents": {
+                                    "type": "integer"
+                                  },
+                                  "whoPaid": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "owesCents": {
+                                    "type": "array",
+                                    "prefixItems": [
+                                      {
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ]
+                                      },
+                                      {
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ]
+                                      },
+                                      {
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  "notes": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "item",
+                                  "date",
+                                  "priceCents",
+                                  "whoPaid",
+                                  "owesCents"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "tabKey",
+                              "row"
+                            ],
+                            "additionalProperties": false
                           }
                         ]
                       },
@@ -453,6 +532,85 @@
                                   "location",
                                   "priceCents",
                                   "notes"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "tabKey",
+                              "row"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "append"
+                                ]
+                              },
+                              "tabKey": {
+                                "type": "string",
+                                "enum": [
+                                  "mfa_money"
+                                ]
+                              },
+                              "row": {
+                                "type": "object",
+                                "properties": {
+                                  "item": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "date": {
+                                    "type": "string"
+                                  },
+                                  "priceCents": {
+                                    "type": "integer"
+                                  },
+                                  "whoPaid": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "owesCents": {
+                                    "type": "array",
+                                    "prefixItems": [
+                                      {
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ]
+                                      },
+                                      {
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ]
+                                      },
+                                      {
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  "notes": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "item",
+                                  "date",
+                                  "priceCents",
+                                  "whoPaid",
+                                  "owesCents"
                                 ],
                                 "additionalProperties": false
                               }
@@ -1055,6 +1213,85 @@
                             "row"
                           ],
                           "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "append"
+                              ]
+                            },
+                            "tabKey": {
+                              "type": "string",
+                              "enum": [
+                                "mfa_money"
+                              ]
+                            },
+                            "row": {
+                              "type": "object",
+                              "properties": {
+                                "item": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                },
+                                "date": {
+                                  "type": "string"
+                                },
+                                "priceCents": {
+                                  "type": "integer"
+                                },
+                                "whoPaid": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                },
+                                "owesCents": {
+                                  "type": "array",
+                                  "prefixItems": [
+                                    {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ]
+                                    },
+                                    {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ]
+                                    },
+                                    {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "notes": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                }
+                              },
+                              "required": [
+                                "item",
+                                "date",
+                                "priceCents",
+                                "whoPaid",
+                                "owesCents"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "tabKey",
+                            "row"
+                          ],
+                          "additionalProperties": false
                         }
                       ]
                     },
@@ -1240,6 +1477,85 @@
                                 "location",
                                 "priceCents",
                                 "notes"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "tabKey",
+                            "row"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "append"
+                              ]
+                            },
+                            "tabKey": {
+                              "type": "string",
+                              "enum": [
+                                "mfa_money"
+                              ]
+                            },
+                            "row": {
+                              "type": "object",
+                              "properties": {
+                                "item": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                },
+                                "date": {
+                                  "type": "string"
+                                },
+                                "priceCents": {
+                                  "type": "integer"
+                                },
+                                "whoPaid": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                },
+                                "owesCents": {
+                                  "type": "array",
+                                  "prefixItems": [
+                                    {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ]
+                                    },
+                                    {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ]
+                                    },
+                                    {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "notes": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                }
+                              },
+                              "required": [
+                                "item",
+                                "date",
+                                "priceCents",
+                                "whoPaid",
+                                "owesCents"
                               ],
                               "additionalProperties": false
                             }
@@ -2082,6 +2398,85 @@
                         "row"
                       ],
                       "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "append"
+                          ]
+                        },
+                        "tabKey": {
+                          "type": "string",
+                          "enum": [
+                            "mfa_money"
+                          ]
+                        },
+                        "row": {
+                          "type": "object",
+                          "properties": {
+                            "item": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "date": {
+                              "type": "string"
+                            },
+                            "priceCents": {
+                              "type": "integer"
+                            },
+                            "whoPaid": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "owesCents": {
+                              "type": "array",
+                              "prefixItems": [
+                                {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                }
+                              ]
+                            },
+                            "notes": {
+                              "type": "string",
+                              "maxLength": 500
+                            }
+                          },
+                          "required": [
+                            "item",
+                            "date",
+                            "priceCents",
+                            "whoPaid",
+                            "owesCents"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "tabKey",
+                        "row"
+                      ],
+                      "additionalProperties": false
                     }
                   ]
                 },
@@ -2267,6 +2662,85 @@
                             "location",
                             "priceCents",
                             "notes"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "tabKey",
+                        "row"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "append"
+                          ]
+                        },
+                        "tabKey": {
+                          "type": "string",
+                          "enum": [
+                            "mfa_money"
+                          ]
+                        },
+                        "row": {
+                          "type": "object",
+                          "properties": {
+                            "item": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "date": {
+                              "type": "string"
+                            },
+                            "priceCents": {
+                              "type": "integer"
+                            },
+                            "whoPaid": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "owesCents": {
+                              "type": "array",
+                              "prefixItems": [
+                                {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                }
+                              ]
+                            },
+                            "notes": {
+                              "type": "string",
+                              "maxLength": 500
+                            }
+                          },
+                          "required": [
+                            "item",
+                            "date",
+                            "priceCents",
+                            "whoPaid",
+                            "owesCents"
                           ],
                           "additionalProperties": false
                         }
@@ -3220,6 +3694,85 @@
                               "row"
                             ],
                             "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "append"
+                                ]
+                              },
+                              "tabKey": {
+                                "type": "string",
+                                "enum": [
+                                  "mfa_money"
+                                ]
+                              },
+                              "row": {
+                                "type": "object",
+                                "properties": {
+                                  "item": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "date": {
+                                    "type": "string"
+                                  },
+                                  "priceCents": {
+                                    "type": "integer"
+                                  },
+                                  "whoPaid": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "owesCents": {
+                                    "type": "array",
+                                    "prefixItems": [
+                                      {
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ]
+                                      },
+                                      {
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ]
+                                      },
+                                      {
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  "notes": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "item",
+                                  "date",
+                                  "priceCents",
+                                  "whoPaid",
+                                  "owesCents"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "tabKey",
+                              "row"
+                            ],
+                            "additionalProperties": false
                           }
                         ]
                       },
@@ -3405,6 +3958,85 @@
                                   "location",
                                   "priceCents",
                                   "notes"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "tabKey",
+                              "row"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "append"
+                                ]
+                              },
+                              "tabKey": {
+                                "type": "string",
+                                "enum": [
+                                  "mfa_money"
+                                ]
+                              },
+                              "row": {
+                                "type": "object",
+                                "properties": {
+                                  "item": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "date": {
+                                    "type": "string"
+                                  },
+                                  "priceCents": {
+                                    "type": "integer"
+                                  },
+                                  "whoPaid": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "owesCents": {
+                                    "type": "array",
+                                    "prefixItems": [
+                                      {
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ]
+                                      },
+                                      {
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ]
+                                      },
+                                      {
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  "notes": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "item",
+                                  "date",
+                                  "priceCents",
+                                  "whoPaid",
+                                  "owesCents"
                                 ],
                                 "additionalProperties": false
                               }
@@ -4123,6 +4755,20 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 40
+          },
+          "mfaOwesHeaders": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
           }
         },
         "required": [
@@ -4131,7 +4777,8 @@
           "resolveAction",
           "gmailAccount",
           "partnerReviewLabel",
-          "partnerTabLabel"
+          "partnerTabLabel",
+          "mfaOwesHeaders"
         ],
         "additionalProperties": false
       },
@@ -4148,7 +4795,8 @@
                   "enum": [
                     "spending",
                     "partner_spending",
-                    "calcio"
+                    "calcio",
+                    "mfa_money"
                   ]
                 },
                 "headers": {
@@ -4895,6 +5543,85 @@
                                 "row"
                               ],
                               "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "append"
+                                  ]
+                                },
+                                "tabKey": {
+                                  "type": "string",
+                                  "enum": [
+                                    "mfa_money"
+                                  ]
+                                },
+                                "row": {
+                                  "type": "object",
+                                  "properties": {
+                                    "item": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 500
+                                    },
+                                    "date": {
+                                      "type": "string"
+                                    },
+                                    "priceCents": {
+                                      "type": "integer"
+                                    },
+                                    "whoPaid": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 500
+                                    },
+                                    "owesCents": {
+                                      "type": "array",
+                                      "prefixItems": [
+                                        {
+                                          "type": [
+                                            "integer",
+                                            "null"
+                                          ]
+                                        },
+                                        {
+                                          "type": [
+                                            "integer",
+                                            "null"
+                                          ]
+                                        },
+                                        {
+                                          "type": [
+                                            "integer",
+                                            "null"
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    "notes": {
+                                      "type": "string",
+                                      "maxLength": 500
+                                    }
+                                  },
+                                  "required": [
+                                    "item",
+                                    "date",
+                                    "priceCents",
+                                    "whoPaid",
+                                    "owesCents"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "tabKey",
+                                "row"
+                              ],
+                              "additionalProperties": false
                             }
                           ]
                         },
@@ -5405,6 +6132,85 @@
                                     "location",
                                     "priceCents",
                                     "notes"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "tabKey",
+                                "row"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "append"
+                                  ]
+                                },
+                                "tabKey": {
+                                  "type": "string",
+                                  "enum": [
+                                    "mfa_money"
+                                  ]
+                                },
+                                "row": {
+                                  "type": "object",
+                                  "properties": {
+                                    "item": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 500
+                                    },
+                                    "date": {
+                                      "type": "string"
+                                    },
+                                    "priceCents": {
+                                      "type": "integer"
+                                    },
+                                    "whoPaid": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 500
+                                    },
+                                    "owesCents": {
+                                      "type": "array",
+                                      "prefixItems": [
+                                        {
+                                          "type": [
+                                            "integer",
+                                            "null"
+                                          ]
+                                        },
+                                        {
+                                          "type": [
+                                            "integer",
+                                            "null"
+                                          ]
+                                        },
+                                        {
+                                          "type": [
+                                            "integer",
+                                            "null"
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    "notes": {
+                                      "type": "string",
+                                      "maxLength": 500
+                                    }
+                                  },
+                                  "required": [
+                                    "item",
+                                    "date",
+                                    "priceCents",
+                                    "whoPaid",
+                                    "owesCents"
                                   ],
                                   "additionalProperties": false
                                 }

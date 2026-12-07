@@ -5,6 +5,7 @@
  * `ServiceError`s with fixed messages.
  */
 import {
+  isSpendingTab,
   Operation,
   RULES_VERSIONS_LIMIT,
   type EmailDisposition,
@@ -27,6 +28,7 @@ import {
   pickRow,
   publishProblems,
   rankCandidates,
+  tabHeaders,
   withStoredRowRefs,
   type CardRoutes,
   type RankedCandidate,
@@ -71,7 +73,10 @@ export interface ReviewDeps {
   meta: MetaRepo;
   blobs: BlobPort;
   /** One adapter per request (header cache). Read-only here. */
-  sheets: Pick<SheetPort, 'readRows' | 'findNextEmptyRow' | 'readCategoryVocab' | 'readDropdownLists'>;
+  sheets: Pick<
+    SheetPort,
+    'mfaOwesHeaders' | 'readRows' | 'findNextEmptyRow' | 'readCategoryVocab' | 'readDropdownLists'
+  >;
   mail: Pick<MailPort, 'resolve' | 'resolveAction'>;
   syncTrigger: SyncTrigger;
   clock: Clock;
@@ -475,14 +480,17 @@ export class ReviewService {
     const out: TabMeta[] = [];
     for (const tabKey of Object.keys(TABS) as TabKey[]) {
       const def = TABS[tabKey];
-      const spending = tabKey !== 'calcio';
+      const none = { categories: [], methods: [], locations: [] };
       out.push({
         tabKey,
-        headers: [...def.headers],
+        // `mfa_money`'s owes headers name people (config, ADR-0032); this answer goes to signed-in users only.
+        headers: [...(tabHeaders(tabKey, this.deps.sheets.mfaOwesHeaders) ?? [])],
         dateFormat: def.dateFormat,
-        ...(spending
+        ...(isSpendingTab(tabKey)
           ? { ...(await this.lists(tabKey)), locations: [] }
-          : { categories: [], methods: [], locations: await this.locations() }),
+          : tabKey === 'calcio'
+            ? { ...none, locations: await this.locations() }
+            : none),
       });
     }
     return out;
@@ -585,6 +593,7 @@ export class ReviewService {
       gmailAccount: this.settings.gmailAccount,
       partnerReviewLabel: this.settings.partnerReviewLabel,
       partnerTabLabel: this.settings.partnerTabLabel,
+      mfaOwesHeaders: [...this.deps.sheets.mfaOwesHeaders],
     };
   }
 
