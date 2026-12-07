@@ -130,7 +130,7 @@ describe('pickRow', () => {
     });
   });
 
-  it('never overwrites a row added in the editor (issue #39), on either tab', () => {
+  it('never overwrites a row added in the editor (issue #39) after the proposed rows', () => {
     const added: Operation = {
       type: 'append',
       tabKey: 'partner_spending',
@@ -144,5 +144,24 @@ describe('pickRow', () => {
     const r = pickRow(s, 0, 40, sheetRow());
     expect(r.ok && r.operations[1]).toMatchObject({ row: { description: 'Dinner', date: '2026-11-14' } });
     expect(r.ok && r.operations[2]).toEqual(added);
+  });
+
+  it('known limit: a row added where the removed provisional row was is filled like it (method and price kept)', () => {
+    // The user removed the payer's provisional row and added one on the same tab: it takes the original's details.
+    const added: Operation = {
+      type: 'append',
+      tabKey: 'partner_spending',
+      row: { date: '2026-11-20', description: 'tip', category: 'Restaurants', method: 'Card C', priceCents: 500 },
+    };
+    const s = { kind: 'reimbursement' as const, operations: [adjust(), added], aiOperations: [adjust(), append] };
+    const r = pickRow(s, 0, 40, sheetRow());
+    expect(r.ok && r.operations[1]).toEqual({
+      ...added,
+      row: { date: '2026-11-14', description: 'Dinner', category: 'Restaurants', method: 'Card C', priceCents: 500 },
+    });
+    // On the adjust's own tab it is left alone.
+    const sameTab = { ...added, tabKey: 'spending' } as Operation;
+    const r2 = pickRow({ ...s, operations: [adjust(), sameTab] }, 0, 40, sheetRow());
+    expect(r2.ok && r2.operations[1]).toEqual(sameTab);
   });
 });
