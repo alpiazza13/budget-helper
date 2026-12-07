@@ -37,6 +37,7 @@ Open http://localhost:5173 and sign in.
 | [docs/DEPLOY.md](docs/DEPLOY.md) | Deploying to AWS |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Fixing things when they break |
 | [docs/PARSERS.md](docs/PARSERS.md) | How email parsing works and how to add a sender |
+| [docs/case-studies/](docs/case-studies/README.md) | Decisions the owner pushed back on or reshaped while building the app with Claude Code |
 | [docs/adr/](docs/adr/) | Architecture decision records |
 | [CLAUDE.md](CLAUDE.md) | Rules for AI coding assistants working in this repo |
 
