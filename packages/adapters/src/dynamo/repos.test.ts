@@ -279,6 +279,13 @@ describe.skipIf(!available)('DynamoDB repositories (DynamoDB Local)', () => {
       await repos.memory.put({ key, at: at('20'), tabKey: 'spending', row, suggestionId: newId() });
       const latest = await repos.memory.latest(key, 3);
       expect(latest.map((m) => m.at)).toEqual([at('20'), at('20'), at('19')]);
+
+      // Two rows of one split suggestion in the same millisecond (issue #39): both kept.
+      const split = 'merchant#split';
+      const sid = newId();
+      await repos.memory.put({ key: split, at: at('21'), tabKey: 'spending', row, suggestionId: sid });
+      await repos.memory.put({ key: split, at: at('21'), tabKey: 'partner_spending', row, suggestionId: sid });
+      expect((await repos.memory.latest(split)).map((m) => m.tabKey).sort()).toEqual(['partner_spending', 'spending']);
       expect(await repos.memory.latest('calcio-team#nobody')).toEqual([]);
     });
   });
