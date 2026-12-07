@@ -1,14 +1,18 @@
-import type { Operation, TabMeta } from '@budget-helper/contracts';
+import type { Operation, TabMeta, VenmoPaymentEvent } from '@budget-helper/contracts';
 import { describe, expect, it } from 'vitest';
 import { TABS } from '../../test/server';
 import {
+  addedRowDraft,
+  canRemoveRow,
   centsToInput,
   changeTab,
   checkForm,
+  emailAmountCents,
   fromOperation,
   isDirty,
   newAppendDraft,
   pickOptions,
+  rowsTotalCents,
   toOperation,
   type OpDraft,
 } from './form-model';
@@ -195,5 +199,84 @@ describe('helpers', () => {
   it('isDirty compares drafts by content', () => {
     expect(isDirty([spendingDraft()], [spendingDraft()])).toBe(false);
     expect(isDirty([spendingDraft()], [spendingDraft({ price: '1' })])).toBe(true);
+  });
+});
+
+describe('several rows (issue #39)', () => {
+  const adjust: OpDraft = { type: 'adjust', tabKey: 'spending', delta: '-30.00' };
+  const calcio: OpDraft = {
+    type: 'append-calcio',
+    fields: { date: '2026-11-19', duration: '60', location: 'Field A', price: '0.00', notes: 'match', period: 'Nov' },
+  };
+
+  it('a new row copies the last row to add, with the tab and price left blank', () => {
+    expect(addedRowDraft([spendingDraft({ period: 'Nov' })])).toEqual({
+      type: 'append-spending',
+      tabKey: null,
+      fields: {
+        date: '2026-11-20',
+        description: 'Corner Grocer',
+        category: 'Groceries',
+        method: 'Card A',
+        price: '',
+        period: 'Nov',
+      },
+    });
+    // The last row to add, skipping a reimbursement after it.
+    expect(addedRowDraft([spendingDraft({ description: 'Bakery' }), adjust])).toMatchObject({
+      fields: { description: 'Bakery', price: '' },
+    });
+  });
+
+  it('after a calcio row only the date and period carry over; with no row to add it starts blank', () => {
+    expect(addedRowDraft([calcio])).toEqual({
+      ...newAppendDraft(),
+      fields: { ...(newAppendDraft() as { fields: object }).fields, date: '2026-11-19', period: 'Nov' },
+    });
+    expect(addedRowDraft([adjust])).toEqual(newAppendDraft());
+    expect(addedRowDraft([])).toEqual(newAppendDraft());
+  });
+
+  it('can never be approved as added: the tab and price must be filled in', () => {
+    const check = checkForm([spendingDraft(), addedRowDraft([spendingDraft()])], tabs);
+    expect(check.operations).toBeUndefined();
+    expect(check.errors[1]).toMatchObject({ tab: 'Pick a tab', price: 'Required' });
+  });
+
+  it('removes only rows to add, never the last row left nor one with a reimbursement after it', () => {
+    const a = spendingDraft();
+    expect(canRemoveRow([a], 0)).toBe(false);
+    expect(canRemoveRow([a, a], 0)).toBe(true);
+    expect(canRemoveRow([a, a], 1)).toBe(true);
+    expect(canRemoveRow([adjust, a], 0)).toBe(false);
+    expect(canRemoveRow([adjust, a], 1)).toBe(true);
+    expect(canRemoveRow([a, adjust], 0)).toBe(false);
+    expect(canRemoveRow([a, adjust, a], 2)).toBe(true);
+    expect(canRemoveRow([a, a], 5)).toBe(false);
+  });
+
+  it('totals the rows to add, and knows the email amount only for card purchases and plain Venmo payments', () => {
+    expect(rowsTotalCents([spendingDraft({ price: '30' }), adjust, spendingDraft({ price: '12.17' })])).toBe(4217);
+    expect(rowsTotalCents([spendingDraft(), spendingDraft({ price: '' })])).toBeUndefined();
+    const card = {
+      type: 'card_purchase',
+      issuer: 'wellsfargo',
+      amountCents: 4217,
+      merchantRaw: 'CORNER GROCER',
+      date: '2026-11-20',
+    } as const;
+    const venmo: VenmoPaymentEvent = {
+      type: 'venmo_payment',
+      direction: 'paid',
+      counterpartyName: 'Friend Name',
+      amountCents: 1500,
+      note: 'pizza',
+      date: '2026-11-20',
+      envelope: { kind: 'direct', to: [] },
+    };
+    expect(emailAmountCents({ kind: 'purchase', parsedEvent: card })).toBe(4217);
+    expect(emailAmountCents({ kind: 'venmo_payment', parsedEvent: venmo })).toBe(1500);
+    expect(emailAmountCents({ kind: 'reimbursement', parsedEvent: venmo })).toBeUndefined();
+    expect(emailAmountCents({ kind: 'manual' })).toBeUndefined();
   });
 });

@@ -7,9 +7,10 @@
  * - Category and Method are strict picks from the tab's lists (`GET /meta/tabs`, owner decision Stage 7a). A value
  *   the AI proposed that isn't in the list is an error until something from the list is picked. Only if a list is
  *   empty (the sheet couldn't be read) is any non-blank value accepted.
- * - The editor never adds or removes operations, except adding the first row of a suggestion that has none (an
- *   unknown card, or a fallback draft). Edits keep each adjust's picked row by position (`withStoredRowRefs`), so a
- *   removed operation could shift a picked row onto a different reimbursement.
+ * - Rows can be added to any pending suggestion, always at the end ("+ Add row", issue #39, ADR-0031), and a row to
+ *   add can be removed unless it is the last row left or a reimbursement comes after it. Edits keep each adjust's
+ *   picked row by position (`withStoredRowRefs`), so an adjust must never move: adding at the end and removing only
+ *   rows with no adjust after them keep every adjust at its index. Adjusts themselves are never added or removed.
  */
 import {
   CalcioRow,
@@ -18,6 +19,7 @@ import {
   type Operation,
   type RowRef,
   type SpendingTabKey,
+  type Suggestion,
   type TabKey,
   type TabMeta,
 } from '@budget-helper/contracts';
@@ -114,6 +116,54 @@ export function newAppendDraft(draft?: DraftRow): OpDraft {
       period: draft?.period ?? '',
     },
   };
+}
+
+/**
+ * "+ Add row" (issue #39): the row added at the end. It copies the last row to add (date, description, category,
+ * method, period; from a calcio row only the date and period) but leaves the tab and price blank, so a split across
+ * the two spending tabs can't keep the wrong tab or double the amount by mistake (owner decision).
+ */
+export function addedRowDraft(drafts: readonly OpDraft[]): OpDraft {
+  const last = drafts.findLast((d) => d.type !== 'adjust');
+  const blank = newAppendDraft();
+  if (last === undefined || blank.type !== 'append-spending') return blank;
+  const f = last.fields;
+  if (last.type === 'append-calcio') return { ...blank, fields: { ...blank.fields, date: f.date, period: f.period } };
+  return { ...blank, fields: { ...last.fields, price: '' } };
+}
+
+/**
+ * Whether row `i` may be removed: a row to add (never an adjust), not the only row left, and with no adjust after it,
+ * so no adjust shifts position and loses or swaps its picked row (`withStoredRowRefs`). Removing everything is a
+ * Reject.
+ */
+export function canRemoveRow(drafts: readonly OpDraft[], i: number): boolean {
+  const d = drafts[i];
+  if (d === undefined || d.type === 'adjust' || drafts.length < 2) return false;
+  return !drafts.slice(i + 1).some((x) => x.type === 'adjust');
+}
+
+/**
+ * The amount the email shows, for comparing a split's total with it: a card purchase or a plain Venmo payment
+ * (the payer's row). Not for reimbursements (an adjust plus a row of a different meaning), calcio or manual ones.
+ */
+export function emailAmountCents(s: Pick<Suggestion, 'kind' | 'parsedEvent'>): number | undefined {
+  const e = s.parsedEvent;
+  if (s.kind === 'purchase' && e?.type === 'card_purchase') return e.amountCents;
+  if (s.kind === 'venmo_payment' && e?.type === 'venmo_payment') return e.amountCents;
+  return undefined;
+}
+
+/** The total of the rows to add, in cents; `undefined` while any of their prices isn't an amount yet. */
+export function rowsTotalCents(drafts: readonly OpDraft[]): number | undefined {
+  let total = 0;
+  for (const d of drafts) {
+    if (d.type === 'adjust') continue;
+    const cents = parseMoneyToCents(d.fields.price);
+    if (cents === undefined) return undefined;
+    total += cents;
+  }
+  return total;
 }
 
 /** Move an append to another tab. Between the two spending tabs nothing else changes; to or from calcio the
