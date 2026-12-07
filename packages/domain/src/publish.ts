@@ -93,9 +93,11 @@ export type PickResult =
  * Point an adjust at a sheet row (DESIGN §8). The snapshot is the row as read. For a self↔partner reimbursement (an
  * adjust on one spending tab plus the payer's provisional append on the other), the append takes the original row's
  * date, description, category and period (Q3), keeping its own where the original's is blank or too long to write.
+ * Only that provisional append is changed: an operation sync proposed as an append on the other tab, at the same
+ * position (`aiOperations`). A row the user added in the editor (issue #39) is never overwritten.
  */
 export function pickRow(
-  suggestion: Pick<Suggestion, 'kind' | 'operations'>,
+  suggestion: Pick<Suggestion, 'kind' | 'operations' | 'aiOperations'>,
   opIndex: number,
   rowNumber: number,
   read: SheetSpendingRow,
@@ -111,6 +113,8 @@ export function pickRow(
     if (i === opIndex) return { ...target, rowRef };
     if (suggestion.kind !== 'reimbursement' || op.type !== 'append' || op.tabKey === 'calcio') return op;
     if (op.tabKey === target.tabKey) return op;
+    const proposed = suggestion.aiOperations[i];
+    if (proposed?.type !== 'append' || proposed.tabKey !== op.tabKey) return op;
     const fits = (field: 'description' | 'category' | 'period', value: string) =>
       SpendingRow.shape[field].safeParse(value).success;
     const row: SpendingRow = {

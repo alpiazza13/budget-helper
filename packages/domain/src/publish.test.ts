@@ -87,13 +87,16 @@ describe('withStoredRowRefs', () => {
 });
 
 describe('pickRow', () => {
+  /** A reimbursement as sync built it: the stored operations are still the proposed ones. */
+  const reimb = (operations: Operation[]) => ({ kind: 'reimbursement' as const, operations, aiOperations: operations });
+
   it('sets the snapshot from the row as read', () => {
-    const r = pickRow({ kind: 'reimbursement', operations: [adjust()] }, 0, 40, sheetRow());
+    const r = pickRow(reimb([adjust()]), 0, 40, sheetRow());
     expect(r).toEqual({ ok: true, operations: [{ ...adjust(), rowRef }] });
   });
 
   it('self↔partner: copies date, description, category and period into the payer’s provisional append', () => {
-    const r = pickRow({ kind: 'reimbursement', operations: [adjust(), append] }, 0, 40, sheetRow({ period: 'Nov' }));
+    const r = pickRow(reimb([adjust(), append]), 0, 40, sheetRow({ period: 'Nov' }));
     expect(r.ok && r.operations[1]).toEqual({
       ...append,
       row: {
@@ -109,7 +112,7 @@ describe('pickRow', () => {
 
   it('keeps the append’s own category when the original’s is blank, and drops its period when the original has none', () => {
     const withPeriod = { ...append, row: { ...append.row, period: 'x' } } as Operation;
-    const r = pickRow({ kind: 'reimbursement', operations: [adjust(), withPeriod] }, 0, 40, sheetRow({ category: '' }));
+    const r = pickRow(reimb([adjust(), withPeriod]), 0, 40, sheetRow({ category: '' }));
     expect(r.ok && r.operations[1]).toEqual({
       ...append,
       row: { date: '2026-11-14', description: 'Dinner', category: 'Uncategorized', method: 'Venmo', priceCents: 3645 },
@@ -117,13 +120,29 @@ describe('pickRow', () => {
   });
 
   it('refuses a non-adjust target and a row without a description', () => {
-    expect(pickRow({ kind: 'reimbursement', operations: [append] }, 0, 40, sheetRow())).toEqual({
+    expect(pickRow(reimb([append]), 0, 40, sheetRow())).toEqual({
       ok: false,
       code: 'not_an_adjust',
     });
-    expect(pickRow({ kind: 'reimbursement', operations: [adjust()] }, 3, 40, sheetRow())).toEqual({
+    expect(pickRow(reimb([adjust()]), 3, 40, sheetRow())).toEqual({
       ok: false,
       code: 'not_an_adjust',
     });
+  });
+
+  it('never overwrites a row added in the editor (issue #39), on either tab', () => {
+    const added: Operation = {
+      type: 'append',
+      tabKey: 'partner_spending',
+      row: { date: '2026-11-20', description: 'tip', category: 'Restaurants', method: 'Venmo', priceCents: 500 },
+    };
+    const s = {
+      kind: 'reimbursement' as const,
+      operations: [adjust(), append, added],
+      aiOperations: [adjust(), append],
+    };
+    const r = pickRow(s, 0, 40, sheetRow());
+    expect(r.ok && r.operations[1]).toMatchObject({ row: { description: 'Dinner', date: '2026-11-14' } });
+    expect(r.ok && r.operations[2]).toEqual(added);
   });
 });
