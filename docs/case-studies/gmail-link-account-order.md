@@ -16,7 +16,7 @@ Claude confirmed both concerns. Gmail ignored `authuser` and fell back to accoun
 We tested candidate URLs in my browser before writing any code. Putting the address where the number goes (`/mail/u/<address>/…`) didn't work. Google's account chooser did, opening the budget inbox at the right message whatever the account order:
 
 ```
-https://accounts.google.com/AccountChooser?Email=<budget inbox address>&continue=https://mail.google.com/mail/u/<budget inbox address>/%23all/<message id>
+https://accounts.google.com/AccountChooser?Email=<budget inbox address>&continue=https://mail.google.com/mail/%23all/<message id>
 ```
 
 The app gets the address from the API, which reads it from the server's config. Claude also searched every file and confirmed that nothing else depended on account order.

@@ -24,11 +24,11 @@ At first I doubted my own idea, since the daily AI cap already bounded the AI co
 
 Claude worked through the scenario and argued that a plain per-run limit would make a *continuous* flood worse:
 - The sync cursor can't move past emails a run didn't process, so every run re-lists the growing backlog.
-- Database reads alone would reach about $24 a day.
+- With a large enough backlog, the repeated reads would cost more than having no limit at all (Claude's estimate for a million-message backlog was about $24 a day).
 - My real card alerts would sit behind the flood, oldest first, for days.
 
 ## Result: a flood breaker
-If one run finds more than 500 new messages, it processes **none** of them. It stops with a loud error, leaves the cursor where it was, and waits for me to act, usually by adding a Gmail filter. `pnpm sync --allow-flood` lets a legitimate large batch through. While a flood lasts, each run only lists the messages, which is free, so the flood costs essentially nothing.
+If one run finds more than 500 new messages, it processes **none** of them. It stops with a loud error, leaves the cursor where it was, and waits for me to act. The flood doesn't clear by itself, so the steps are: trash the flood in Gmail, add a filter for new ones, then run `pnpm sync --allow-flood` once. The same flag lets a legitimate large batch through. While a flood lasts, each run costs one listing and at most 501 database reads, with no AI calls, so the flood costs almost nothing.
 
 When the AI later moved from Bedrock to Anthropic's API, the slow kill switch was replaced by hard limits in the Anthropic Console: a $10 prepaid balance with no auto-reload, and a monthly workspace cap ([ADR-0027](../adr/0027-anthropic-api-direct.md)).
 

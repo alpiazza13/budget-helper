@@ -17,7 +17,7 @@ Claude agreed that 20 was enough (1 + 5 reserved, plus 10 unreserved, needs 16),
 ## What we found
 No. The reservations were a second guard on top of things that already held:
 - **Two syncs at once** were already prevented by the sync lock in the database. A second copy exits as `locked` within a second, without touching the AI or the sheet.
-- **Runaway cost** was already capped more tightly by the account limit itself (10 copies across the whole account) than by the planned reservations. API throttling, the AI call limits and the Anthropic spending cap add to that.
+- **Runaway cost** was already bounded. The account limit of 10 copies is a small cap in itself, and the API's throttling, the AI call limits and the Anthropic spending cap bound the cost whatever the concurrency. Beyond the sync lock, the reservations added little.
 
 We dropped the reservations and the request. I also asked whether the limit of 10 would rise on its own without telling me. It can, and nothing in the app depends on its value.
 

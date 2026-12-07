@@ -7,13 +7,13 @@ Once an email's suggestion is approved, rejected or dismissed, the app "resolves
 
 > Instead of just having a boolean trashing on/off variable, can we have it pick between trashing, marking as read and labeling 'processed', and doing nothing? I think initially I want the app to just mark as read and add a 'processed' label, and then later change it to trash instead. (It must label and mark read in the same exact situations as it would trash, so that when I switch the env variable I can be confident that it will trash if and only if it would have labeled and marked read previously.)
 
-The parenthetical was the important part. Four separate code paths resolved emails. If each one read the setting itself, a single mistake would break the guarantee, and I'd only find out after switching to trash.
+The parenthetical was the important part. Several code paths resolved emails: linking a duplicate Venmo copy during sync, publishing or rejecting a suggestion, and dismissing an email. If each one read the setting itself, a single mistake would break the guarantee, and I'd only find out after switching to trash.
 
 ## What we built
 - **One setting:** `GMAIL_RESOLVE_ACTION = none | label | trash` replaced the boolean. A leftover `GMAIL_TRASH_ENABLED` is refused with a clear message instead of being silently ignored, since an old `true` would otherwise quietly stop trashing.
 - **One decision point.** Every caller decides *whether* an email is done exactly as before, then calls `resolve()`. Only the Gmail adapter reads the setting. The invariant holds by construction, not just because the tests pass.
 - **A test across all modes.** It runs every resolve situation in all three modes and checks that the same messages reach `resolve()`.
-- **"Resolved" is one structured field,** `resolved: { at, action }`. It replaced `trashedAt`, using a migration rather than a second field next to the old one. An email labeled earlier is never trashed after a switch.
+- **"Resolved" is one structured field,** `resolved: { at, action }`. It replaced `trashedAt`, using a migration rather than a second field next to the old one. An email labeled earlier isn't trashed after a switch. The one exception is a rare Dismiss retry that spans the switch, which ADR-0023 records.
 - **`label` is one Gmail call** that adds the label and marks the email read, so an email is never left half done.
 
 ## Later: skipping trash entirely (Stage 8)

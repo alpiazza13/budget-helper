@@ -27,7 +27,7 @@ Claude then audited every path an email can take, and found two that still skipp
 **Result:** a standing rule that every email reaching the inbox is seen in the app, and leaves Needs attention only when I dismiss it. To honor it:
 - Needs attention got an "Ignored by the app" section (Stage 7b).
 - Emails sync gives up on are now stored as content-free placeholders under "Couldn't be read" ([ADR-0024](../adr/0024-waiting-index-and-unreadable-emails.md)).
-- Building that surfaced a real bug in the waiting list. Dismissed emails stayed in the database index it read, and DynamoDB applies filters after its page limit. So once about 250 dismissed emails sat ahead of a waiting one, a page could come back empty and the email never appeared. A sparse index that holds only waiting emails fixed this.
+- Review of that work also found a real bug in the waiting list. Dismissed emails stayed in the database index it read, and DynamoDB applies filters after its page limit. So once about 250 dismissed emails sat ahead of a waiting one, a page could come back empty and the email never appeared. A sparse index that holds only waiting emails fixed this.
 
 ## Why it matters
 For a financial record, a silent drop is the worst kind of failure, because nobody knows to look for it. Making the app send every case to a person costs a few clicks a week to dismiss newsletters. In return, "nothing is missing" is a property of the design rather than something I have to hope is true.
