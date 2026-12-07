@@ -5,6 +5,7 @@ import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { CDK_QUALIFIER, DEPLOY_REF, DEPLOY_ROLE_NAME, DeployStack } from './deploy-stack.js';
+import { PIPELINE_STACKS } from './settings.js';
 
 const REPO = 'someone/budget-helper';
 const ACCOUNT = '111111111111';
@@ -59,10 +60,17 @@ describe('Deploy stack', () => {
     expect(DEPLOY_REF).toBe('refs/heads/main');
   });
 
-  it('may only assume the CDK bootstrap roles and read migration records: nothing else', () => {
+  it('may only assume the CDK bootstrap roles, read its stacks and read migration records: nothing else', () => {
     const all = statements();
-    expect(all).toHaveLength(2);
-    const [assume, guard] = all;
+    expect(all).toHaveLength(3);
+    const [assume, templates, guard] = all;
+    // CDK reads current templates with this role's own credentials when it can't use the lookup role.
+    expect(templates).toEqual({
+      Effect: 'Allow',
+      Action: ['cloudformation:DescribeStacks', 'cloudformation:GetTemplate'],
+      Resource: PIPELINE_STACKS.map((name) => `arn:aws:cloudformation:us-east-1:${ACCOUNT}:stack/${name}/*`),
+    });
+    expect(JSON.stringify(templates)).not.toContain('BudgetHelper-Deploy');
     expect(assume?.Action).toBe('sts:AssumeRole');
     expect(assume?.Resource).toEqual(
       ['deploy', 'file-publishing'].map(
@@ -96,5 +104,38 @@ describe('Deploy stack', () => {
           metaTableName: 'bh-prod-Meta',
         }),
     ).toThrow(/owner\/repo/);
+  });
+
+  it("trusts GitHub's immutable subject verbatim when GITHUB_REPO carries the ids", () => {
+    const immutable = 'someone@111/budget-helper@222';
+    const stack = new DeployStack(new App(), 'Immutable', {
+      env: { account: ACCOUNT, region: 'us-east-1' },
+      githubRepo: immutable,
+      metaTableName: 'bh-prod-Meta',
+    });
+    Template.fromStack(stack).hasResourceProperties('AWS::IAM::Role', {
+      AssumeRolePolicyDocument: {
+        Statement: [
+          Match.objectLike({
+            Condition: {
+              StringEquals: {
+                'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
+                'token.actions.githubusercontent.com:sub': `repo:${immutable}:ref:${DEPLOY_REF}`,
+              },
+            },
+          }),
+        ],
+      },
+    });
+    for (const bad of ['someone@111/budget-helper', 'someone/budget-helper@222']) {
+      expect(
+        () =>
+          new DeployStack(new App(), `Bad${String(bad.length)}`, {
+            env: { account: ACCOUNT, region: 'us-east-1' },
+            githubRepo: bad,
+            metaTableName: 'bh-prod-Meta',
+          }),
+      ).toThrow(/owner@<id>\/repo@<id>/);
+    }
   });
 });

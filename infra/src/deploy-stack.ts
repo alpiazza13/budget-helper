@@ -7,17 +7,22 @@
  *
  * - GitHub's OIDC provider (`token.actions.githubusercontent.com`, audience `sts.amazonaws.com`).
  * - One role, trusted only for workflows running on `refs/heads/main` of `GITHUB_REPO` (owner decision D1b: GitHub Free,
- *   so no environments), and only `deploy.yml` may ask for a token (test). It may:
+ *   so no environments), and only `deploy.yml` may ask for a token (test). The subject must match the token exactly,
+ *   so a repository on GitHub's immutable subject needs `GITHUB_REPO` with its ids (`owner@<id>/repo@<id>`). It may:
  *   - assume CDK's deploy and file-publishing roles, which do the actual work. The deploy role hands templates to
  *     CloudFormation, whose execution role is CDK's default AdministratorAccess: an accepted risk, limited by the trust
  *     above and by deploys being started by hand (ADR-0030). Not the lookup role: it has AWS's ReadOnlyAccess, so it
- *     could read every table and raw email, and the app makes no CDK lookups (`cdk diff` uses the deploy role instead);
+ *     could read every table and raw email, and the app makes no CDK lookups;
+ *   - read the status and template of the pipeline's own stacks (`DescribeStacks`, `GetTemplate`): without the lookup
+ *     role, `cdk diff` and `cdk deploy` read the current templates with this role's own credentials;
  *   - read whether a data migration is recorded (`migration#<id>` keys of the Meta table, key attribute only), for the
  *     deploy job's guard (`pnpm deploy:check-migrations`). Nothing else in the tables directly.
  */
+import { GITHUB_REPO_PATTERN } from '@budget-helper/adapters';
 import { CfnOutput, Duration, Stack, type StackProps } from 'aws-cdk-lib';
 import { Effect, OidcProviderNative, PolicyStatement, Role, WebIdentityPrincipal } from 'aws-cdk-lib/aws-iam';
 import type { Construct } from 'constructs';
+import { PIPELINE_STACKS } from './settings.js';
 
 export const GITHUB_OIDC_URL = 'https://token.actions.githubusercontent.com';
 const GITHUB_OIDC_HOST = 'token.actions.githubusercontent.com';
@@ -25,7 +30,8 @@ const GITHUB_OIDC_HOST = 'token.actions.githubusercontent.com';
 export const CDK_QUALIFIER = 'hnb659fds';
 /**
  * The bootstrap roles `cdk deploy` and `cdk diff` need. Not image publishing (no container assets), and not lookup
- * (ReadOnlyAccess on the whole account; the CLI falls back to the deploy role when it can't assume it).
+ * (ReadOnlyAccess on the whole account). When the CLI can't assume the lookup role, it reads templates with the
+ * caller's own credentials, hence the CloudFormation read statement below.
  */
 export const CDK_ROLE_KINDS = ['deploy', 'file-publishing'] as const;
 /** A fixed name, so the role's ARN (the `AWS_DEPLOY_ROLE_ARN` repository secret) never changes. */
@@ -34,7 +40,10 @@ export const DEPLOY_ROLE_NAME = 'budget-helper-github-deploy';
 export const DEPLOY_REF = 'refs/heads/main';
 
 export interface DeployStackProps extends StackProps {
-  /** `owner/repo` (`GITHUB_REPO` from `.env.aws`). */
+  /**
+   * `GITHUB_REPO` from `.env.aws`, as the token's subject names the repository: `owner/repo`, or
+   * `owner@<id>/repo@<id>` with GitHub's immutable subject (the token's `sub` must match exactly).
+   */
   githubRepo: string;
   /** The Meta table's name (`bh-prod-Meta`), for the migration guard. */
   metaTableName: string;
@@ -45,7 +54,9 @@ export class DeployStack extends Stack {
 
   constructor(scope: Construct, id: string, props: DeployStackProps) {
     super(scope, id, props);
-    if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(props.githubRepo)) throw new Error('githubRepo must be owner/repo');
+    if (!GITHUB_REPO_PATTERN.test(props.githubRepo)) {
+      throw new Error('githubRepo must be owner/repo or owner@<id>/repo@<id>');
+    }
 
     const provider = new OidcProviderNative(this, 'GitHubOidc', {
       url: GITHUB_OIDC_URL,
@@ -70,6 +81,18 @@ export class DeployStack extends Stack {
         resources: CDK_ROLE_KINDS.map(
           (kind) =>
             `arn:aws:iam::${this.account}:role/cdk-${CDK_QUALIFIER}-${kind}-role-${this.account}-${this.region}`,
+        ),
+      }),
+    );
+
+    // `cdk diff` and `cdk deploy` read each stack's current template with the lookup role, and without it (not
+    // granted, above) with this role's own credentials: CDK falls back to them, not to the deploy role (the first
+    // pipeline run showed it). So: status and template of the pipeline's own stacks, nothing else in CloudFormation.
+    this.role.addToPolicy(
+      new PolicyStatement({
+        actions: ['cloudformation:DescribeStacks', 'cloudformation:GetTemplate'],
+        resources: PIPELINE_STACKS.map(
+          (name) => `arn:aws:cloudformation:${this.region}:${this.account}:stack/${name}/*`,
         ),
       }),
     );

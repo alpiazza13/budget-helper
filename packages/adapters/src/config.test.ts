@@ -173,7 +173,7 @@ describe('config', () => {
       expect(statusOf({ ...validEnv(), ALARM_EMAIL: 'not-an-address' }, 'ALARM_EMAIL')?.status).toBe('invalid');
     });
 
-    it('takes WEB_DOMAIN as a bare lowercase hostname (private) and GITHUB_REPO as owner/repo', () => {
+    it('takes WEB_DOMAIN as a bare lowercase hostname (private) and GITHUB_REPO as owner/repo or owner@id/repo@id', () => {
       expect(PRIVATE_KEYS).toContain('WEB_DOMAIN');
       expect(statusOf({ ...validEnv(), WEB_DOMAIN: 'budget.example.com' }, 'WEB_DOMAIN')?.status).toBe('set');
       for (const bad of ['https://budget.example.com', 'budget.example.com/', 'Budget.Example.com', 'localhost']) {
@@ -181,6 +181,12 @@ describe('config', () => {
       }
       expect(statusOf({ ...validEnv(), GITHUB_REPO: 'someone/budget-helper' }, 'GITHUB_REPO')?.status).toBe('set');
       expect(statusOf({ ...validEnv(), GITHUB_REPO: 'budget-helper' }, 'GITHUB_REPO')?.status).toBe('invalid');
+      // GitHub's immutable OIDC subject: both ids, or neither.
+      const immutable = 'someone@111/budget-helper@222';
+      expect(statusOf({ ...validEnv(), GITHUB_REPO: immutable }, 'GITHUB_REPO')?.status).toBe('set');
+      for (const bad of ['someone@111/budget-helper', 'someone/budget-helper@222', 'someone@x/budget-helper@222']) {
+        expect(statusOf({ ...validEnv(), GITHUB_REPO: bad }, 'GITHUB_REPO')?.status).toBe('invalid');
+      }
     });
   });
 
