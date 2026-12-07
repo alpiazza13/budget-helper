@@ -14,7 +14,8 @@ export type OwesCells = [number | null, number | null, number | null];
 
 export type MfaSplitResult =
   | { ok: true; owesCents: OwesCells }
-  /** `unknown_payer`: Who Paid isn't one of the three people. `too_few`: fewer than two people ticked, or only the payer. */
+  /** `unknown_payer`: Who Paid isn't one of the three people. `too_few`: fewer than two people ticked, or only the payer.
+   * `unknown_person`: a ticked name isn't one of the three (the editor only offers the three, so a caller's bug). */
   | { ok: false; reason: 'unknown_payer' | 'too_few' | 'unknown_person' };
 
 export function mfaSplit(input: {
