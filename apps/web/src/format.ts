@@ -16,7 +16,7 @@ export type TabLabels = Readonly<Record<TabKey, string>>;
  * the partner's name, so it is never built into the bundle; components get it through `useTabLabels()`.
  */
 export function tabLabels(partnerTabLabel: string = DEFAULT_PARTNER_TAB_LABEL): TabLabels {
-  return { spending: 'Spending', partner_spending: partnerTabLabel, calcio: 'Calcio' };
+  return { spending: 'Spending', partner_spending: partnerTabLabel, calcio: 'Calcio', mfa_money: 'MFA money' };
 }
 
 /** The default names, before the sync status has loaded. */
@@ -85,6 +85,9 @@ function summarizeOp(op: Operation): Omit<SuggestionSummary, 'more'> {
       description: op.row.notes || op.row.location,
       amountCents: op.row.priceCents,
     };
+  }
+  if (op.tabKey === 'mfa_money') {
+    return { tab: 'mfa_money', date: op.row.date, description: op.row.item, amountCents: op.row.priceCents };
   }
   return {
     tab: op.tabKey,

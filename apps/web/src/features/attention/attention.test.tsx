@@ -5,7 +5,7 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { detail, ID1, sourceEmail, suggestion } from '../../test/factories';
 import { renderApp } from '../../test/render';
-import { ME, server } from '../../test/server';
+import { ME, server, SYNC_STATUS } from '../../test/server';
 
 const receipt = sourceEmail();
 const request = sourceEmail({
@@ -110,6 +110,7 @@ describe('Needs attention', () => {
           gmailAccount: 'inbox@example.com',
           partnerReviewLabel: 'Ask partner',
           partnerTabLabel: 'Partner spending',
+          mfaOwesHeaders: SYNC_STATUS.mfaOwesHeaders,
         }),
       ),
     );
@@ -320,6 +321,7 @@ describe('Needs attention: Couldn’t be read (messages sync gave up on)', () =>
           gmailAccount: 'inbox@example.com',
           partnerReviewLabel: 'Ask partner',
           partnerTabLabel: 'Partner spending',
+          mfaOwesHeaders: SYNC_STATUS.mfaOwesHeaders,
         }),
       ),
     );

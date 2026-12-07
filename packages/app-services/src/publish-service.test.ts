@@ -152,6 +152,62 @@ describe('approve', () => {
     expect(lock.held.has(publishLockName(s.id))).toBe(false);
   });
 
+  describe('an MFA money row (issue #40)', () => {
+    const mfa = {
+      type: 'append' as const,
+      tabKey: 'mfa_money' as const,
+      row: {
+        item: 'Corner Deli',
+        date: '2026-11-20',
+        priceCents: 2350,
+        whoPaid: 'First Last',
+        owesCents: [783, 783, null] as [number, number, null],
+      },
+    };
+
+    it('a card purchase kept on Spending and added to MFA money: both written, only the Spending row remembered', async () => {
+      const s = await store(suggestion(1));
+      const out = await service().approve(s.id, 0, USER, [appendOp(), mfa]);
+      expect(out.status).toBe('published');
+      expect(sheets.row('spending', 5)).toEqual(spendingRow());
+      expect(sheets.row('mfa_money', 2)).toEqual(mfa.row);
+      expect(out.opStatus).toEqual([
+        { index: 0, state: 'done', rowNumber: 5 },
+        { index: 1, state: 'done', rowNumber: 2 },
+      ]);
+      expect(memory.entries.get('merchant#corner deli')?.map((e) => e.tabKey)).toEqual(['spending']);
+    });
+
+    it('a retry finds an MFA row whose response was lost (owes amounts compared cell by cell)', async () => {
+      const s = await store(suggestion(1, { operations: [mfa], aiOperations: [mfa] }));
+      sheets.afterWrite = () => new GoogleApiError('sheets', 'writeRow', 503, 'UNAVAILABLE');
+      expect((await service().approve(s.id, 0, USER)).status).toBe('publish_failed');
+      sheets.afterWrite = undefined;
+      clock.advance(PUBLISH_LOCK_TTL_MS + 1);
+      const out = await service().retry(s.id, (await suggestions.get(s.id))?.version ?? 0, USER);
+      expect(out.status).toBe('published');
+      expect(sheets.writes).toHaveLength(1);
+    });
+
+    it('its header is checked with the configured owes headers: a mismatch writes nothing on any tab', async () => {
+      const s = await store(suggestion(1));
+      const swapped = [
+        'Item',
+        'Date',
+        'Price',
+        'Who Paid',
+        'Friend One owes First Last',
+        'Partner Name owes First Last',
+        'Partner Name owes Friend One',
+        'notes',
+      ];
+      sheets.headers.set('mfa_money', swapped);
+      const out = await service().approve(s.id, 0, USER, [appendOp(), mfa]);
+      expect(out.publishError).toBe('schema_mismatch: mfa_money');
+      expect(sheets.writes).toHaveLength(0);
+    });
+  });
+
   it('a header mismatch fails with schema_mismatch and writes nothing', async () => {
     const s = await store(suggestion(1));
     sheets.headers.set('spending', ['Date', 'Desc', 'Category', 'Method', 'Price', 'Period']);

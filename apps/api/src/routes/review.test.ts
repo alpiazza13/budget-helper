@@ -431,8 +431,45 @@ describe('meta', () => {
     const res = (await (await get('/api/meta/tabs')).json()) as {
       tabs: { tabKey: string; categories: string[]; methods: string[] }[];
     };
-    expect(res.tabs.map((x) => x.tabKey)).toEqual(['spending', 'partner_spending', 'calcio']);
+    expect(res.tabs.map((x) => x.tabKey)).toEqual(['spending', 'partner_spending', 'calcio', 'mfa_money']);
     expect(res.tabs[0]).toMatchObject({ categories: ['Food'], methods: ['Autograph Card', 'Venmo'] });
+  });
+
+  it('approves a suggestion with a Spending row and an MFA money row: both land in the sheet (issue #40)', async () => {
+    const s = suggestion(1);
+    await t.stores.suggestions.create(s);
+    const mfa = {
+      type: 'append',
+      tabKey: 'mfa_money',
+      row: {
+        item: 'Corner Deli',
+        date: '2026-11-20',
+        priceCents: 3000,
+        whoPaid: 'First Last',
+        owesCents: [1000, 1000, null],
+      },
+    };
+    const res = await send('POST', `/api/suggestions/${s.id}/approve`, {
+      version: 0,
+      operations: [...s.operations, mfa],
+    });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { status: string }).status).toBe('published');
+    expect(t.stores.sheets.row('mfa_money', 2)).toEqual(mfa.row);
+  });
+
+  it('refuses an MFA row without a payer, or with a fractional owes amount (validation_failed)', async () => {
+    const s = suggestion(1);
+    await t.stores.suggestions.create(s);
+    const row = { item: 'x', date: '2026-11-20', priceCents: 300, whoPaid: '', owesCents: [100, 100, null] };
+    for (const bad of [row, { ...row, whoPaid: 'First Last', owesCents: [1.5, 100, null] }]) {
+      const res = await send('POST', `/api/suggestions/${s.id}/approve`, {
+        version: 0,
+        operations: [{ type: 'append', tabKey: 'mfa_money', row: bad }],
+      });
+      expect(res.status).toBe(400);
+    }
+    expect(t.stores.sheets.writes).toHaveLength(0);
   });
 
   it("the sheet's Category and Method dropdowns when it has them", async () => {

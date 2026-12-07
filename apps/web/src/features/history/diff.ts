@@ -20,10 +20,24 @@ const rowField =
     return v === undefined || v === '' ? undefined : show(v);
   };
 
+/** One owes column of an MFA row (issue #40); labelled by column letter, since the headers name people. */
+const owesField =
+  (i: number): Field['value'] =>
+  (op) => {
+    if (op.type !== 'append' || op.tabKey !== 'mfa_money') return undefined;
+    const c = op.row.owesCents[i];
+    return c === null || c === undefined ? undefined : formatCents(c);
+  };
+
 const fields = (labels: TabLabels): Field[] => [
   { label: 'Tab', value: (op) => labels[op.tabKey] },
+  { label: 'Item', value: rowField('item') },
   { label: 'Date', value: rowField('date', (v) => formatDate(String(v))) },
   { label: 'Description', value: rowField('description') },
+  { label: 'Who Paid', value: rowField('whoPaid') },
+  { label: 'Owes (column E)', value: owesField(0) },
+  { label: 'Owes (column F)', value: owesField(1) },
+  { label: 'Owes (column G)', value: owesField(2) },
   { label: 'Category', value: rowField('category') },
   { label: 'Method', value: rowField('method') },
   { label: 'Duration', value: rowField('durationMinutes', (v) => `${String(v)} min`) },

@@ -1148,6 +1148,23 @@ export interface paths {
                             tabKey: "calcio";
                             /** @enum {string} */
                             type: "append";
+                        } | {
+                            row: {
+                                date: string;
+                                item: string;
+                                notes?: string;
+                                owesCents: [
+                                    number | null,
+                                    number | null,
+                                    number | null
+                                ];
+                                priceCents: number;
+                                whoPaid: string;
+                            };
+                            /** @enum {string} */
+                            tabKey: "mfa_money";
+                            /** @enum {string} */
+                            type: "append";
                         }) | {
                             deltaCents: number;
                             rowRef?: {
@@ -1386,6 +1403,23 @@ export interface paths {
                             };
                             /** @enum {string} */
                             tabKey: "calcio";
+                            /** @enum {string} */
+                            type: "append";
+                        } | {
+                            row: {
+                                date: string;
+                                item: string;
+                                notes?: string;
+                                owesCents: [
+                                    number | null,
+                                    number | null,
+                                    number | null
+                                ];
+                                priceCents: number;
+                                whoPaid: string;
+                            };
+                            /** @enum {string} */
+                            tabKey: "mfa_money";
                             /** @enum {string} */
                             type: "append";
                         }) | {
@@ -2211,6 +2245,23 @@ export interface components {
                     tabKey: "calcio";
                     /** @enum {string} */
                     type: "append";
+                } | {
+                    row: {
+                        date: string;
+                        item: string;
+                        notes?: string;
+                        owesCents: [
+                            number | null,
+                            number | null,
+                            number | null
+                        ];
+                        priceCents: number;
+                        whoPaid: string;
+                    };
+                    /** @enum {string} */
+                    tabKey: "mfa_money";
+                    /** @enum {string} */
+                    type: "append";
                 }) | {
                     deltaCents: number;
                     rowRef?: {
@@ -2276,6 +2327,23 @@ export interface components {
                     };
                     /** @enum {string} */
                     tabKey: "calcio";
+                    /** @enum {string} */
+                    type: "append";
+                } | {
+                    row: {
+                        date: string;
+                        item: string;
+                        notes?: string;
+                        owesCents: [
+                            number | null,
+                            number | null,
+                            number | null
+                        ];
+                        priceCents: number;
+                        whoPaid: string;
+                    };
+                    /** @enum {string} */
+                    tabKey: "mfa_money";
                     /** @enum {string} */
                     type: "append";
                 }) | {
@@ -2522,6 +2590,23 @@ export interface components {
                 tabKey: "calcio";
                 /** @enum {string} */
                 type: "append";
+            } | {
+                row: {
+                    date: string;
+                    item: string;
+                    notes?: string;
+                    owesCents: [
+                        number | null,
+                        number | null,
+                        number | null
+                    ];
+                    priceCents: number;
+                    whoPaid: string;
+                };
+                /** @enum {string} */
+                tabKey: "mfa_money";
+                /** @enum {string} */
+                type: "append";
             }) | {
                 deltaCents: number;
                 rowRef?: {
@@ -2587,6 +2672,23 @@ export interface components {
                 };
                 /** @enum {string} */
                 tabKey: "calcio";
+                /** @enum {string} */
+                type: "append";
+            } | {
+                row: {
+                    date: string;
+                    item: string;
+                    notes?: string;
+                    owesCents: [
+                        number | null,
+                        number | null,
+                        number | null
+                    ];
+                    priceCents: number;
+                    whoPaid: string;
+                };
+                /** @enum {string} */
+                tabKey: "mfa_money";
                 /** @enum {string} */
                 type: "append";
             }) | {
@@ -2731,6 +2833,23 @@ export interface components {
                     tabKey: "calcio";
                     /** @enum {string} */
                     type: "append";
+                } | {
+                    row: {
+                        date: string;
+                        item: string;
+                        notes?: string;
+                        owesCents: [
+                            number | null,
+                            number | null,
+                            number | null
+                        ];
+                        priceCents: number;
+                        whoPaid: string;
+                    };
+                    /** @enum {string} */
+                    tabKey: "mfa_money";
+                    /** @enum {string} */
+                    type: "append";
                 }) | {
                     deltaCents: number;
                     rowRef?: {
@@ -2796,6 +2915,23 @@ export interface components {
                     };
                     /** @enum {string} */
                     tabKey: "calcio";
+                    /** @enum {string} */
+                    type: "append";
+                } | {
+                    row: {
+                        date: string;
+                        item: string;
+                        notes?: string;
+                        owesCents: [
+                            number | null,
+                            number | null,
+                            number | null
+                        ];
+                        priceCents: number;
+                        whoPaid: string;
+                    };
+                    /** @enum {string} */
+                    tabKey: "mfa_money";
                     /** @enum {string} */
                     type: "append";
                 }) | {
@@ -2902,6 +3038,23 @@ export interface components {
                     tabKey: "calcio";
                     /** @enum {string} */
                     type: "append";
+                } | {
+                    row: {
+                        date: string;
+                        item: string;
+                        notes?: string;
+                        owesCents: [
+                            number | null,
+                            number | null,
+                            number | null
+                        ];
+                        priceCents: number;
+                        whoPaid: string;
+                    };
+                    /** @enum {string} */
+                    tabKey: "mfa_money";
+                    /** @enum {string} */
+                    type: "append";
                 }) | {
                     deltaCents: number;
                     rowRef?: {
@@ -2967,6 +3120,23 @@ export interface components {
                     };
                     /** @enum {string} */
                     tabKey: "calcio";
+                    /** @enum {string} */
+                    type: "append";
+                } | {
+                    row: {
+                        date: string;
+                        item: string;
+                        notes?: string;
+                        owesCents: [
+                            number | null,
+                            number | null,
+                            number | null
+                        ];
+                        priceCents: number;
+                        whoPaid: string;
+                    };
+                    /** @enum {string} */
+                    tabKey: "mfa_money";
                     /** @enum {string} */
                     type: "append";
                 }) | {
@@ -3069,6 +3239,11 @@ export interface components {
             lastRunAt?: string;
             /** Format: date-time */
             lastSuccessAt?: string;
+            mfaOwesHeaders: [
+                string,
+                string,
+                string
+            ];
             partnerReviewLabel: string;
             partnerTabLabel: string;
             pendingCount: number;
@@ -3083,7 +3258,7 @@ export interface components {
                 locations: string[];
                 methods: string[];
                 /** @enum {string} */
-                tabKey: "spending" | "partner_spending" | "calcio";
+                tabKey: "spending" | "partner_spending" | "calcio" | "mfa_money";
             }[];
         };
     };

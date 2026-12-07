@@ -11,11 +11,16 @@
  *   add can be removed unless it is the only row left or a reimbursement comes after it. Edits keep each adjust's
  *   picked row by position (`withStoredRowRefs`), so an adjust must never move: adding at the end and removing only
  *   rows with no adjust after them keep every adjust at its index. Adjusts themselves are never added or removed.
+ * - A row can go to the MFA money tab (issue #40, ADR-0032): Item · Date · Price · Who Paid · three owes amounts ·
+ *   notes. Who Paid picks one of the three people named by the owes headers, or takes another name; the owes amounts
+ *   may be blank or negative, and "Split price" fills them (`mfaSplit`). MFA rows are left out of the rows total.
  */
 import {
   CalcioRow,
+  MfaMoneyRow,
   SpendingRow,
   type DraftRow,
+  type MfaPeople,
   type Operation,
   type RowRef,
   type SpendingTabKey,
@@ -23,7 +28,7 @@ import {
   type TabKey,
   type TabMeta,
 } from '@budget-helper/contracts';
-import { formatCents, parseMoneyToCents } from '@budget-helper/domain';
+import { formatCents, mfaSplit, parseMoneyToCents } from '@budget-helper/domain';
 
 export interface SpendingFields {
   date: string;
@@ -43,10 +48,21 @@ export interface CalcioFields {
   period: string;
 }
 
+export interface MfaFields {
+  item: string;
+  date: string;
+  price: string;
+  whoPaid: string;
+  /** Columns E, F, G as typed; blank = an empty cell. */
+  owes: [string, string, string];
+  notes: string;
+}
+
 export type OpDraft =
   /** `tabKey: null`: no tab chosen yet (unknown card, or a fallback draft without one). */
   | { type: 'append-spending'; tabKey: SpendingTabKey | null; fields: SpendingFields }
   | { type: 'append-calcio'; fields: CalcioFields }
+  | { type: 'append-mfa'; fields: MfaFields }
   /** `rowRef` is the stored one, shown read-only; only pick-row changes it. */
   | { type: 'adjust'; tabKey: SpendingTabKey; delta: string; rowRef?: RowRef };
 
@@ -71,6 +87,20 @@ export function fromOperation(op: Operation): OpDraft {
       tabKey: op.tabKey,
       delta: centsToInput(op.deltaCents),
       ...(op.rowRef === undefined ? {} : { rowRef: op.rowRef }),
+    };
+  }
+  if (op.tabKey === 'mfa_money') {
+    const r = op.row;
+    return {
+      type: 'append-mfa',
+      fields: {
+        item: r.item,
+        date: r.date,
+        price: centsToInput(r.priceCents),
+        whoPaid: r.whoPaid,
+        owes: r.owesCents.map((c) => (c === null ? '' : centsToInput(c))) as [string, string, string],
+        notes: r.notes ?? '',
+      },
     };
   }
   if (op.tabKey === 'calcio') {
@@ -127,9 +157,22 @@ export function addedRowDraft(drafts: readonly OpDraft[]): OpDraft {
   const last = drafts.findLast((d) => d.type !== 'adjust');
   const blank = newAppendDraft();
   if (last === undefined || blank.type !== 'append-spending') return blank;
-  const f = last.fields;
-  if (last.type === 'append-calcio') return { ...blank, fields: { ...blank.fields, date: f.date, period: f.period } };
+  if (last.type === 'append-calcio') {
+    return { ...blank, fields: { ...blank.fields, date: last.fields.date, period: last.fields.period } };
+  }
+  if (last.type === 'append-mfa') {
+    return { ...blank, fields: { ...blank.fields, date: last.fields.date, description: last.fields.item } };
+  }
   return { ...blank, fields: { ...last.fields, price: '' } };
+}
+
+/**
+ * The price an MFA row moved to at index `i` starts with when it has none: the nearest row before it with a price
+ * (owner decision Q6: a row added for the MFA tab is usually the same money as the purchase's row).
+ */
+export function priceBefore(drafts: readonly OpDraft[], i: number): string {
+  const before = drafts.slice(0, i).findLast((d) => d.type !== 'adjust' && d.fields.price.trim() !== '');
+  return before === undefined || before.type === 'adjust' ? '' : before.fields.price;
 }
 
 /**
@@ -154,11 +197,15 @@ export function emailAmountCents(s: Pick<Suggestion, 'kind' | 'parsedEvent'>): n
   return undefined;
 }
 
-/** The total of the rows to add, in cents; `undefined` while any of their prices isn't an amount yet. */
+/** The spending and calcio rows to add: what the email's amount is compared with. MFA rows track the same money
+ * again, or move it off the budget, so they never count (owner decision D3, issue #40). */
+export const countsTowardTotal = (d: OpDraft) => d.type === 'append-spending' || d.type === 'append-calcio';
+
+/** The total of the rows to add (not MFA rows), in cents; `undefined` while any of their prices isn't an amount yet. */
 export function rowsTotalCents(drafts: readonly OpDraft[]): number | undefined {
   let total = 0;
   for (const d of drafts) {
-    if (d.type === 'adjust') continue;
+    if (!countsTowardTotal(d)) continue;
     const cents = parseMoneyToCents(d.fields.price);
     if (cents === undefined) return undefined;
     total += cents;
@@ -166,29 +213,70 @@ export function rowsTotalCents(drafts: readonly OpDraft[]): number | undefined {
   return total;
 }
 
-/** Move an append to another tab. Between the two spending tabs nothing else changes; to or from calcio the
- * date and price carry over, and the description becomes the notes (or back). */
-export function changeTab(d: OpDraft, tab: TabKey): OpDraft {
+/** A row's main text: the description, calcio's notes or the MFA item, carried over when the tab changes. */
+function mainText(d: Exclude<OpDraft, { type: 'adjust' }>): string {
+  if (d.type === 'append-calcio') return d.fields.notes;
+  if (d.type === 'append-mfa') return d.fields.item;
+  return d.fields.description;
+}
+
+/**
+ * Move an append to another tab. Between the two spending tabs nothing else changes; otherwise the date and price
+ * carry over and the description becomes calcio's notes or the MFA item (or back). An MFA row starts with Who Paid
+ * set to `opts.defaultPayer` and blank owes amounts, and takes `opts.price` when the row has no price yet (Q6).
+ */
+export function changeTab(
+  d: OpDraft,
+  tab: TabKey,
+  opts: { defaultPayer?: string | undefined; price?: string | undefined } = {},
+): OpDraft {
   if (d.type === 'adjust') return d;
+  const text = mainText(d);
+  const { date, price } = d.fields;
+  const period = d.type === 'append-mfa' ? '' : d.fields.period;
   if (tab === 'calcio') {
     if (d.type === 'append-calcio') return d;
-    const f = d.fields;
+    return { type: 'append-calcio', fields: { date, duration: '', location: '', price, notes: text, period } };
+  }
+  if (tab === 'mfa_money') {
+    if (d.type === 'append-mfa') return d;
     return {
-      type: 'append-calcio',
-      fields: { date: f.date, duration: '', location: '', price: f.price, notes: f.description, period: f.period },
+      type: 'append-mfa',
+      fields: {
+        item: text,
+        date,
+        price: price.trim() === '' ? (opts.price ?? '') : price,
+        whoPaid: opts.defaultPayer ?? '',
+        owes: ['', '', ''],
+        notes: '',
+      },
     };
   }
   if (d.type === 'append-spending') return { ...d, tabKey: tab };
-  const f = d.fields;
   return {
     type: 'append-spending',
     tabKey: tab,
-    fields: { date: f.date, description: f.notes, category: '', method: '', price: f.price, period: f.period },
+    fields: { date, description: text, category: '', method: '', price, period },
   };
 }
 
+/**
+ * "Split price": the MFA row with its owes amounts filled from its price, payer and the people ticked (`mfaSplit`);
+ * `undefined` when it can't be split (no valid price, Who Paid isn't one of the three, fewer than two ticked or only
+ * the payer), which is when the button is disabled.
+ */
+export function splitFields(f: MfaFields, people: MfaPeople, between: readonly string[]): MfaFields | undefined {
+  const priceCents = parseMoneyToCents(f.price);
+  if (priceCents === undefined) return undefined;
+  const r = mfaSplit({ priceCents, payer: f.whoPaid, between, people });
+  if (!r.ok) return undefined;
+  return { ...f, owes: r.owesCents.map((c) => (c === null ? '' : centsToInput(c))) as [string, string, string] };
+}
+
 export function tabOf(d: OpDraft): TabKey | null {
-  return d.type === 'append-calcio' ? 'calcio' : d.tabKey;
+  if (d.type === 'append-calcio') return 'calcio';
+  if (d.type === 'append-mfa') return 'mfa_money';
+  return d.tabKey;
 }
 
 export function choicesFor(tabs: readonly TabMeta[] | undefined, tab: TabKey | null): Choices {
@@ -209,7 +297,7 @@ function zodErrors(issues: readonly { path: readonly PropertyKey[] }[], into: Fi
   for (const issue of issues) {
     const key = String(issue.path[0] ?? '');
     const field = FIELD_OF[key] ?? key;
-    into[field] ??= field === 'description' || field === 'location' ? 'Required' : 'Invalid value';
+    into[field] ??= ['description', 'location', 'item', 'whoPaid'].includes(field) ? 'Required' : 'Invalid value';
   }
 }
 
@@ -237,6 +325,28 @@ export function toOperation(d: OpDraft, choices: Choices): OpResult {
       ok: true,
       op: { type: 'adjust', tabKey: d.tabKey, deltaCents: delta, ...(d.rowRef ? { rowRef: d.rowRef } : {}) },
     };
+  }
+  if (d.type === 'append-mfa') {
+    const f = d.fields;
+    const priceCents = money(errors, 'price', f.price);
+    // Blank owes cells stay blank (null); anything typed must be an amount. Errors are `owes0`..`owes2`.
+    const owesCents = f.owes.map((text, i) => {
+      if (text.trim() === '') return null;
+      const cents = parseMoneyToCents(text);
+      if (cents === undefined) errors[`owes${i}`] = 'Not an amount (e.g. -12.34)';
+      return cents ?? null;
+    });
+    const parsed = MfaMoneyRow.safeParse({
+      item: f.item,
+      date: f.date,
+      priceCents: priceCents ?? 0,
+      whoPaid: f.whoPaid,
+      owesCents,
+      notes: f.notes,
+    });
+    if (!parsed.success) zodErrors(parsed.error.issues, errors);
+    if (Object.keys(errors).length > 0 || !parsed.success) return { ok: false, errors };
+    return { ok: true, op: { type: 'append', tabKey: 'mfa_money', row: parsed.data } };
   }
   if (d.type === 'append-calcio') {
     const f = d.fields;

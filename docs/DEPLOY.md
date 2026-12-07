@@ -35,7 +35,7 @@ Keep `GOOGLE_SERVICE_ACCOUNT_KEY_FILE`: `ssm:put` stores the file's JSON as `GOO
 
 | Scope | Read by | Keys |
 |---|---|---|
-| `shared` | both Lambdas | identity and routing (`SELF_*`, `PARTNER_NAMES`, `VENMO_DIRECT_OWNER`, `CARD_ROUTES`, `CALCIO_SUBJECT_REGEX`), Gmail (`GMAIL_*`), Sheets (`GOOGLE_SERVICE_ACCOUNT_KEY_JSON`, `BUDGET_SPREADSHEET_ID`, `TAB_*`) |
+| `shared` | both Lambdas | identity and routing (`SELF_*`, `PARTNER_NAMES`, `VENMO_DIRECT_OWNER`, `CARD_ROUTES`, `CALCIO_SUBJECT_REGEX`), Gmail (`GMAIL_*`), Sheets (`GOOGLE_SERVICE_ACCOUNT_KEY_JSON`, `BUDGET_SPREADSHEET_ID`, `TAB_*`, `MFA_MONEY_OWES_HEADERS`) |
 | `api` | API Lambda | `APP_BASE_URL`, `LOGIN_OAUTH_CLIENT_ID`, `LOGIN_OAUTH_CLIENT_SECRET`, `SESSION_JWT_SECRET`, `PARTNER_REVIEW_LABEL`, `PARTNER_TAB_LABEL` |
 | `sync` | sync Lambda | `SUGGESTER`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL_ID` |
 
@@ -87,6 +87,8 @@ After merging a PR: GitHub → **Actions → Deploy → Run workflow**, branch `
 2. Mode **`deploy`**: the same checks, then `cdk deploy` of those three stacks (about 5–10 minutes; CloudFront is the slow part). A code change restarts the Lambdas, so new config is read too.
 
 Starting the run is the approval (the repository is private on GitHub Free: no required reviewers, ADR-0030). A run refuses anything but `main`; a second one waits for the first. From the laptop it still works the old way: `pnpm build:web && pnpm cdk diff --profile budget-helper`, then `pnpm cdk deploy --all --profile budget-helper` (with `GITHUB_REPO` set this includes the Deploy stack). Changed config only: "Changing config" above, no deploy needed.
+
+**A release that adds a required config key** (e.g. `TAB_MFA_MONEY_TITLE` and `MFA_MONEY_OWES_HEADERS`, issue #40): add the keys to `.env.aws` and `pnpm secrets:gitleaks`, check the Actions `diff`, then run `pnpm ssm:put` **from the merged `main`** (`git switch main && git pull` first: an older checkout doesn't know the new keys and skips them without a word; its output must list both keys, as `create` the first time) and start the `deploy` **right after**. Neither order is gap-free: the old code refuses SSM parameters it doesn't know (`unexpected SSM parameter`), and the new code refuses to start without its required keys. Putting the keys first keeps the gap small: warm Lambdas read SSM only at their cold start, so they keep working, and only a cold start of the old code fails until the deploy (5–10 minutes) has replaced it. A failed cold start can raise `ApiErrors` or `SyncErrors` once; they clear by themselves. After the deploy, **reload any open app tab**: the old web app can't read the new sync status, tab list or MFA rows (the contracts are strict), so it shows errors until reloaded. Nothing is written wrongly meanwhile.
 
 **A deploy that bumps a `*_SCHEMA_VERSION`**: stop the writers, migrate, deploy, start them again ([ADR-0015](adr/0015-schema-versions-and-migrations.md)). Old code still running after the migration can write items in the old shape that the recorded migration won't revisit, and a write during the migration makes it stop (re-run it; RUNBOOK). The pipeline's migration guard refuses to deploy until the migration is recorded, but it can't tell whether the Lambdas were stopped first:
 ```

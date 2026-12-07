@@ -20,6 +20,10 @@ export function toWire(op: Operation): WireOperation {
     const { period, ...row } = op.row;
     return { type: 'append', tabKey: 'calcio', row: { ...row, ...(period === undefined ? {} : { period }) } };
   }
+  if (op.tabKey === 'mfa_money') {
+    const { notes, ...row } = op.row;
+    return { type: 'append', tabKey: 'mfa_money', row: { ...row, ...(notes === undefined ? {} : { notes }) } };
+  }
   const { period, ...row } = op.row;
   return { type: 'append', tabKey: op.tabKey, row: { ...row, ...(period === undefined ? {} : { period }) } };
 }

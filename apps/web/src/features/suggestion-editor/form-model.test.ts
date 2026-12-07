@@ -1,19 +1,25 @@
-import type { Operation, TabMeta, VenmoPaymentEvent } from '@budget-helper/contracts';
+import { parseMfaOwesHeaders, type Operation, type TabMeta, type VenmoPaymentEvent } from '@budget-helper/contracts';
 import { describe, expect, it } from 'vitest';
-import { TABS } from '../../test/server';
+import { SYNC_STATUS, TABS } from '../../test/server';
 import {
   addedRowDraft,
   canRemoveRow,
   centsToInput,
   changeTab,
   checkForm,
+  countsTowardTotal,
   emailAmountCents,
   fromOperation,
   isDirty,
   newAppendDraft,
+  NO_CHOICES,
   pickOptions,
+  priceBefore,
   rowsTotalCents,
+  splitFields,
+  tabOf,
   toOperation,
+  type MfaFields,
   type OpDraft,
 } from './form-model';
 
@@ -66,7 +72,7 @@ describe('spending rows', () => {
     const blank = toOperation(spendingDraft({ period: '  ' }), spendingChoices);
     expect(blank.ok && blank.op.type === 'append' && 'period' in blank.op.row && blank.op.row.period).toBeFalsy();
     const typed = toOperation(spendingDraft({ period: '11/17' }), spendingChoices);
-    expect(typed.ok && typed.op.type === 'append' && typed.op.row.period).toBe('11/17');
+    expect(typed.ok && typed.op.type === 'append' && 'period' in typed.op.row && typed.op.row.period).toBe('11/17');
   });
 
   it('accepts only a category and method from the lists', () => {
@@ -278,5 +284,110 @@ describe('several rows (issue #39)', () => {
     expect(emailAmountCents({ kind: 'venmo_payment', parsedEvent: venmo })).toBe(1500);
     expect(emailAmountCents({ kind: 'reimbursement', parsedEvent: venmo })).toBeUndefined();
     expect(emailAmountCents({ kind: 'manual' })).toBeUndefined();
+  });
+});
+
+describe('MFA money rows (issue #40)', () => {
+  const parsed = parseMfaOwesHeaders(SYNC_STATUS.mfaOwesHeaders);
+  if (!parsed.ok) throw new Error('test headers must parse');
+  const people = parsed.value;
+  const mfa: Operation = {
+    type: 'append',
+    tabKey: 'mfa_money',
+    row: {
+      item: 'Dinner',
+      date: '2026-11-20',
+      priceCents: 9000,
+      whoPaid: 'First Last',
+      owesCents: [3000, 3000, null],
+    },
+  };
+  const mfaDraft = (over: Partial<MfaFields> = {}): OpDraft => {
+    const d = fromOperation(mfa);
+    if (d.type !== 'append-mfa') throw new Error('expected an MFA draft');
+    return { ...d, fields: { ...d.fields, ...over } };
+  };
+  const fieldsOf = (d: OpDraft): MfaFields => {
+    if (d.type !== 'append-mfa') throw new Error('expected an MFA draft');
+    return d.fields;
+  };
+
+  it('round-trips, with blank owes cells as blanks', () => {
+    expect(fieldsOf(mfaDraft()).owes).toEqual(['30.00', '30.00', '']);
+    expect(toOperation(mfaDraft(), NO_CHOICES)).toEqual({ ok: true, op: mfa });
+    expect(tabOf(mfaDraft())).toBe('mfa_money');
+  });
+
+  it('accepts negative amounts, a Who Paid outside the three and notes', () => {
+    const r = toOperation(
+      mfaDraft({ price: '-12', whoPaid: 'Someone Else', owes: ['', '-4', ''], notes: 'refund' }),
+      NO_CHOICES,
+    );
+    expect(r).toMatchObject({
+      ok: true,
+      op: { row: { priceCents: -1200, whoPaid: 'Someone Else', owesCents: [null, -400, null], notes: 'refund' } },
+    });
+  });
+
+  it('needs an item, a date, a price and who paid; owes must be amounts', () => {
+    const r = toOperation(
+      mfaDraft({ item: ' ', date: '', price: '', whoPaid: '', owes: ['x', '', '1.234'] }),
+      NO_CHOICES,
+    );
+    expect(!r.ok && r.errors).toMatchObject({
+      item: 'Required',
+      date: 'Invalid value',
+      price: 'Required',
+      whoPaid: 'Required',
+      owes0: 'Not an amount (e.g. -12.34)',
+      owes2: 'Not an amount (e.g. -12.34)',
+    });
+  });
+
+  it('moving a row to MFA carries date, price and description; Who Paid defaults; owes blank (Q6)', () => {
+    const moved = changeTab(spendingDraft(), 'mfa_money', { defaultPayer: 'First Last', price: '99' });
+    expect(fieldsOf(moved)).toEqual({
+      item: 'Corner Grocer',
+      date: '2026-11-20',
+      price: '42.17',
+      whoPaid: 'First Last',
+      owes: ['', '', ''],
+      notes: '',
+    });
+    // A row with no price yet takes the price before it.
+    expect(fieldsOf(changeTab(spendingDraft({ price: '' }), 'mfa_money', { price: '99' })).price).toBe('99');
+    // And back: the item becomes the description.
+    const back = changeTab(moved, 'spending');
+    expect(back).toMatchObject({
+      type: 'append-spending',
+      tabKey: 'spending',
+      fields: { description: 'Corner Grocer' },
+    });
+  });
+
+  it('a row added after an MFA row copies its date and item', () => {
+    expect(addedRowDraft([mfaDraft()])).toMatchObject({
+      type: 'append-spending',
+      tabKey: null,
+      fields: { date: '2026-11-20', description: 'Dinner', price: '' },
+    });
+    expect(priceBefore([spendingDraft({ price: '12' }), mfaDraft()], 1)).toBe('12');
+    expect(priceBefore([mfaDraft({ price: '' })], 0)).toBe('');
+  });
+
+  it('is left out of the rows total', () => {
+    expect(countsTowardTotal(mfaDraft())).toBe(false);
+    expect(rowsTotalCents([spendingDraft({ price: '30' }), mfaDraft({ price: 'not yet' })])).toBe(3000);
+  });
+
+  it('splits the price between the people ticked', () => {
+    const all = splitFields(fieldsOf(mfaDraft({ price: '100', owes: ['', '', '9'] })), people, people.people);
+    expect(all?.owes).toEqual(['33.33', '33.33', '']);
+    const two = splitFields(fieldsOf(mfaDraft({ price: '100' })), people, ['First Last', 'Friend One']);
+    expect(two?.owes).toEqual(['', '50.00', '']);
+    // Not one of the three, too few people, or no price: no split.
+    expect(splitFields(fieldsOf(mfaDraft({ whoPaid: 'Someone Else' })), people, people.people)).toBeUndefined();
+    expect(splitFields(fieldsOf(mfaDraft()), people, ['First Last'])).toBeUndefined();
+    expect(splitFields(fieldsOf(mfaDraft({ price: '' })), people, people.people)).toBeUndefined();
   });
 });

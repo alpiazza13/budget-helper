@@ -18,6 +18,7 @@ import {
   FakeSheetBook,
   FakeSuggestions,
   FakeSyncTrigger,
+  TEST_MFA_OWES_HEADERS,
   testIds,
 } from './testing/fakes.js';
 
@@ -774,6 +775,7 @@ describe('sync now', () => {
       gmailAccount: 'inbox@example.com',
       partnerReviewLabel: 'Ask Partner Name',
       partnerTabLabel: 'Partner Name spending',
+      mfaOwesHeaders: [...TEST_MFA_OWES_HEADERS],
     });
   });
 
@@ -788,10 +790,19 @@ describe('tabs and rules', () => {
   it('tab metadata: headers, categories (cached 6 h) and methods per tab', async () => {
     sheets.type('spending', 2, spendingRow({ category: 'Food' }));
     const tabs = await service().tabs();
-    expect(tabs.map((t) => t.tabKey)).toEqual(['spending', 'partner_spending', 'calcio']);
+    expect(tabs.map((t) => t.tabKey)).toEqual(['spending', 'partner_spending', 'calcio', 'mfa_money']);
     expect(tabs[0]).toMatchObject({ categories: ['Food'], methods: ['Autograph Card', 'Venmo'] });
     expect(tabs[1]).toMatchObject({ methods: ['Credit Card', 'Venmo'] });
     expect(tabs[2]).toMatchObject({ categories: [], methods: [], dateFormat: 'M/D/YY' });
+    // The MFA tab's owes headers come from config (ADR-0032); it has no lists.
+    expect(tabs[3]).toEqual({
+      tabKey: 'mfa_money',
+      headers: ['Item', 'Date', 'Price', 'Who Paid', ...TEST_MFA_OWES_HEADERS, 'notes'],
+      dateFormat: 'M/D/YYYY',
+      categories: [],
+      methods: [],
+      locations: [],
+    });
     // A sheet failure afterwards still serves the cached vocabulary.
     sheets.failReads = new Error('down');
     expect((await service().tabs())[0]?.categories).toEqual(['Food']);

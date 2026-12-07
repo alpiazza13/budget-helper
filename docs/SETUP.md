@@ -81,6 +81,7 @@ pnpm hooks:install          # lefthook pre-commit + commit-msg
 ```
 In GitHub: add a repo secret `PRIVATE_TERMS` so CI can run the same private scan. One term per line:
 - `name: <full name>` for the partner and the owner (each name in it is also matched on its own as a whole word, case-insensitive and accent-aware). This already covers a `PARTNER_REVIEW_LABEL` like `Ask <her name>` and a `PARTNER_TAB_LABEL` like `<her name> spending`; if a label uses a nickname or spelling not listed here, add it as its own `name:` line;
+- `name: <name>` for each person in `MFA_MONEY_OWES_HEADERS` (the MFA money tab's owes headers, issue #40) not already listed, as the headers spell them; names of one or two letters can't be matched usefully and are left out (the local rules leave them out too). Each whole header as an exact value too;
 - each card last-4 (4 digits);
 - everything else as an exact value (case-insensitive): the partner tab title, each private email, each spreadsheet ID, the app's domain from Stage 9b (two lines: the hostname `budget.<your-domain>` and the domain `<your-domain>` itself; the local rule from `WEB_DOMAIN` makes both, but CI only has this list), and optionally the credentials (refresh token, client secrets, JWT secret, Anthropic API key).
 

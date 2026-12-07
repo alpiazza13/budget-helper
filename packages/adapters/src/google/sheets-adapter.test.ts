@@ -1,5 +1,5 @@
-import { GoogleApiError, RowNotEmptyError, SchemaMismatchError } from '@budget-helper/app-services';
-import type { SpendingRow } from '@budget-helper/contracts';
+import { GoogleApiError, RowNotEmptyError, SchemaMismatchError, testing } from '@budget-helper/app-services';
+import type { MfaMoneyRow, SpendingRow } from '@budget-helper/contracts';
 import { generateKeyPairSync, verify } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -26,14 +26,16 @@ const key = {
   private_key: privateKey,
 };
 
-const titles = { spending: 'Spending', partner_spending: "Partner's Tab", calcio: 'calcio' };
+const titles = { spending: 'Spending', partner_spending: "Partner's Tab", calcio: 'calcio', mfa_money: 'mfa money' };
 const SPENDING_HEADER = ['Date', 'Description', 'Category', 'Method', 'Price', 'Period'];
 const WRONG_HEADER = ['Date', 'Description', 'Category', 'Method', 'Price', 'period'];
+const OWES = testing.TEST_MFA_OWES_HEADERS;
+const MFA_HEADER = ['Item', 'Date', 'Price', 'Who Paid', ...OWES, 'notes'];
 
 const adapter = (routes: FakeRoute[]) => {
   const fake = fakeGoogle(routes);
   const client = createSheetsClient(key, { fetchImplementation: fake.fetch, retries: 0 });
-  return { sheets: new SheetsAdapter({ client, spreadsheetId: 'SHEET', titles }), ...fake };
+  return { sheets: new SheetsAdapter({ client, spreadsheetId: 'SHEET', titles, mfaOwesHeaders: OWES }), ...fake };
 };
 
 /** A quoted tab title in A1 notation (`'It''s'`). */
@@ -125,6 +127,8 @@ describe('service account', () => {
         TAB_SPENDING_TITLE: 'Spending',
         TAB_PARTNER_SPENDING_TITLE: 'Partner',
         TAB_CALCIO_TITLE: 'calcio',
+        TAB_MFA_MONEY_TITLE: 'mfa money',
+        MFA_MONEY_OWES_HEADERS: OWES,
       });
       expect(built).toBeInstanceOf(SheetsAdapter);
     });
@@ -136,6 +140,8 @@ describe('service account', () => {
         TAB_SPENDING_TITLE: 'Spending',
         TAB_PARTNER_SPENDING_TITLE: 'Partner',
         TAB_CALCIO_TITLE: 'calcio',
+        TAB_MFA_MONEY_TITLE: 'mfa money',
+        MFA_MONEY_OWES_HEADERS: OWES,
       });
       expect(built).toBeInstanceOf(SheetsAdapter);
       expect(loadServiceAccountKey({ GOOGLE_SERVICE_ACCOUNT_KEY_JSON: JSON.stringify(key) }).client_email).toBe(
@@ -377,6 +383,84 @@ describe('SheetsAdapter', () => {
         const { sheets, calls } = adapter([header(), pastGrid(50), grid(1000)]);
         await expect(sheets.writeRow('spending', 50, row)).rejects.toMatchObject({ status: 400 });
         expect(calls.some((c) => c.method !== 'GET')).toBe(false);
+      });
+    });
+
+    describe('the mfa money tab (A–H, ADR-0032)', () => {
+      const mfaHeader = (values: string[] = MFA_HEADER): FakeRoute => ({
+        path: new RegExp(`/values/${TITLE}!A1:H1\\?`),
+        body: { values: [values] },
+      });
+      const mfaRow: MfaMoneyRow = {
+        item: 'Paint',
+        date: '2026-11-20',
+        priceCents: 1000,
+        whoPaid: 'First Last',
+        owesCents: [333, -333, null],
+      };
+
+      it('checks A1:H1 against the configured owes headers, checks A–H is empty, then writes A–H', async () => {
+        const { sheets, calls, pending } = adapter([
+          mfaHeader(),
+          { path: new RegExp(`/values/${TITLE}!A9:H9\\?`), body: {} },
+          updated(8),
+        ]);
+        await sheets.writeRow('mfa_money', 9, mfaRow);
+        expect(pending).toEqual([]);
+        expect(calls.map(target)).toEqual([
+          "/v4/spreadsheets/SHEET/values/'mfa money'!A1:H1",
+          "/v4/spreadsheets/SHEET/values/'mfa money'!A9:H9",
+          "/v4/spreadsheets/SHEET/values/'mfa money'!A9:H9",
+        ]);
+        // Real numbers for the money cells; a blank owes amount is an empty cell; nothing past H.
+        expect(calls[2]?.body).toMatchObject({
+          values: [['Paint', '11/20/2026', 10, 'First Last', 3.33, -3.33, '', '']],
+        });
+      });
+
+      it('refuses when an owes header differs from the configured one, or the header stops at F', async () => {
+        const swapped = ['Item', 'Date', 'Price', 'Who Paid', OWES[1], OWES[0], OWES[2], 'notes'];
+        const { sheets, calls } = adapter([mfaHeader(swapped), mfaHeader(MFA_HEADER.slice(0, 6))]);
+        await expect(sheets.writeRow('mfa_money', 9, mfaRow)).rejects.toBeInstanceOf(SchemaMismatchError);
+        await expect(sheets.writeRow('mfa_money', 9, mfaRow)).rejects.toBeInstanceOf(SchemaMismatchError);
+        expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+      });
+
+      it('refuses to overwrite a row with content only in G or H', async () => {
+        const { sheets, calls } = adapter([
+          mfaHeader(),
+          { path: new RegExp(`/values/${TITLE}!A9:H9\\?`), body: { values: [['', '', '', '', '', '', '', 'a note']] } },
+        ]);
+        await expect(sheets.writeRow('mfa_money', 9, mfaRow)).rejects.toBeInstanceOf(RowNotEmptyError);
+        expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+      });
+
+      it('reads A–H back into a row (blank owes cells are null)', async () => {
+        const { sheets, calls } = adapter([
+          gridRoute(1, [
+            {
+              values: [
+                s('Paint'),
+                n(46346, '11/20/2026'),
+                n(10, '$10.00'),
+                s('First Last'),
+                n(3.33),
+                n(-3.33),
+                cell(undefined, ''),
+                s('x'),
+              ],
+            },
+          ]),
+        ]);
+        const rows = await sheets.readRows('mfa_money', { fromRow: 2, toRow: 2 });
+        expect(rows).toEqual([{ rowNumber: 2, result: { ok: true, row: { ...mfaRow, notes: 'x' } } }]);
+        expect(calls[0]?.url.searchParams.get('ranges')).toBe("'mfa money'!A2:H2");
+      });
+
+      it('the spending tabs still read and write A–F only', async () => {
+        const { sheets, calls } = adapter([header(), emptyRow(42), updated()]);
+        await sheets.writeRow('spending', 42, row);
+        expect(calls.every((c) => !/!A\d*:H\d*/.test(target(c)))).toBe(true);
       });
     });
 

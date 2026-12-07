@@ -24,6 +24,7 @@
  */
 import {
   AiErrorCode,
+  isSpendingAppend,
   Suggestion,
   aiUnavailableCalcioWarningMessage,
   aiUnavailableWarningMessage,
@@ -1214,7 +1215,7 @@ export class SyncService {
    */
   private async reimbursedWarnings(operations: readonly Operation[], run: RunState): Promise<Warning[]> {
     const tabs = new Set<SpendingTabKey>();
-    for (const op of operations) if (op.type === 'append' && op.tabKey !== 'calcio') tabs.add(op.tabKey);
+    for (const op of operations) if (isSpendingAppend(op)) tabs.add(op.tabKey);
     if (tabs.size === 0) return [];
     const spendingRows = async (tab: SpendingTabKey) =>
       ((await this.sheetRows(tab, run)) ?? []).flatMap((r) => (r.result.ok ? [r.result.row as SheetSpendingRow] : []));

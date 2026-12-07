@@ -1,15 +1,19 @@
 import { z } from 'zod';
 import { Cents, LocalDate } from './primitives.js';
-import { CalcioRow, SheetText, SpendingRow, SpendingTabKey } from './rows.js';
+import { CalcioRow, isSpendingTab, MfaMoneyRow, SheetText, SpendingRow, SpendingTabKey } from './rows.js';
 
 /** Sheet row numbers are 1-based and row 1 is the header, so data rows start at 2. */
 export const DataRowNumber = z.number().int().min(2);
 
 const AppendSpending = z.strictObject({ type: z.literal('append'), tabKey: SpendingTabKey, row: SpendingRow });
 const AppendCalcio = z.strictObject({ type: z.literal('append'), tabKey: z.literal('calcio'), row: CalcioRow });
+const AppendMfaMoney = z.strictObject({ type: z.literal('append'), tabKey: z.literal('mfa_money'), row: MfaMoneyRow });
 
-/** Add a row. The row type must match the tab: calcio rows only on `calcio`, spending rows only on spending tabs. */
-export const AppendOperation = z.discriminatedUnion('tabKey', [AppendSpending, AppendCalcio]);
+/**
+ * Add a row. The row type must match the tab: calcio rows only on `calcio`, MFA rows only on `mfa_money`, spending rows
+ * only on spending tabs. Only the editor makes `mfa_money` appends (issue #40): sync never proposes one.
+ */
+export const AppendOperation = z.discriminatedUnion('tabKey', [AppendSpending, AppendCalcio, AppendMfaMoney]);
 export type AppendOperation = z.infer<typeof AppendOperation>;
 
 /** Snapshot of the row an adjust targets. The write is refused if the row no longer matches (DESIGN §8). */
@@ -40,6 +44,11 @@ export type AdjustOperation = z.infer<typeof AdjustOperation>;
 
 export const Operation = z.discriminatedUnion('type', [AppendOperation, AdjustOperation]);
 export type Operation = z.infer<typeof Operation>;
+
+/** An append to one of the spending tabs (its row has Description, Category and Method). */
+export type SpendingAppend = z.infer<typeof AppendSpending>;
+export const isSpendingAppend = (op: Operation): op is SpendingAppend =>
+  op.type === 'append' && isSpendingTab(op.tabKey);
 
 export const OpState = z.enum(['todo', 'writing', 'done', 'failed']);
 export type OpState = z.infer<typeof OpState>;

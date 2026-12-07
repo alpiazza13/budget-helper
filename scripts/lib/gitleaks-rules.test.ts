@@ -69,13 +69,24 @@ describe('termGroupsFromEnv', () => {
 
   it.each(KEYS_REQUIRING_RULES)('turns %s into a rule', (key) => {
     // A distinct synthetic value per key, shaped so that key's parser accepts it.
+    const mfa = ['Synthpa owes Synthpb', 'Synthpc owes Synthpb', 'Synthpa owes Synthpc'];
     const value =
       key === 'CARD_ROUTES'
         ? JSON.stringify({ [`issuer:${L4}`]: { tab: 'spending', method: 'X' } })
-        : `Synthvalue${key.replaceAll('_', '').toLowerCase()}`;
-    const expected = key === 'CARD_ROUTES' ? L4 : value;
+        : key === 'MFA_MONEY_OWES_HEADERS'
+          ? JSON.stringify(mfa)
+          : `Synthvalue${key.replaceAll('_', '').toLowerCase()}`;
+    const expected = key === 'CARD_ROUTES' ? L4 : key === 'MFA_MONEY_OWES_HEADERS' ? mfa[0] : value;
     const terms = termGroupsFromEnv({ [key]: value }).flatMap((g) => cleanGroup(g).terms);
     expect(terms).toContain(expected);
+  });
+
+  it('blocks the MFA owes headers and each person they name (names under 3 letters only inside a header)', () => {
+    const headers = ['Zq owes Synthowner', 'Synthfriend Kay owes Synthowner', 'Zq owes Synthfriend Kay'];
+    const groups = termsById(termGroupsFromEnv({ MFA_MONEY_OWES_HEADERS: JSON.stringify(headers) }));
+    expect(groups['private-mfa-owes']?.toSorted()).toEqual(headers.toSorted());
+    expect(groups['private-mfa-people']?.toSorted()).toEqual(['Kay', 'Synthfriend', 'Synthfriend Kay', 'Synthowner']);
+    expect(() => termGroupsFromEnv({ MFA_MONEY_OWES_HEADERS: 'not json' })).toThrow(/not valid JSON/);
   });
 
   it('blocks the app domain and the domain under it, never a bare suffix or the placeholder', () => {

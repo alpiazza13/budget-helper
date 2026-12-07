@@ -28,7 +28,9 @@ const adapter = () =>
   new SheetsAdapter({
     client,
     spreadsheetId,
-    titles: { spending: scratch, partner_spending: scratch, calcio: scratch },
+    // Only the spending tab is written here; every key points at the throwaway tab.
+    titles: { spending: scratch, partner_spending: scratch, calcio: scratch, mfa_money: scratch },
+    mfaOwesHeaders: testing.TEST_MFA_OWES_HEADERS,
   });
 
 /** The adapter, except that the next row/cell write lands and then "crashes" (its response is lost). */

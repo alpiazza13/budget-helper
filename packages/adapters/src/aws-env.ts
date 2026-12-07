@@ -68,6 +68,9 @@ export const AWS_PLACEMENT: Readonly<Record<ConfigKey, Placement>> = {
   TAB_SPENDING_TITLE: shared,
   TAB_PARTNER_SPENDING_TITLE: shared,
   TAB_CALCIO_TITLE: shared,
+  // Part of the Sheets config both Lambdas load (sync never writes this tab; ADR-0032).
+  TAB_MFA_MONEY_TITLE: shared,
+  MFA_MONEY_OWES_HEADERS: shared,
   CARD_ROUTES: shared,
   LOGIN_OAUTH_CLIENT_ID: api,
   LOGIN_OAUTH_CLIENT_SECRET: api,

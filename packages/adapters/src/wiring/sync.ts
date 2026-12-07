@@ -47,6 +47,7 @@ export function createSheetsFor(config: SheetsConfig, baseDir: string): SheetsAd
     client: createSheetsClient(loadServiceAccountKey(config, baseDir)),
     spreadsheetId: config.BUDGET_SPREADSHEET_ID,
     titles: tabTitlesOf(config),
+    mfaOwesHeaders: config.MFA_MONEY_OWES_HEADERS,
   });
 }
 
@@ -63,7 +64,13 @@ export function sheetsAdapterFactory(
   const key = loadServiceAccountKey(config, baseDir);
   const client = createSheetsClient(key, opts);
   const titles = tabTitlesOf(config);
-  return () => new SheetsAdapter({ client, spreadsheetId: config.BUDGET_SPREADSHEET_ID, titles });
+  return () =>
+    new SheetsAdapter({
+      client,
+      spreadsheetId: config.BUDGET_SPREADSHEET_ID,
+      titles,
+      mfaOwesHeaders: config.MFA_MONEY_OWES_HEADERS,
+    });
 }
 
 /** The blob store with `BLOB_FS_DIR` resolved against `baseDir`. */

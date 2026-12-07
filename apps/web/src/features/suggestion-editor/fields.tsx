@@ -100,7 +100,8 @@ const NEW_VALUE = '\u0000new';
 
 /**
  * A pick from a list. By default strict: only `options` can be chosen, and a current value not among them shows as
- * unpicked. With `allowNew` (calcio's Location only, Stage 5c: that column isn't a dropdown in the sheet) the list
+ * unpicked. With `allowNew` (calcio's Location, Stage 5c, and the MFA tab's Who Paid, issue #40: neither column is a
+ * dropdown in the sheet) the list
  * ends with "+ <allowNew>", which turns the field into a text box with a "Back to list" link, and a current value not
  * in the list (a new venue, or the AI's guess) shows as itself, marked "new".
  */

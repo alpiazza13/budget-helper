@@ -18,6 +18,7 @@ describe('sync chip', () => {
           gmailAccount: 'inbox@example.com',
           partnerReviewLabel: 'Ask partner',
           partnerTabLabel: 'Partner spending',
+          mfaOwesHeaders: SYNC_STATUS.mfaOwesHeaders,
         }),
       ),
     );
@@ -114,6 +115,7 @@ describe('sync chip', () => {
           gmailAccount: 'inbox@example.com',
           partnerReviewLabel: 'Ask partner',
           partnerTabLabel: 'Partner spending',
+          mfaOwesHeaders: SYNC_STATUS.mfaOwesHeaders,
         }),
       ),
     );

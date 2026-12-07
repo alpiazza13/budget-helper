@@ -1,3 +1,4 @@
+import { testing } from '@budget-helper/app-services';
 import { describe, expect, it } from 'vitest';
 import {
   API_CONFIG_KEYS,
@@ -43,6 +44,8 @@ const validEnv = (): Record<string, string> => ({
   TAB_SPENDING_TITLE: 'Spending',
   TAB_PARTNER_SPENDING_TITLE: 'PartnerTabSentinel',
   TAB_CALCIO_TITLE: 'calcio',
+  TAB_MFA_MONEY_TITLE: 'mfa money',
+  MFA_MONEY_OWES_HEADERS: JSON.stringify(testing.TEST_MFA_OWES_HEADERS),
   CARD_ROUTES: JSON.stringify({
     'wellsfargo:1111': { tab: 'spending', method: 'Card A' },
     'bofa:*': { tab: 'partner_spending', method: 'Card B' },
@@ -431,6 +434,44 @@ describe.each(['PARTNER_REVIEW_LABEL', 'PARTNER_TAB_LABEL'] as const)('%s', (key
   it('is an API key and private (turned into a gitleaks rule)', () => {
     expect(API_CONFIG_KEYS).toContain(key);
     expect(SYNC_CONFIG_KEYS).not.toContain(key);
+    expect(PRIVATE_KEYS).toContain(key);
+  });
+});
+
+describe('MFA_MONEY_OWES_HEADERS (issue #40, ADR-0032)', () => {
+  const key = 'MFA_MONEY_OWES_HEADERS';
+  const sheets = (value: string | undefined) => loadSheetsConfig({ ...validEnv(), [key]: value });
+  const refusal = (value: string) => {
+    try {
+      sheets(value);
+    } catch (e) {
+      return e as ConfigError;
+    }
+    return undefined;
+  };
+
+  it('parses the three headers, in order', () => {
+    expect(sheets(JSON.stringify(testing.TEST_MFA_OWES_HEADERS))[key]).toEqual(testing.TEST_MFA_OWES_HEADERS);
+  });
+
+  it.each([
+    ['not JSON', 'Sentinela owes Sentinelb'],
+    ['two headers', '["Sentinela owes Sentinelb","Sentinelc owes Sentinelb"]'],
+    ['no "owes"', '["Sentinela to Sentinelb","Sentinelc owes Sentinelb","Sentinela owes Sentinelc"]'],
+    ['only two people', '["Sentinela owes Sentinelb","Sentinelb owes Sentinela","Sentinela owes Sentinelb"]'],
+    ['a pair twice', '["Sentinela owes Sentinelb","Sentinelb owes Sentinela","Sentinelc owes Sentinela"]'],
+    ['someone owing themselves', '["Sentinela owes Sentinela","Sentinelc owes Sentinelb","Sentinela owes Sentinelc"]'],
+  ])('refuses %s, without echoing the names', (_, value) => {
+    const err = refusal(value);
+    expect(err).toBeInstanceOf(ConfigError);
+    expect(err?.message).toContain(key);
+    expect(err?.message).not.toContain('Sentinel');
+  });
+
+  it('is required, in the Sheets config (so both Lambdas get it), and private', () => {
+    expect(statusOf({ ...validEnv(), [key]: '' }, key)?.status).toBe('missing');
+    expect(SHEETS_CONFIG_KEYS).toContain(key);
+    expect(SHEETS_CONFIG_KEYS).toContain('TAB_MFA_MONEY_TITLE');
     expect(PRIVATE_KEYS).toContain(key);
   });
 });

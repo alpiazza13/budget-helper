@@ -52,6 +52,12 @@ describe('sheetsAdapterFactory', () => {
     TAB_SPENDING_TITLE: 'Spending',
     TAB_PARTNER_SPENDING_TITLE: 'Partner tab',
     TAB_CALCIO_TITLE: 'calcio',
+    TAB_MFA_MONEY_TITLE: 'mfa money',
+    MFA_MONEY_OWES_HEADERS: [
+      'Partner Name owes First Last',
+      'Friend One owes First Last',
+      'Partner Name owes Friend One',
+    ],
   };
   const header = {
     path: /\/values\/'Spending'!A1:F1\?/,

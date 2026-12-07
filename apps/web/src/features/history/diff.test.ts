@@ -38,6 +38,33 @@ describe('changes', () => {
     expect(changes(suggestion(), after, DEFAULT_TAB_LABELS)).toEqual(['Tab: Spending → Partner spending']);
   });
 
+  it('lists an MFA row’s fields, naming owes columns by letter (the headers name people; issue #40)', () => {
+    const mfa = (owesCents: [number | null, number | null, number | null], whoPaid = 'First Last') =>
+      suggestion({
+        operations: [
+          {
+            type: 'append',
+            tabKey: 'mfa_money',
+            row: { item: 'Dinner', date: '2026-11-20', priceCents: 9000, whoPaid, owesCents },
+          },
+        ],
+      });
+    expect(changes(mfa([null, null, null]), mfa([3000, 3000, null], 'Friend One'), DEFAULT_TAB_LABELS)).toEqual([
+      'Who Paid: First Last → Friend One',
+      'Owes (column E): (blank) → $30.00',
+      'Owes (column F): (blank) → $30.00',
+    ]);
+    expect(changes(suggestion(), mfa([null, null, null]), DEFAULT_TAB_LABELS)).toEqual([
+      'Tab: Spending → MFA money',
+      'Item: (blank) → Dinner',
+      'Description: Corner Grocer → (blank)',
+      'Who Paid: (blank) → First Last',
+      'Category: Groceries → (blank)',
+      'Method: Card A → (blank)',
+      'Price: $42.17 → $90.00',
+    ]);
+  });
+
   it('is empty when nothing changed or a snapshot has an unknown shape', () => {
     expect(changes(suggestion(), suggestion(), DEFAULT_TAB_LABELS)).toEqual([]);
     expect(changes({ operations: 'x' }, suggestion(), DEFAULT_TAB_LABELS)).toEqual([]);
