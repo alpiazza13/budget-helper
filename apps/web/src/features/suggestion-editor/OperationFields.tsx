@@ -2,10 +2,12 @@
  * The fields of one operation, generated from its tab (ARCHITECTURE §7 "form generated from the tab schema"):
  * spending tabs get Date · Description · Category · Method · Price · Period (the A–F columns), calcio gets
  * Date · Duration · Location · Price · Notes · Period. Category and Method are strict picks from `GET /meta/tabs`;
+ * a `groceries` row's Period picks from "Grocery stores tracked" or takes a store typed by hand (issue #43);
  * Location picks from the past year's venues there, or takes a new one ("New location…", Stage 5c). The MFA money
  * tab (issue #40) gets Item · Date · Price · Who Paid · its three owes columns · notes, with "Split price".
  */
 import { samePerson, TabKey, type MfaPeople, type TabMeta } from '@budget-helper/contracts';
+import { isGroceries } from '@budget-helper/domain';
 import { useState } from 'react';
 import { useMfaPeople, useTabLabels } from '../../api/queries';
 import { Button } from '../../components/ui/button';
@@ -14,6 +16,7 @@ import { PickField, TextAreaField, TextField } from './fields';
 import {
   changeTab,
   choicesFor,
+  periodIsStorePick,
   pickOptions,
   splitFields,
   tabOf,
@@ -109,6 +112,7 @@ export function OperationFields({ index, draft, errors, tabs, disabled, onChange
               disabled={disabled || draft.tabKey === null}
               categories={choicesFor(tabs, draft.tabKey).categories}
               methods={choicesFor(tabs, draft.tabKey).methods}
+              groceryStores={choicesFor(tabs, draft.tabKey).groceryStores ?? []}
               onChange={(fields) => {
                 onChange({ ...draft, fields });
               }}
@@ -126,6 +130,7 @@ function SpendingInputs({
   disabled,
   categories,
   methods,
+  groceryStores,
   onChange,
 }: {
   fields: SpendingFields;
@@ -133,8 +138,11 @@ function SpendingInputs({
   disabled: boolean;
   categories: readonly string[];
   methods: readonly string[];
+  groceryStores: readonly string[];
   onChange: (f: SpendingFields) => void;
 }) {
+  const storePick = periodIsStorePick(f.description, { categories, methods, groceryStores });
+  const untracked = storePick && f.period.trim() !== '' && !groceryStores.includes(f.period.trim());
   const set = (k: keyof SpendingFields) => (v: string) => {
     onChange({ ...f, [k]: v });
   };
@@ -183,14 +191,30 @@ function SpendingInputs({
         disabled={disabled}
         onChange={set('price')}
       />
-      <TextField
-        label="Period"
-        placeholder="(optional)"
-        value={f.period}
-        error={errors['period']}
-        disabled={disabled}
-        onChange={set('period')}
-      />
+      {storePick ? (
+        // A `groceries` row (issue #43): the "Grocery stores tracked" names, or a store typed by hand, marked.
+        <PickField
+          label="Period"
+          value={f.period}
+          options={groceryStores}
+          placeholder="Pick the store"
+          allowNew="Store not in list…"
+          newMark="not tracked"
+          {...(untracked ? { hint: 'Not in Grocery stores tracked' } : {})}
+          error={errors['period']}
+          disabled={disabled}
+          onChange={set('period')}
+        />
+      ) : (
+        <TextField
+          label="Period"
+          placeholder={isGroceries(f.description) ? 'The store' : '(optional)'}
+          value={f.period}
+          error={errors['period']}
+          disabled={disabled}
+          onChange={set('period')}
+        />
+      )}
     </>
   );
 }

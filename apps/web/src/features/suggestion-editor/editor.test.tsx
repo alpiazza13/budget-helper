@@ -258,6 +258,60 @@ describe('a suggestion with no operations', () => {
   });
 });
 
+describe('groceries Period (issue #43)', () => {
+  const groceries = (period?: string) =>
+    suggestion({
+      operations: [
+        {
+          type: 'append',
+          tabKey: 'spending',
+          row: { ...purchaseRow, description: 'groceries', ...(period === undefined ? {} : { period }) },
+        },
+      ],
+    });
+
+  it('picks from Grocery stores tracked, with a way to type a store', async () => {
+    serveOne(groceries("market & co's"));
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    await user.click(await screen.findByRole('combobox', { name: 'Period' }));
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual([
+      'corner grocer',
+      "market & co's",
+      '+ Store not in list…',
+    ]);
+  });
+
+  it('marks a store not exactly in the list as not tracked, and still lets it be approved', async () => {
+    serveOne(groceries('Corner Grocer'));
+    renderApp(`/suggestions/${ID1}`);
+    expect(await screen.findByRole('combobox', { name: 'Period' })).toHaveTextContent('Corner Grocer(not tracked)');
+    expect(screen.getByText('Not in Grocery stores tracked')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
+    });
+  });
+
+  it('a blank store blocks Approve until one is picked', async () => {
+    serveOne(groceries());
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    const period = await screen.findByRole('combobox', { name: 'Period' });
+    expect(screen.getByText('Pick the store: a groceries row needs one')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    await user.click(period);
+    await user.click(await screen.findByRole('option', { name: 'corner grocer' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Approve with changes' })).toBeEnabled();
+    });
+  });
+
+  it('other descriptions keep the plain Period box', async () => {
+    serveOne(suggestion());
+    renderApp(`/suggestions/${ID1}`);
+    expect(await screen.findByRole('textbox', { name: 'Period' })).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Period' })).not.toBeInTheDocument();
+  });
+});
+
 describe('calcio Location (Stage 5c)', () => {
   const calcioRow = {
     date: '2026-11-19',

@@ -7,12 +7,15 @@ import {
   centsToInput,
   changeTab,
   checkForm,
+  choicesFor,
   countsTowardTotal,
   emailAmountCents,
   fromOperation,
+  GROCERIES_PERIOD_ERROR,
   isDirty,
   newAppendDraft,
   NO_CHOICES,
+  periodIsStorePick,
   pickOptions,
   priceBefore,
   rowsTotalCents,
@@ -73,6 +76,26 @@ describe('spending rows', () => {
     expect(blank.ok && blank.op.type === 'append' && 'period' in blank.op.row && blank.op.row.period).toBeFalsy();
     const typed = toOperation(spendingDraft({ period: '11/17' }), spendingChoices);
     expect(typed.ok && typed.op.type === 'append' && 'period' in typed.op.row && typed.op.row.period).toBe('11/17');
+  });
+
+  it('a groceries row needs a Period: any store, listed or typed (issue #43)', () => {
+    const blank = toOperation(spendingDraft({ description: 'groceries', period: ' ' }), spendingChoices);
+    expect(blank).toEqual({ ok: false, errors: { period: GROCERIES_PERIOD_ERROR } });
+    const typed = toOperation(spendingDraft({ description: 'groceries', period: 'Elsewhere' }), spendingChoices);
+    expect(typed.ok).toBe(true);
+    // Only exactly "groceries" (owner decision D1).
+    expect(toOperation(spendingDraft({ description: 'Groceries', period: '' }), spendingChoices).ok).toBe(true);
+  });
+
+  it('Period is the store pick only for a groceries row with a store list', () => {
+    const withStores = { ...spendingChoices, groceryStores: ['corner grocer'] };
+    expect(periodIsStorePick('groceries', withStores)).toBe(true);
+    expect(periodIsStorePick(' groceries ', withStores)).toBe(true);
+    expect(periodIsStorePick('Groceries', withStores)).toBe(false);
+    expect(periodIsStorePick('groceries', spendingChoices)).toBe(false);
+    expect(periodIsStorePick('groceries', { ...spendingChoices, groceryStores: [] })).toBe(false);
+    expect(choicesFor(tabs, 'spending').groceryStores).toEqual(['corner grocer', "market & co's"]);
+    expect(choicesFor(tabs, 'calcio').groceryStores).toEqual([]);
   });
 
   it('accepts only a category and method from the lists', () => {

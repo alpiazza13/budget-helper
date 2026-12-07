@@ -103,7 +103,8 @@ const NEW_VALUE = '\u0000new';
  * unpicked. With `allowNew` (calcio's Location, Stage 5c, and the MFA tab's Who Paid, issue #40: neither column is a
  * dropdown in the sheet) the list
  * ends with "+ <allowNew>", which turns the field into a text box with a "Back to list" link, and a current value not
- * in the list (a new venue, or the AI's guess) shows as itself, marked "new".
+ * in the list (a new venue, or the AI's guess) shows as itself, marked "new" (`newMark`). A `groceries` row's Period
+ * (issue #43) uses it too, with the "Grocery stores tracked" names and the mark "not tracked".
  */
 export function PickField({
   value,
@@ -112,6 +113,7 @@ export function PickField({
   placeholder = 'Pick one',
   labels,
   allowNew,
+  newMark = 'new',
   ...props
 }: FieldProps & {
   value: string;
@@ -122,6 +124,8 @@ export function PickField({
   labels?: Partial<Record<string, string>>;
   /** Allow typing a value not in the list; the text of the item that does it, e.g. "New location…". */
   allowNew?: string;
+  /** How a value not in the list is marked, with `allowNew` ("new"; a grocery store not tracked: "not tracked"). */
+  newMark?: string;
 }) {
   const id = useId();
   const [typing, setTyping] = useState(false);
@@ -181,7 +185,7 @@ export function PickField({
           {shown.map((o) => (
             <SelectItem key={o} value={o}>
               {labels?.[o] ?? o}
-              {isNew && o === value ? <span className="text-muted-foreground ml-1 text-xs">(new)</span> : null}
+              {isNew && o === value ? <span className="text-muted-foreground ml-1 text-xs">({newMark})</span> : null}
             </SelectItem>
           ))}
           {allowNew === undefined ? null : (

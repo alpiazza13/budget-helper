@@ -28,7 +28,7 @@ import {
   type TabKey,
   type TabMeta,
 } from '@budget-helper/contracts';
-import { formatCents, mfaSplit, parseMoneyToCents } from '@budget-helper/domain';
+import { formatCents, isGroceries, isGroceriesWithoutPeriod, mfaSplit, parseMoneyToCents } from '@budget-helper/domain';
 
 export interface SpendingFields {
   date: string;
@@ -71,9 +71,19 @@ export type FieldErrors = Partial<Record<string, string>>;
 export interface Choices {
   categories: readonly string[];
   methods: readonly string[];
+  /** Period options of a `groceries` row (issue #43); absent or empty when the list is off or couldn't be read. */
+  groceryStores?: readonly string[];
 }
 
 export const NO_CHOICES: Choices = { categories: [], methods: [] };
+
+/** The Period error of a `groceries` row left blank (issue #43, owner decision: required). */
+export const GROCERIES_PERIOD_ERROR = 'Pick the store: a groceries row needs one';
+
+/** True when Period should be the store list: a spending row whose Description is exactly `groceries`, with a list. */
+export function periodIsStorePick(description: string, choices: Choices): boolean {
+  return isGroceries(description) && (choices.groceryStores ?? []).length > 0;
+}
 
 /** `-3000` → `-30.00`: the text an amount field starts with. */
 export function centsToInput(cents: number): string {
@@ -281,7 +291,7 @@ export function tabOf(d: OpDraft): TabKey | null {
 
 export function choicesFor(tabs: readonly TabMeta[] | undefined, tab: TabKey | null): Choices {
   const meta = tabs?.find((t) => t.tabKey === tab);
-  return meta ? { categories: meta.categories, methods: meta.methods } : NO_CHOICES;
+  return meta ? { categories: meta.categories, methods: meta.methods, groceryStores: meta.groceryStores } : NO_CHOICES;
 }
 
 /** The options a pick field shows: the list, or (only when the list is empty) the current value by itself. */
@@ -369,6 +379,10 @@ export function toOperation(d: OpDraft, choices: Choices): OpResult {
   if (d.tabKey === null) errors['tab'] = 'Pick a tab';
   pick(errors, 'category', f.category, choices.categories, 'category');
   pick(errors, 'method', f.method, choices.methods, 'method');
+  // A store not in the list is allowed ("+ Store not in list…", owner decision D2); a blank one isn't.
+  if (isGroceriesWithoutPeriod({ description: f.description, period: f.period })) {
+    errors['period'] = GROCERIES_PERIOD_ERROR;
+  }
   const priceCents = money(errors, 'price', f.price);
   const parsed = SpendingRow.safeParse({
     date: f.date,
