@@ -1,7 +1,7 @@
 // The review loop end to end (Stage 7b "Done when"): sign-in, approve, edit, reject, reimbursement.
 // The seed's sheet has rows 2–4 in Spending; a new row lands in row 5.
 import { expect, test, type Page } from '@playwright/test';
-import { reset, signIn, spendingRow } from './helpers.js';
+import { reset, sheet, signIn, spendingRow } from './helpers.js';
 
 test.beforeEach(async ({ request }) => {
   await reset(request);
@@ -42,6 +42,33 @@ test('edit then approve publishes what is on screen', async ({ page, request }) 
   await page.getByRole('button', { name: 'Approve with changes' }).click();
   await expect(page.getByText(/^Published: /)).toBeVisible();
   expect(await spendingRow(request, 5)).toMatchObject({ description: 'Coffee Spot, oat latte', priceCents: 725 });
+});
+
+test('split: a purchase approved as two rows on the two spending tabs (issue #39)', async ({ page, request }) => {
+  await signIn(page);
+  await card(page, 'Corner Grocer').click();
+  await page.getByRole('group', { name: 'Operation 1' }).getByLabel('Price', { exact: true }).fill('22.17');
+  await page.getByRole('button', { name: '+ Add row' }).click();
+  const added = page.getByRole('group', { name: 'Operation 2' });
+  await added.getByRole('combobox', { name: 'Tab' }).click();
+  // The e2e API's PARTNER_TAB_LABEL.
+  await page.getByRole('option', { name: 'Partner Name spending', exact: true }).click();
+  await added.getByRole('combobox', { name: 'Category' }).click();
+  await page.getByRole('option', { name: 'Health' }).click();
+  await added.getByRole('combobox', { name: 'Method' }).click();
+  await page.getByRole('option', { name: 'Venmo' }).click();
+  await added.getByLabel('Price', { exact: true }).fill('20');
+  await expect(page.getByLabel('Rows total')).toHaveText('Rows total $42.17 · email amount $42.17');
+  await page.getByRole('button', { name: 'Approve with changes' }).click();
+  await expect(page.getByText(/^Published: /)).toBeVisible();
+  expect(await spendingRow(request, 5)).toMatchObject({ description: 'Corner Grocer', priceCents: 2217 });
+  const partner = (await sheet(request))['partner_spending']?.find((r) => r.rowNumber === 3)?.row;
+  expect(partner).toMatchObject({
+    description: 'Corner Grocer',
+    category: 'Health',
+    method: 'Venmo',
+    priceCents: 2000,
+  });
 });
 
 test('reject with a note writes nothing and shows the note in History', async ({ page, request }) => {
