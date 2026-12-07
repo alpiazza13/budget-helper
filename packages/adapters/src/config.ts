@@ -154,6 +154,12 @@ const fields = {
   TAB_CALCIO_TITLE: nonEmpty,
   TAB_MFA_MONEY_TITLE: nonEmpty,
   /**
+   * The "Grocery stores tracked" tab (issue #43): one column, `Store Name`, read only (never written), giving the
+   * Period options of a `groceries` row. Optional: unset turns the store list off (no dropdown, no "isn't in the list"
+   * warning). Must match the tab's title exactly (like every `TAB_*_TITLE`, surrounding spaces are trimmed).
+   */
+  TAB_GROCERY_STORES_TITLE: nonEmpty.optional(),
+  /**
    * The `mfa_money` tab's three "owes" headers, columns E–G in order, exactly as in row 1, as a JSON array (issue #40,
    * ADR-0032): `["Partner Name owes First Last","Friend One owes First Last","Partner Name owes Friend One"]`. Each must
    * read "<name> owes <name>", naming three people, one column per pair. They name people: private, never logged.
@@ -563,6 +569,7 @@ export const SHEETS_CONFIG_KEYS = [
   'TAB_PARTNER_SPENDING_TITLE',
   'TAB_CALCIO_TITLE',
   'TAB_MFA_MONEY_TITLE',
+  'TAB_GROCERY_STORES_TITLE',
   'MFA_MONEY_OWES_HEADERS',
 ] as const satisfies readonly ConfigKey[];
 export const SheetsConfigSchema = subsetSchema(SHEETS_CONFIG_KEYS);

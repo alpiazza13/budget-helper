@@ -212,6 +212,11 @@ export const TabMeta = z.strictObject({
    * tabs or when the sheet couldn't be read.
    */
   locations: z.array(z.string()),
+  /**
+   * Period options of a `groceries` row (spending tabs, issue #43): the "Grocery stores tracked" tab's store names, in
+   * the sheet's order. Empty for calcio and MFA money, when the tab isn't configured, or when it couldn't be read.
+   */
+  groceryStores: z.array(z.string()),
 });
 export type TabMeta = z.infer<typeof TabMeta>;
 

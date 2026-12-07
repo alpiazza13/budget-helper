@@ -476,6 +476,22 @@ describe('MFA_MONEY_OWES_HEADERS (issue #40, ADR-0032)', () => {
   });
 });
 
+describe('TAB_GROCERY_STORES_TITLE (issue #43)', () => {
+  it('is optional: unset turns the store list off', () => {
+    const env = validEnv();
+    expect(env['TAB_GROCERY_STORES_TITLE']).toBeUndefined();
+    expect(loadSheetsConfig(env).TAB_GROCERY_STORES_TITLE).toBeUndefined();
+    expect(loadSheetsConfig({ ...env, TAB_GROCERY_STORES_TITLE: '' }).TAB_GROCERY_STORES_TITLE).toBeUndefined();
+  });
+
+  it('is in the Sheets config (both Lambdas read the list), trimmed, and not private', () => {
+    expect(SHEETS_CONFIG_KEYS).toContain('TAB_GROCERY_STORES_TITLE');
+    const env = { ...validEnv(), TAB_GROCERY_STORES_TITLE: ' grocery stores tracked ' };
+    expect(loadSheetsConfig(env).TAB_GROCERY_STORES_TITLE).toBe('grocery stores tracked');
+    expect(PRIVATE_KEYS).not.toContain('TAB_GROCERY_STORES_TITLE');
+  });
+});
+
 describe('APP_BASE_URL', () => {
   it.each(['http://localhost:8787', 'https://budget.example.com'])('accepts the origin %s', (url) => {
     expect(statusOf({ ...validEnv(), APP_BASE_URL: url }, 'APP_BASE_URL')?.status).toBe('set');

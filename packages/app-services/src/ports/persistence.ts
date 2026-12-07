@@ -9,6 +9,7 @@ import type {
   AiUsage,
   AppliedMigration,
   EmailDisposition,
+  GroceryStoresCache,
   Interaction,
   MemoryEntry,
   ParsingRules,
@@ -161,6 +162,9 @@ export interface MetaRepo {
   putSyncCursor(cursor: SyncCursor): Promise<void>;
   getVocab(tabKey: TabKey): Promise<VocabCache | undefined>;
   putVocab(vocab: VocabCache): Promise<void>;
+  /** The "Grocery stores tracked" list cache (`grocery-stores`, issue #43). */
+  getGroceryStores(): Promise<GroceryStoresCache | undefined>;
+  putGroceryStores(cache: GroceryStoresCache): Promise<void>;
   /**
    * Count one AI call for New York `date`, atomically, unless `max` calls were already counted that day. Returns
    * whether the call may be made (the daily spending limit; concurrent callers can't both take the last one).

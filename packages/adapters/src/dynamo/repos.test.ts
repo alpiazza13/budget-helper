@@ -332,6 +332,14 @@ describe.skipIf(!available)('DynamoDB repositories (DynamoDB Local)', () => {
       await repos.meta.putVocab(vocab);
       expect(await repos.meta.getVocab('calcio')).toEqual(vocab);
       expect(await repos.meta.getVocab('spending')).toBeUndefined();
+
+      // The grocery store list cache (issue #43): its own item, read and written whole.
+      expect(await repos.meta.getGroceryStores()).toBeUndefined();
+      const stores = { stores: ['corner grocer', "market & co's"], fetchedAt: '2026-11-22T10:00:00.000Z' };
+      await repos.meta.putGroceryStores(stores);
+      expect(await repos.meta.getGroceryStores()).toEqual(stores);
+      await repos.meta.putGroceryStores({ ...stores, stores: [] });
+      expect((await repos.meta.getGroceryStores())?.stores).toEqual([]);
       // A version-1 item (before the dropdown lists) is refused; tab-lists.ts reads that as a cache miss.
       const { ctx } = tables();
       await ctx.doc.send(

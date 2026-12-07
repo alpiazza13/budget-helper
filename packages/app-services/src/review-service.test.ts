@@ -1,6 +1,7 @@
 import type { Operation, ParsedEvent, SourceEmail, Suggestion } from '@budget-helper/contracts';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { emailBlobKeys } from './blob-keys.js';
+import { GROCERY_STORES_TTL_MS } from './grocery-stores.js';
 import { ReviewService, SYNC_COOLDOWN_MS } from './review-service.js';
 import { ServiceError } from './service-error.js';
 import { manualSuggestionIdFor } from './suggestion-id.js';
@@ -802,6 +803,7 @@ describe('tabs and rules', () => {
       categories: [],
       methods: [],
       locations: [],
+      groceryStores: [],
     });
     // A sheet failure afterwards still serves the cached vocabulary.
     sheets.failReads = new Error('down');
@@ -822,6 +824,33 @@ describe('tabs and rules', () => {
     expect((await service().tabs())[0]?.categories).toEqual(['Groceries', 'Dining Out']);
     clock.advance(VOCAB_TTL_MS + 1);
     expect((await service().tabs())[0]).toMatchObject({ categories: ['Groceries'], methods: ['Cash'] });
+  });
+
+  it('tab metadata: the grocery store list on both spending tabs only, cached 15 min (issue #43)', async () => {
+    sheets.groceryStores = { ok: true, stores: ['corner grocer', "market & co's"] };
+    const tabs = await service().tabs();
+    expect(tabs.map((t) => t.groceryStores)).toEqual([
+      ['corner grocer', "market & co's"],
+      ['corner grocer', "market & co's"],
+      [],
+      [],
+    ]);
+    sheets.groceryStores = { ok: true, stores: ['corner grocer', 'new market'] };
+    clock.advance(GROCERY_STORES_TTL_MS - 1);
+    expect((await service().tabs())[0]?.groceryStores).toEqual(['corner grocer', "market & co's"]);
+    clock.advance(2);
+    expect((await service().tabs())[0]?.groceryStores).toEqual(['corner grocer', 'new market']);
+    // A failed read afterwards keeps the stale list.
+    clock.advance(GROCERY_STORES_TTL_MS + 1);
+    sheets.failReads = new Error('down');
+    expect((await service().tabs())[0]?.groceryStores).toEqual(['corner grocer', 'new market']);
+  });
+
+  it('tab metadata: no grocery store list when the tab is off or its header is wrong', async () => {
+    expect((await service().tabs())[0]?.groceryStores).toEqual([]);
+    sheets.groceryStores = { ok: false, reason: 'header_mismatch' };
+    expect((await service().tabs())[0]?.groceryStores).toEqual([]);
+    expect(logger.lines.some((l) => l.event === 'meta.grocery_stores.unavailable')).toBe(true);
   });
 
   it("calcio's Location list: the past year's venues, most recently used first, cached 6 h (Stage 5c)", async () => {

@@ -59,6 +59,7 @@ import { ServiceError, notFound, versionConflict } from './service-error.js';
 import { describeError } from './sync-service.js';
 import { loadTabLists } from './tab-lists.js';
 import { loadCalcioLocations } from './calcio-locations.js';
+import { loadGroceryStores } from './grocery-stores.js';
 
 /** "Sync now" is refused if a run or request started less than this long ago (owner decision, Stage 5b). */
 export const SYNC_COOLDOWN_MS = 5 * 60_000;
@@ -75,7 +76,7 @@ export interface ReviewDeps {
   /** One adapter per request (header cache). Read-only here. */
   sheets: Pick<
     SheetPort,
-    'mfaOwesHeaders' | 'readRows' | 'findNextEmptyRow' | 'readCategoryVocab' | 'readDropdownLists'
+    'mfaOwesHeaders' | 'readRows' | 'findNextEmptyRow' | 'readCategoryVocab' | 'readDropdownLists' | 'readGroceryStores'
   >;
   mail: Pick<MailPort, 'resolve' | 'resolveAction'>;
   syncTrigger: SyncTrigger;
@@ -478,16 +479,19 @@ export class ReviewService {
   /** Tab schemas plus category and method vocabularies, for building the edit form. */
   async tabs(): Promise<TabMeta[]> {
     const out: TabMeta[] = [];
+    const groceryStores = [
+      ...((await loadGroceryStores(this.deps, { logPrefix: 'meta', describe: describeError })) ?? []),
+    ];
     for (const tabKey of Object.keys(TABS) as TabKey[]) {
       const def = TABS[tabKey];
-      const none = { categories: [], methods: [], locations: [] };
+      const none = { categories: [], methods: [], locations: [], groceryStores: [] };
       out.push({
         tabKey,
         // `mfa_money`'s owes headers name people (config, ADR-0032); this answer goes to signed-in users only.
         headers: [...(tabHeaders(tabKey, this.deps.sheets.mfaOwesHeaders) ?? [])],
         dateFormat: def.dateFormat,
         ...(isSpendingTab(tabKey)
-          ? { ...(await this.lists(tabKey)), locations: [] }
+          ? { ...(await this.lists(tabKey)), locations: [], groceryStores }
           : tabKey === 'calcio'
             ? { ...none, locations: await this.locations() }
             : none),

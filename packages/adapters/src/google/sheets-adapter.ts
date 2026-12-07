@@ -16,10 +16,25 @@
  * URLs and Google's error messages contain the tab title (the partner's is private): neither is ever logged or put
  * in an error (`errors.ts`).
  */
-import type { DropdownList, DropdownLists, SheetColumn, SheetPort, SheetRowRead } from '@budget-helper/app-services';
+import type {
+  DropdownList,
+  DropdownLists,
+  GroceryStoresRead,
+  SheetColumn,
+  SheetPort,
+  SheetRowRead,
+} from '@budget-helper/app-services';
 import { GoogleApiError, RowNotEmptyError, SchemaMismatchError } from '@budget-helper/app-services';
 import type { MfaOwesHeaders, SpendingTabKey, TabKey } from '@budget-helper/contracts';
-import { TABS, headersMatch, rowToSheetValues, sheetValuesToRow, textCell, type RowFor } from '@budget-helper/domain';
+import {
+  TABS,
+  cleanStoreList,
+  headersMatch,
+  rowToSheetValues,
+  sheetValuesToRow,
+  textCell,
+  type RowFor,
+} from '@budget-helper/domain';
 import { sheets, type sheets_v4 } from '@googleapis/sheets';
 import { JWT } from 'google-auth-library';
 import type { SheetsConfig } from '../config.js';
@@ -55,7 +70,14 @@ export interface SheetsAdapterOptions {
   titles: Readonly<Record<TabKey, string>>;
   /** `MFA_MONEY_OWES_HEADERS`: part of the `mfa_money` header check. Names people: never logged or put in an error. */
   mfaOwesHeaders: MfaOwesHeaders;
+  /** `TAB_GROCERY_STORES_TITLE` (issue #43): the read-only store list's tab. Unset: `readGroceryStores` is off. */
+  groceryStoresTitle?: string | undefined;
 }
+
+/** Row 1 of the "Grocery stores tracked" tab, exactly. */
+export const GROCERY_STORES_HEADER = 'Store Name';
+/** Most store names read (a typo'd range can't pull a huge column). */
+export const MAX_GROCERY_STORES = 1000;
 
 /** `'Tab title'!A1:F1`: a title is always quoted, with `'` doubled (Sheets A1 notation). */
 export function a1(title: string, range: string): string {
@@ -322,6 +344,27 @@ export class SheetsAdapter implements SheetPort {
     const tables = res.data.sheets?.[0]?.tables ?? [];
     return { category: dropdownListOf(tables, CATEGORY_COLUMN), method: dropdownListOf(tables, METHOD_COLUMN) };
   }
+
+  /**
+   * Column A of the "Grocery stores tracked" tab (issue #43), as displayed, in one `values.get`. Read-only: the tab is
+   * never written. A1 must be exactly `Store Name`. Names are trimmed, blanks and repeats dropped (`cleanStoreList`).
+   */
+  async readGroceryStores(): Promise<GroceryStoresRead> {
+    const title = this.opts.groceryStoresTitle;
+    if (title === undefined) return { ok: false, reason: 'not_configured' };
+    const res = await callGoogle('sheets', 'readGroceryStores', () =>
+      this.api.values.get({
+        spreadsheetId: this.opts.spreadsheetId,
+        range: a1(title, `A1:A${MAX_GROCERY_STORES + 1}`),
+        valueRenderOption: 'FORMATTED_VALUE',
+        majorDimension: 'COLUMNS',
+      }),
+    );
+    const column: unknown[] = res.data.values?.[0] ?? [];
+    const [header, ...names] = column;
+    if (header !== GROCERY_STORES_HEADER) return { ok: false, reason: 'header_mismatch' };
+    return { ok: true, stores: cleanStoreList(names) };
+  }
 }
 
 /** 0-based sheet columns of Category (C) and Method (D) on the spending tabs. */
@@ -380,5 +423,6 @@ export function createSheetsAdapter(config: SheetsConfig, opts: GoogleClientOpti
     spreadsheetId: config.BUDGET_SPREADSHEET_ID,
     titles: tabTitlesOf(config),
     mfaOwesHeaders: config.MFA_MONEY_OWES_HEADERS,
+    groceryStoresTitle: config.TAB_GROCERY_STORES_TITLE,
   });
 }

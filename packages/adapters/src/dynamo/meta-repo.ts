@@ -1,6 +1,7 @@
 import {
   AiUsage,
   AppliedMigration,
+  GroceryStoresCache,
   IsoDateTime,
   LocalDate,
   SyncCursor,
@@ -21,6 +22,7 @@ import { fromItem, isConditionFailure, toItem, type Item } from './item.js';
  *   lock#<name>       leases (lease-lock.ts)
  *   ai-usage#<date>   AI calls made on a New York day (the daily spending limit); one small item per day
  *   sync-request      the last "Sync now" (POST /sync cooldown)
+ *   grocery-stores    the "Grocery stores tracked" list cache (grocery-stores.ts, issue #43)
  * Each kind has its own schema and its own schemaVersion, so changing one kind's shape never makes the others
  * unreadable. In particular, the applied-migration record must stay readable by every future `pnpm migrate`: its
  * shape is frozen (ADR-0015), and APPLIED_MIGRATION_SCHEMA_VERSION must never change.
@@ -35,9 +37,11 @@ export const VOCAB_SCHEMA_VERSION = 2;
 export const APPLIED_MIGRATION_SCHEMA_VERSION = 1;
 export const AI_USAGE_SCHEMA_VERSION = 1;
 export const SYNC_REQUEST_SCHEMA_VERSION = 1;
+export const GROCERY_STORES_SCHEMA_VERSION = 1;
 
 const SYNC_PK = 'sync#gmail';
 const SYNC_REQUEST_PK = 'sync-request';
+const GROCERY_STORES_PK = 'grocery-stores';
 const AI_USAGE_PREFIX = 'ai-usage#';
 const MIGRATION_PREFIX = 'migration#';
 
@@ -70,6 +74,16 @@ export class DynamoMetaRepo implements MetaRepo {
 
   async putVocab(vocab: VocabCache): Promise<void> {
     const item = toItem('Meta', VocabCache, VOCAB_SCHEMA_VERSION, vocab, { pk: `vocab#${vocab.tabKey}` });
+    await this.ctx.doc.send(new PutCommand({ TableName: this.table, Item: item }));
+  }
+
+  async getGroceryStores(): Promise<GroceryStoresCache | undefined> {
+    const item = await this.getItem(GROCERY_STORES_PK);
+    return item ? fromItem('Meta', GroceryStoresCache, GROCERY_STORES_SCHEMA_VERSION, item, ['pk']) : undefined;
+  }
+
+  async putGroceryStores(cache: GroceryStoresCache): Promise<void> {
+    const item = toItem('Meta', GroceryStoresCache, GROCERY_STORES_SCHEMA_VERSION, cache, { pk: GROCERY_STORES_PK });
     await this.ctx.doc.send(new PutCommand({ TableName: this.table, Item: item }));
   }
 

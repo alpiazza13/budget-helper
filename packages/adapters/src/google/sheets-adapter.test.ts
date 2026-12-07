@@ -527,6 +527,63 @@ describe('SheetsAdapter', () => {
     expect(calls[1]?.url.searchParams.get('ranges')).toBe("'Spending'!A201:F700");
   });
 
+  describe('readGroceryStores (issue #43)', () => {
+    /** `title: null`: TAB_GROCERY_STORES_TITLE unset. */
+    const stores = (routes: FakeRoute[], title: string | null = 'grocery stores tracked') => {
+      const fake = fakeGoogle(routes);
+      const client = createSheetsClient(key, { fetchImplementation: fake.fetch, retries: 0 });
+      const groceryStoresTitle = title ?? undefined;
+      const sheets = new SheetsAdapter({
+        client,
+        spreadsheetId: 'SHEET',
+        titles,
+        mfaOwesHeaders: OWES,
+        groceryStoresTitle,
+      });
+      return { sheets, ...fake };
+    };
+    const column = (values: unknown[]): FakeRoute => ({
+      path: /\/values\//,
+      body: { majorDimension: 'COLUMNS', values: [values] },
+    });
+
+    it('reads column A as displayed, one request, below an exact "Store Name" header', async () => {
+      const { sheets, calls } = stores([column(['Store Name', 'corner grocer', ' market ', '', 'corner grocer'])]);
+      expect(await sheets.readGroceryStores()).toEqual({ ok: true, stores: ['corner grocer', 'market'] });
+      expect(calls).toHaveLength(1);
+      expect(target(calls[0])).toBe("/v4/spreadsheets/SHEET/values/'grocery stores tracked'!A1:A1001");
+      expect(calls[0]?.url.searchParams.get('valueRenderOption')).toBe('FORMATTED_VALUE');
+      expect(calls[0]?.url.searchParams.get('majorDimension')).toBe('COLUMNS');
+      expect(calls[0]?.method).toBe('GET');
+    });
+
+    it('an empty list is fine; a header other than exactly "Store Name" is header_mismatch', async () => {
+      expect(await stores([column(['Store Name'])]).sheets.readGroceryStores()).toEqual({ ok: true, stores: [] });
+      for (const values of [['store name', 'x'], ['Store Name ', 'x'], []]) {
+        expect(await stores([column(values)]).sheets.readGroceryStores()).toEqual({
+          ok: false,
+          reason: 'header_mismatch',
+        });
+      }
+    });
+
+    it('makes no request when the tab is not configured', async () => {
+      const { sheets, calls } = stores([], null);
+      expect(await sheets.readGroceryStores()).toEqual({ ok: false, reason: 'not_configured' });
+      expect(calls).toHaveLength(0);
+    });
+
+    it('a missing tab throws a value-free error, without the title', async () => {
+      const { sheets } = stores([
+        { path: /\/values\//, status: 400, body: apiError(400, 'INVALID_ARGUMENT', 'Unable to parse range: grocery') },
+      ]);
+      const err: unknown = await sheets.readGroceryStores().catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(GoogleApiError);
+      expect((err as Error).message).toBe('sheets readGroceryStores failed: HTTP 400 INVALID_ARGUMENT');
+      expect(JSON.stringify(err)).not.toContain('grocery');
+    });
+  });
+
   describe('readDropdownLists', () => {
     const list = (...options: string[]) => ({
       columnType: 'DROPDOWN',
