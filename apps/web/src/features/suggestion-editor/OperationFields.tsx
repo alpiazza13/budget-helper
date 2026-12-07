@@ -6,6 +6,7 @@
  */
 import { TabKey, type TabMeta } from '@budget-helper/contracts';
 import { useTabLabels } from '../../api/queries';
+import { Button } from '../../components/ui/button';
 import { formatCents, formatDate } from '../../format';
 import { PickField, TextAreaField, TextField } from './fields';
 import {
@@ -26,11 +27,13 @@ interface Props {
   tabs: readonly TabMeta[] | undefined;
   disabled: boolean;
   onChange: (d: OpDraft) => void;
+  /** Shown as "Remove row" when the row may be removed (`canRemoveRow`). */
+  onRemove?: () => void;
 }
 
 const TAB_KEYS = TabKey.options;
 
-export function OperationFields({ index, draft, errors, tabs, disabled, onChange }: Props) {
+export function OperationFields({ index, draft, errors, tabs, disabled, onChange, onRemove }: Props) {
   const tab = tabOf(draft);
   const labels = useTabLabels();
   const title =
@@ -38,6 +41,21 @@ export function OperationFields({ index, draft, errors, tabs, disabled, onChange
   return (
     <fieldset className="rounded-lg border p-3" aria-label={`Operation ${index + 1}`}>
       <legend className="px-1 text-sm font-medium">{title}</legend>
+      {onRemove ? (
+        <div className="-mt-1 mb-2 flex justify-end">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="text-destructive h-7"
+            disabled={disabled}
+            aria-label={`Remove row ${index + 1}`}
+            onClick={onRemove}
+          >
+            Remove row
+          </Button>
+        </div>
+      ) : null}
       {draft.type === 'adjust' ? (
         <AdjustFields draft={draft} errors={errors} disabled={disabled} onChange={onChange} />
       ) : (

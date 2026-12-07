@@ -28,7 +28,18 @@ import { Button } from '../../components/ui/button';
 import { useNow } from '../../lib/use-now';
 import { useCanWrite } from '../auth/me-context';
 import { CandidatePicker } from './CandidatePicker';
-import { checkForm, fromOperation, isDirty, newAppendDraft, type OpDraft } from './form-model';
+import {
+  addedRowDraft,
+  canRemoveRow,
+  checkForm,
+  emailAmountCents,
+  fromOperation,
+  isDirty,
+  newAppendDraft,
+  rowsTotalCents,
+  type OpDraft,
+} from './form-model';
+import { formatCents } from '../../format';
 import { OperationFields } from './OperationFields';
 import { isStuckPublishing, maybeWrittenRows, writtenRows } from '../../lib/publish-result';
 import { RejectDialog } from './RejectDialog';
@@ -54,6 +65,9 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
       : s.operations.map(fromOperation),
   );
   const [drafts, setDrafts] = useState<OpDraft[]>(initial);
+  // Rows are keyed by position; a removal shifts the rows after it, so it remounts them all (a row's own UI state,
+  // such as Location's "+ New location…" text mode, must not pass to the row that takes its place).
+  const [removals, setRemovals] = useState(0);
   const [rejecting, setRejecting] = useState(false);
   const approve = useApprove(s.id);
   const edit = useEdit(s.id);
@@ -75,6 +89,19 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
   // For the header's Sign out: edits already being sent don't count as unsaved.
   useReportUnsavedEdits(dirty && !busy);
   const check = checkForm(drafts, tabs.data?.tabs);
+  // Rows can be added and removed only where fields can be edited (issue #39).
+  const editable = pending && canWrite;
+  // A split (two or more rows) of an email with one amount shows its total next to the email's; never a blocker.
+  const emailCents = emailAmountCents(s);
+  const rowsToAdd = drafts.filter((d) => d.type !== 'adjust').length;
+  const splitTotal =
+    emailCents !== undefined && rowsToAdd > 1
+      ? (() => {
+          const total = rowsTotalCents(drafts);
+          // Amber only for a real difference that can still be changed, not while a price is being typed.
+          return { total, email: emailCents, matches: !editable || total === undefined || total === emailCents };
+        })()
+      : undefined;
   // Never approve without the lists: the strict Category/Method check needs them.
   const blockers = tabs.data
     ? check.blockers
@@ -216,7 +243,7 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
       ) : null}
 
       {drafts.map((d, i) => (
-        <div key={i}>
+        <div key={`${removals}:${i}`}>
           <OperationFields
             index={i}
             draft={d}
@@ -226,12 +253,46 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
             onChange={(next) => {
               setDrafts((all) => all.map((x, j) => (j === i ? next : x)));
             }}
+            {...(editable && canRemoveRow(drafts, i)
+              ? {
+                  onRemove: () => {
+                    setDrafts((all) => all.filter((_, j) => j !== i));
+                    setRemovals((n) => n + 1);
+                  },
+                }
+              : {})}
           />
           {d.type === 'adjust' && i < s.operations.length ? (
             <CandidatePicker suggestion={s} opIndex={i} disabledReason={pickDisabledReason(i)} />
           ) : null}
         </div>
       ))}
+
+      {drafts.length > 0 && (editable || splitTotal) ? (
+        <div className="flex flex-wrap items-center gap-3">
+          {editable ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                setDrafts((all) => [...all, addedRowDraft(all)]);
+              }}
+            >
+              + Add row
+            </Button>
+          ) : null}
+          {splitTotal ? (
+            <span
+              className={`text-xs ${splitTotal.matches ? 'text-muted-foreground' : 'text-warning'}`}
+              aria-label="Rows total"
+            >
+              Rows total {splitTotal.total === undefined ? '…' : formatCents(splitTotal.total)} · email amount{' '}
+              {formatCents(splitTotal.email)}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
 
       {pending && canWrite ? (
         <div className="flex flex-col gap-2">
@@ -264,6 +325,7 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
                   disabled={busy}
                   onClick={() => {
                     setDrafts(initial);
+                    setRemovals((n) => n + 1);
                   }}
                 >
                   Discard changes

@@ -4,7 +4,7 @@ import type { Suggestion } from '@budget-helper/contracts';
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
-import { detail, ID1, ID2, purchaseRow, reimbursementOp, suggestion } from '../../test/factories';
+import { detail, ID1, ID2, purchaseOp, purchaseRow, reimbursementOp, suggestion } from '../../test/factories';
 import { renderApp } from '../../test/render';
 import { server, TABS } from '../../test/server';
 
@@ -309,6 +309,20 @@ describe('calcio Location (Stage 5c)', () => {
     });
   });
 
+  it('removing a row does not pass its "+ New location…" text mode to the row taking its place (issue #39)', async () => {
+    const op = { type: 'append', tabKey: 'calcio', row: calcioRow } as const;
+    serveOne(suggestion({ kind: 'calcio', operations: [op, op] }));
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    const first = await screen.findByRole('group', { name: 'Operation 1' });
+    await user.click(within(first).getByRole('combobox', { name: 'Location' }));
+    await user.click(await screen.findByRole('option', { name: '+ New location…' }));
+    expect(within(first).getByRole('textbox', { name: 'Location' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remove row 1' }));
+    const left = screen.getByRole('group', { name: 'Operation 1' });
+    expect(within(left).getByRole('combobox', { name: 'Location' })).toHaveTextContent(calcioRow.location);
+    expect(within(left).queryByRole('textbox', { name: 'Location' })).not.toBeInTheDocument();
+  });
+
   it('a value not in the list (the AI’s guess) shows as itself, marked new, and approves unchanged', async () => {
     const s = calcio('Field Z');
     serveOne(s);
@@ -391,5 +405,122 @@ describe('publish problems', () => {
     expect(within(rows[0]!).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
     expect(rows[1]).toHaveTextContent('Publishing now');
     expect(within(rows[1]!).queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
+});
+
+describe('several rows from one suggestion (issue #39)', () => {
+  const card = suggestion({
+    parsedEvent: {
+      type: 'card_purchase',
+      issuer: 'wellsfargo',
+      amountCents: 4217,
+      merchantRaw: 'CORNER GROCER',
+      date: '2026-11-20',
+    },
+  });
+  const row = (n: number) => screen.getByRole('group', { name: `Operation ${n}` });
+
+  it('splits a purchase across both tabs: the new row needs a tab and price, and both rows are approved', async () => {
+    serveOne(card);
+    const approvals: unknown[] = [];
+    server.use(
+      http.post('*/api/suggestions/:id/approve', async ({ request }) => {
+        approvals.push(await request.json());
+        return HttpResponse.json({ ...card, status: 'published', version: 2 });
+      }),
+    );
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    expect(await screen.findByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Remove row/ })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Rows total')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '+ Add row' }));
+    const added = row(2);
+    expect(within(added).getByLabelText('Description')).toHaveValue('Corner Grocer');
+    expect(within(added).getByLabelText('Price')).toHaveValue('');
+    expect(within(added).getByRole('combobox', { name: 'Tab' })).toHaveTextContent('Pick a tab');
+    expect(screen.getByRole('button', { name: 'Approve with changes' })).toBeDisabled();
+    expect(screen.getByLabelText('Rows total')).toHaveTextContent('Rows total … · email amount $42.17');
+
+    await user.click(within(added).getByRole('combobox', { name: 'Tab' }));
+    await user.click(await screen.findByRole('option', { name: 'Partner spending' }));
+    // The copied method isn't one of this tab's: it must be picked again.
+    expect(within(added).getByText(/“Card A” isn't in the list/)).toBeInTheDocument();
+    await user.click(within(added).getByRole('combobox', { name: 'Method' }));
+    await user.click(await screen.findByRole('option', { name: 'Card C' }));
+    await user.type(within(added).getByLabelText('Price'), '20');
+    // $42.17 + $20.00 doesn't match the email's $42.17: shown, but not a blocker.
+    expect(screen.getByLabelText('Rows total')).toHaveTextContent('Rows total $62.17 · email amount $42.17');
+    expect(screen.getByLabelText('Rows total')).toHaveClass('text-warning');
+    await user.clear(within(row(1)).getByLabelText('Price'));
+    await user.type(within(row(1)).getByLabelText('Price'), '22.17');
+    expect(screen.getByLabelText('Rows total')).toHaveTextContent('Rows total $42.17 · email amount $42.17');
+    expect(screen.getByLabelText('Rows total')).not.toHaveClass('text-warning');
+
+    await user.click(screen.getByRole('button', { name: 'Approve with changes' }));
+    await waitFor(() => {
+      expect(approvals).toEqual([
+        {
+          version: 0,
+          operations: [
+            { type: 'append', tabKey: 'spending', row: { ...purchaseRow, priceCents: 2217 } },
+            {
+              type: 'append',
+              tabKey: 'partner_spending',
+              row: { ...purchaseRow, method: 'Card C', priceCents: 2000 },
+            },
+          ],
+        },
+      ]);
+    });
+  });
+
+  it('removes a row; the only row left has no Remove; Discard drops an added row', async () => {
+    serveOne(card);
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    await user.click(await screen.findByRole('button', { name: '+ Add row' }));
+    await user.click(screen.getByRole('button', { name: '+ Add row' }));
+    expect(screen.getAllByRole('button', { name: /Remove row/ })).toHaveLength(3);
+
+    await user.click(screen.getByRole('button', { name: 'Remove row 1' }));
+    await user.click(screen.getByRole('button', { name: 'Remove row 1' }));
+    expect(screen.queryByRole('group', { name: 'Operation 2' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Remove row/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '+ Add row' }));
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(screen.queryByRole('group', { name: 'Operation 2' })).not.toBeInTheDocument();
+    expect(within(row(1)).getByLabelText('Description')).toHaveValue('Corner Grocer');
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+  });
+
+  it('never offers to remove a reimbursement, nor a row before one', async () => {
+    serveOne(suggestion({ kind: 'reimbursement', operations: [reimbursementOp, purchaseOp] }));
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    await user.click(await screen.findByRole('button', { name: '+ Add row' }));
+    expect(within(row(1)).queryByRole('button', { name: /Remove row/ })).not.toBeInTheDocument();
+    expect(within(row(2)).getByRole('button', { name: 'Remove row 2' })).toBeInTheDocument();
+    expect(within(row(3)).getByRole('button', { name: 'Remove row 3' })).toBeInTheDocument();
+    // A reimbursement has no single email amount to compare with.
+    expect(screen.queryByLabelText('Rows total')).not.toBeInTheDocument();
+  });
+
+  it('a reader gets no Add or Remove, and a published suggestion none either', async () => {
+    serveOne(card);
+    server.use(http.get('*/api/me', () => HttpResponse.json({ email: 'you@example.com', permissions: ['read'] })));
+    renderApp(`/suggestions/${ID1}`);
+    expect(await screen.findByLabelText('Description')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '+ Add row' })).not.toBeInTheDocument();
+  });
+
+  it('a published split shows its total but cannot change', async () => {
+    const op2 = { type: 'append', tabKey: 'partner_spending', row: { ...purchaseRow, method: 'Card C' } } as const;
+    serveOne(suggestion({ ...card, status: 'published', operations: [purchaseOp, op2] }), { published: [] });
+    renderApp(`/suggestions/${ID1}`);
+    expect(await screen.findByLabelText('Rows total')).toHaveTextContent('Rows total $84.34 · email amount $42.17');
+    // Nothing can change any more, so no warning colour.
+    expect(screen.getByLabelText('Rows total')).not.toHaveClass('text-warning');
+    expect(screen.queryByRole('button', { name: '+ Add row' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Remove row/ })).not.toBeInTheDocument();
   });
 });
