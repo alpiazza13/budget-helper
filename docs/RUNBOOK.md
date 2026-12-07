@@ -87,6 +87,29 @@ aws service-quotas get-service-quota --service-code lambda --quota-code L-B99A93
 ```
 With 10, a flood of API requests can use all of it and delay a scheduled sync (it is throttled, not lost: the next run catches up). Nothing to do unless that happens often; a support case can then ask for a higher limit.
 
+### Looking at the data
+This is the real data. With `AdministratorAccess` the console can change and delete it in a couple of clicks, and nothing undoes that: look, don't edit. For browsing, set up a read-only login once:
+1. IAM Identity Center → **Permission sets → Create** → predefined `ReadOnlyAccess`, then **AWS accounts** → your account → **Assign users or groups** → your user with it (as SETUP §4 steps 1.3–1.4).
+2. `aws configure sso --profile budget-helper-readonly` (as SETUP §4 step 2, choosing `ReadOnlyAccess`); `aws sso login --profile budget-helper-readonly` renews it.
+
+The commands below use that profile. `ReadOnlyAccess` can read the tables and the bucket's objects; it can't write anything. For the Lambdas' logs, see the start of "AWS (Stage 9a)" above (CloudWatch log groups, `aws logs tail`); for alarms, "Alarms".
+
+**In the browser.** Open the AWS access portal (`grep sso_start_url ~/.aws/config` shows its URL), sign in, expand the account and click `ReadOnlyAccess` (or its **Management console** link). Set the region (top right) to **us-east-1**: DynamoDB shows nothing in other regions (S3's bucket list is the same in every region).
+- **DynamoDB** → **Tables**: the seven `bh-prod-*` tables (ARCHITECTURE §4 says what each holds). Click one → **Explore table items**: **Scan** to browse, **Query** with a key value to find one item (e.g. `SourceEmails` by `messageId`, `Suggestions` by `id`). The sync cursor is `bh-prod-Meta`, `pk = sync#gmail`.
+- **S3** → **Buckets** → the raw-email bucket (the `BlobBucketName` output: `aws cloudformation describe-stacks --stack-name BudgetHelper-Data --query "Stacks[0].Outputs" --profile budget-helper-readonly`). Each email is a folder `emails/<messageId>/` with up to three objects: `body.html`, `body.txt` and `headers.json` (named on its `SourceEmails` item: `blobKeyHtml`, `blobKeyText`, `blobKeyHeaders`); `pnpm blobs:check` leaves small test objects under `checks/`, which expire after a day. Attachments and the raw message aren't stored. The objects have no content type, so **Open** may download the file rather than show it. These are full email bodies:
+  - To read an email, use the app's raw-email view (HTML, Text and Headers tabs): it shows the HTML in a sandbox with nothing loaded from the network (DESIGN §13).
+  - In S3, look at `body.txt` and `headers.json` only. Don't open a downloaded `body.html` in a browser: it would run the email's HTML and load its remote images (tracking pixels) with none of the app's protections.
+  - Delete downloaded files afterwards, and never save one inside the repository (only `fixtures-raw/`, which is ignored, takes raw mail).
+
+**From the terminal** (read-only):
+```
+aws dynamodb scan --table-name bh-prod-<Table> --max-items 5 --profile budget-helper-readonly
+aws dynamodb get-item --table-name bh-prod-Meta --key '{"pk":{"S":"sync#gmail"}}' --profile budget-helper-readonly
+aws s3 ls s3://<BlobBucketName>/ --recursive --profile budget-helper-readonly | head
+```
+
+**NoSQL Workbench** (AWS's free desktop app) has a friendlier table viewer and connects both to AWS (the `budget-helper-readonly` profile) and to DynamoDB Local (`localhost:8000`). The `bh-dev-*` tables exist only in DynamoDB Local, never on AWS.
+
 ### Deploy pipeline and domain (Stage 9b)
 Releases are a manual run of Actions → Deploy (DEPLOY "Releasing", [ADR-0030](adr/0030-deploy-pipeline.md)). The run's log says which step failed; it prints migration ids, stack names and CloudFormation events, with the domain and the alarm address masked (`***`).
 
