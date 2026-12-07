@@ -93,13 +93,17 @@ Then **STOP**: report the table and anything learned, and wait for the owner's g
 - **Review**: the verdict, what was fixed, and anything not fixed with the reason.
 - **Unverified assumptions** and where they'll be checked (e.g. a later stage's live tests; add them to that stage in IMPLEMENTATION_PLAN).
 - **Checks**: commands and results.
+- **Release**: merging doesn't deploy (ADR-0030), so say whether this PR needs one:
+  - **Needs a release** if it changes what runs on AWS: `apps/`, `packages/` (bundled into the Lambdas) or `infra/`. It doesn't for docs, tests, or local-only `scripts/`.
+  - **Schema bump?** Does it bump a `*_SCHEMA_VERSION` or add a migration? Then the release follows DEPLOY "A deploy that bumps a schema version".
+  - **Expected `diff`**: which stacks and resources should change (e.g. "App: both Lambdas' code only").
 - End with the PR attribution line from the system reminder.
 
 ## Phase 6 — Hand-off — **STOP**
 Tell the owner, concisely:
 1. The PR link and a short summary (lead with what they asked for; flag anything surprising). Mention CI status (`gh pr checks`).
 2. Offer the **commit-by-commit walkthrough**, and say the verification steps come right after it (the owner verifies after the walkthrough, because the walkthrough often adds commits that change what to expect). If they decline the walkthrough, go straight to "Verification" below.
-3. Remind them nothing is merged; merging is theirs.
+3. Remind them nothing is merged; merging is theirs. Say whether merging will need a release afterwards (the PR's **Release** section, e.g. "after merging, this needs a release: code only, no migration").
 
 ## Walkthrough (when the owner accepts)
 1. List the commits oldest-first in a table: #, short hash, message, size (`git log --reverse --format='%h %s' main..HEAD` + `git show --stat`). Group them, e.g. "1–6 build, 7–10 review fixes". Mention which files change more than once.
@@ -119,4 +123,15 @@ Then **STOP** until the owner is satisfied; remind them merging is theirs.
 
 ## After merge (when the owner says it's merged)
 - Confirm with `gh pr view <n> --json state`. Then **offer** (and do it only with the owner's yes): switch to `main` and pull, `git branch -d <branch>`, delete the remote branch if it still exists (the repo auto-deletes merged branches), `git fetch --prune`.
+- **Release**, when the PR's Release section says one is needed. Remind the owner that merging didn't deploy it, then walk through DEPLOY "Releasing":
+  1. Wait for CI on `main` to pass (`gh run list --branch main --workflow CI`).
+  2. **Schema bump**: first `pnpm lambdas:stop && pnpm migrate --env .env.aws` (the deploy job's migration guard refuses otherwise).
+  3. The owner runs Actions → Deploy → `main`, mode `diff`. They prefer to start Actions runs themselves.
+     - Offer to check its log (`gh run view <id> --log`) against the PR's expected diff.
+     - `WEB_DOMAIN` is private: redact it before showing output, and confirm it appears 0 times in the log.
+     - Anything unexpected (IAM, tables, a replacement): stop and explain before any deploy.
+  4. The owner runs mode `deploy`. Confirm the result from the log, and that the app and `/api/health` answer `200`.
+  5. **Schema bump**: then `pnpm lambdas:start`.
+  - Never start the Deploy workflow, or deploy from the laptop, without the owner's yes for that run.
+  - Changes to `BudgetHelper-Deploy` (the GitHub trust) are laptop-only: show `pnpm cdk diff BudgetHelper-Deploy --profile budget-helper`, deploy only with the owner's OK, and note it in the PR's Release section.
 - Suggest what's next (the next stage, or open follow-ups from this one), and whether a fresh session is better (usually yes, after a long one).
