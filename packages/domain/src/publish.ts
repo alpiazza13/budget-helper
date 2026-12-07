@@ -4,11 +4,13 @@
  * I/O.
  */
 import {
+  isSpendingAppend,
   RowRef,
   SpendingRow,
   type AdjustOperation,
   type Operation,
   type SheetCalcioRow,
+  type SheetMfaMoneyRow,
   type SheetSpendingRow,
   type Suggestion,
 } from '@budget-helper/contracts';
@@ -37,14 +39,17 @@ export function publishProblems(operations: readonly Operation[]): PublishProble
 /** True when a row read from the sheet holds exactly what an append wrote (the no-double-append check). */
 export function rowMatchesAppend(
   op: Extract<Operation, { type: 'append' }>,
-  read: SheetSpendingRow | SheetCalcioRow,
+  read: SheetSpendingRow | SheetCalcioRow | SheetMfaMoneyRow,
 ): boolean {
   const a = op.row as Record<string, unknown>;
   const b = read as Record<string, unknown>;
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
   for (const k of keys) {
-    // `period` is absent when blank, on both sides.
-    if (a[k] !== b[k]) return false;
+    // `period` and `notes` are absent when blank, on both sides; `owesCents` is the one array (null for a blank cell).
+    const [x, y] = [a[k], b[k]];
+    if (Array.isArray(x) && Array.isArray(y)) {
+      if (x.length !== y.length || x.some((v, i) => v !== y[i])) return false;
+    } else if (x !== y) return false;
   }
   return true;
 }
@@ -111,7 +116,7 @@ export function pickRow(
   });
   const operations = suggestion.operations.map((op, i): Operation => {
     if (i === opIndex) return { ...target, rowRef };
-    if (suggestion.kind !== 'reimbursement' || op.type !== 'append' || op.tabKey === 'calcio') return op;
+    if (suggestion.kind !== 'reimbursement' || !isSpendingAppend(op)) return op;
     if (op.tabKey === target.tabKey) return op;
     const proposed = suggestion.aiOperations[i];
     if (proposed?.type !== 'append' || proposed.tabKey !== op.tabKey) return op;

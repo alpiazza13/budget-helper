@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AiIssue } from './ai-health.js';
 import { EmailDisposition, Interaction, ParsingRules, ResolveAction, SourceEmail } from './entities.js';
+import { MfaOwesHeaders } from './mfa.js';
 import { DataRowNumber, Operation } from './operations.js';
 import { IsoDateTime, Ulid } from './primitives.js';
 import { MAX_PARTNER_TAB_LABEL, SheetSpendingRow, SpendingTabKey, TabKey } from './rows.js';
@@ -183,6 +184,12 @@ export const SyncStatus = z.strictObject({
    * partner's name: shown only to signed-in users, never logged, and never built into the web app's bundle.
    */
   partnerTabLabel: z.string().min(1).max(MAX_PARTNER_TAB_LABEL),
+  /**
+   * The `mfa_money` tab's three "owes" headers, columns E–G (`MFA_MONEY_OWES_HEADERS`; issue #40, ADR-0032): the
+   * editor's field labels, the Who Paid picker and the split button all come from them. They name people: shown only
+   * to signed-in users, never logged, never built into the web app's bundle.
+   */
+  mfaOwesHeaders: MfaOwesHeaders,
 });
 export type SyncStatus = z.infer<typeof SyncStatus>;
 

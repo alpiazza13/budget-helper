@@ -5,7 +5,13 @@
  * when the AI is off or failed): it is obviously a field to fill in, so flagging it would put a warning on every
  * AI-off suggestion. Also `snapToOptions`, which fixes a case-only difference from an option.
  */
-import type { DraftRow, Operation, SpendingTabKey, Warning } from '@budget-helper/contracts';
+import {
+  isSpendingAppend,
+  type DraftRow,
+  type Operation,
+  type SpendingTabKey,
+  type Warning,
+} from '@budget-helper/contracts';
 import { PLACEHOLDER_CATEGORY } from './suggestion-builder.js';
 
 export type CategoryVocab = Partial<Record<SpendingTabKey, readonly string[]>>;
@@ -48,7 +54,7 @@ export function snapToOptions(
       lists.flatMap((l) => l ?? []),
     ) ?? value;
   const next = operations.map((op): Operation => {
-    if (op.type !== 'append' || op.tabKey === 'calcio' || !('category' in op.row)) return op;
+    if (!isSpendingAppend(op)) return op;
     const o = options[op.tabKey];
     return {
       ...op,
@@ -83,7 +89,7 @@ export function newCategoryWarnings(
 ): Warning[] {
   const warnings: Warning[] = [];
   operations.forEach((op, opIndex) => {
-    if (op.type !== 'append' || op.tabKey === 'calcio' || !('category' in op.row)) return;
+    if (!isSpendingAppend(op)) return;
     if (isPlaceholder(op.row.category)) return;
     const set = known(vocab[op.tabKey]);
     if (set && !set.has(norm(op.row.category))) {

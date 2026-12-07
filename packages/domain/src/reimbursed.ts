@@ -5,13 +5,14 @@
  * card append when its tab has a row on the same date priced at the alert minus a known reimbursement into that tab.
  * Pure; it shares the reimbursement window with the candidate finder (`inCandidateWindow`).
  */
-import type {
-  LocalDate,
-  Operation,
-  SheetSpendingRow,
-  SpendingTabKey,
-  Suggestion,
-  Warning,
+import {
+  isSpendingAppend,
+  type LocalDate,
+  type Operation,
+  type SheetSpendingRow,
+  type SpendingTabKey,
+  type Suggestion,
+  type Warning,
 } from '@budget-helper/contracts';
 import { inCandidateWindow } from './candidates.js';
 import { VENMO_METHOD } from './suggestion-builder.js';
@@ -100,7 +101,7 @@ export function reimbursedDuplicateWarnings(
 ): Warning[] {
   const warnings: Warning[] = [];
   operations.forEach((op, opIndex) => {
-    if (op.type !== 'append' || op.tabKey === 'calcio') return;
+    if (!isSpendingAppend(op)) return;
     const { date, priceCents } = op.row;
     const tabRows = (rows[op.tabKey] ?? []).filter((r) => r.date === date);
     if (tabRows.some((r) => r.priceCents === priceCents)) return;

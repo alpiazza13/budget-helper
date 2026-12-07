@@ -57,7 +57,7 @@ const summary = (event: ParsedEvent) =>
   draftOf(event).operations.map((op) =>
     op.type === 'adjust'
       ? `adjust ${op.tabKey} ${op.deltaCents}`
-      : `append ${op.tabKey} ${op.row.priceCents} ${'method' in op.row ? op.row.method : op.row.location}`,
+      : `append ${op.tabKey} ${op.row.priceCents} ${'method' in op.row ? op.row.method : 'location' in op.row ? op.row.location : op.row.whoPaid}`,
   );
 
 // ---------- Every committed fixture, end to end (parse → draft) ----------

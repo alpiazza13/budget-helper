@@ -1,6 +1,16 @@
-import type { CalcioRow, SpendingRow, TabKey } from '@budget-helper/contracts';
+import type { CalcioRow, MfaMoneyRow, SpendingRow, TabKey } from '@budget-helper/contracts';
 import { describe, expect, it } from 'vitest';
-import { headersMatch, rowToSheetValues, sheetValuesToRow, TABS, textCell } from './tabs.js';
+import { headersMatch, rowToSheetValues, sheetValuesToRow, TABS, tabHeaders, textCell } from './tabs.js';
+
+/** Placeholder `MFA_MONEY_OWES_HEADERS` (the real ones name people). */
+const OWES = ['Partner Name owes First Last', 'Friend One owes First Last', 'Partner Name owes Friend One'];
+const mfa: MfaMoneyRow = {
+  item: 'Paint, 3/4 gallon',
+  date: '2026-11-05',
+  priceCents: 1001,
+  whoPaid: 'First Last',
+  owesCents: [333, -333, null],
+};
 
 const spending: SpendingRow = {
   date: '2026-11-05',
@@ -26,7 +36,15 @@ describe('TABS registry', () => {
     expect(TABS.spending.headers).toEqual(['Date', 'Description', 'Category', 'Method', 'Price', 'Period']);
     expect(TABS.partner_spending.headers).toEqual(TABS.spending.headers);
     expect(TABS.calcio.headers).toEqual(['Date', 'Duration (minutes)', 'Location', 'Price', 'Notes', 'period']);
-    for (const tab of Object.values(TABS)) expect(tab.columns).toBe('A:F');
+    for (const tab of [TABS.spending, TABS.partner_spending, TABS.calcio]) {
+      expect([tab.columns, tab.lastColumn, tab.width]).toEqual(['A:F', 'F', 6]);
+    }
+    // The MFA tab (ADR-0032): A–H, its owes headers from config.
+    expect([TABS.mfa_money.columns, TABS.mfa_money.lastColumn, TABS.mfa_money.width]).toEqual(['A:H', 'H', 8]);
+    expect(TABS.mfa_money.headers).toBeUndefined();
+    expect(tabHeaders('mfa_money', OWES)).toEqual(['Item', 'Date', 'Price', 'Who Paid', ...OWES, 'notes']);
+    expect(tabHeaders('mfa_money', undefined)).toBeUndefined();
+    expect(tabHeaders('spending', OWES)).toEqual(TABS.spending.headers);
   });
   it('uses M/D/YYYY for the spending tabs and M/D/YY for calcio', () => {
     expect(TABS.spending.dateFormat).toBe('M/D/YYYY');
@@ -211,6 +229,63 @@ describe('headersMatch', () => {
     expect(headersMatch('spending', ['Date', 'Description', 'Category', 'Method', 'Price', 'period'])).toBe(false);
     expect(headersMatch('calcio', ['Date', 'Description', 'Category', 'Method', 'Price', 'Period'])).toBe(false);
     expect(headersMatch('spending', [])).toBe(false);
+  });
+  it('checks the MFA tab against the configured owes headers, through H', () => {
+    const header = ['Item', 'Date', 'Price', 'Who Paid', ...OWES, 'notes'];
+    expect(headersMatch('mfa_money', header, OWES)).toBe(true);
+    expect(headersMatch('mfa_money', [...header, 'Total'], OWES)).toBe(true);
+    expect(headersMatch('mfa_money', header.slice(0, 7), OWES)).toBe(false);
+    expect(headersMatch('mfa_money', header, [OWES[1]!, OWES[0]!, OWES[2]!])).toBe(false);
+    // Without the config, no header is right: a write there is refused.
+    expect(headersMatch('mfa_money', header)).toBe(false);
+  });
+});
+
+describe('the MFA money tab (ADR-0032)', () => {
+  it('writes eight values: text, the date, real numbers, and an empty cell for a blank owes amount', () => {
+    expect(rowToSheetValues('mfa_money', mfa)).toEqual([
+      "'Paint, 3/4 gallon",
+      '11/5/2026',
+      10.01,
+      'First Last',
+      3.33,
+      -3.33,
+      '',
+      '',
+    ]);
+    expect(rowToSheetValues('mfa_money', { ...mfa, notes: '=1+1' })[7]).toBe("'=1+1");
+  });
+
+  it('refuses a row without an item or a payer', () => {
+    expect(() => rowToSheetValues('mfa_money', { ...mfa, item: '' })).toThrow();
+    expect(() => rowToSheetValues('mfa_money', { ...mfa, whoPaid: ' ' })).toThrow();
+  });
+
+  it('reads written values back; owes cells may hold formulas (their values) or be blank', () => {
+    const unquote = (v: unknown) => (typeof v === 'string' ? v.replace(/^'/, '') : v);
+    expect(read('mfa_money', rowToSheetValues('mfa_money', mfa).map(unquote))).toEqual({ ok: true, row: mfa });
+    const r = read(
+      'mfa_money',
+      ['Lunch', 46331, 30, 'Friend One', 10, 10, undefined, 'split'],
+      ['Lunch', '11/5/2026', '$30.00', 'Friend One', '$10.00', '$10.00', undefined, 'split'],
+    );
+    expect(r).toEqual({
+      ok: true,
+      row: {
+        item: 'Lunch',
+        date: '2026-11-05',
+        priceCents: 3000,
+        whoPaid: 'Friend One',
+        owesCents: [1000, 1000, null],
+        notes: 'split',
+      },
+    });
+  });
+
+  it('reads a hand-typed row with a blank Who Paid, and names a bad owes cell without its value', () => {
+    expect(read('mfa_money', ['x', 46331, 5, '', '', '', ''])).toMatchObject({ ok: true, row: { whoPaid: '' } });
+    expect(read('mfa_money', ['x', 46331, 5, 'a', 'lots'])).toEqual({ ok: false, reason: 'invalid_owes' });
+    expect(read('mfa_money', ['', 46331, 5, 'a'])).toEqual({ ok: false, reason: 'invalid_field:item' });
   });
 });
 
