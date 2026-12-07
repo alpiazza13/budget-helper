@@ -30,6 +30,9 @@ const awsEnv = (): Record<string, string> => ({
   TAB_SPENDING_TITLE: 'Spending',
   TAB_PARTNER_SPENDING_TITLE: 'Partner tab',
   TAB_CALCIO_TITLE: 'calcio',
+  TAB_MFA_MONEY_TITLE: 'mfa money',
+  MFA_MONEY_OWES_HEADERS:
+    '["Partner Name owes First Last","Friend One owes First Last","Partner Name owes Friend One"]',
   CARD_ROUTES: '{"wellsfargo:1111":{"tab":"spending","method":"Card"}}',
   LOGIN_OAUTH_CLIENT_ID: 'login-client',
   LOGIN_OAUTH_CLIENT_SECRET: 'login-secret',

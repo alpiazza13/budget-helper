@@ -1,13 +1,14 @@
 /**
  * Live Sheets tests (`pnpm test:live`, LIVE_TESTS=1). Run against the DEV spreadsheet only (CLAUDE.md rule 3):
  * - abort unless the spreadsheet's title contains "(dev)" (SETUP §1 names the copy `Budget (dev)`);
- * - all writes go to a throwaway tab `bh-live-<ulid>`, created here and deleted afterwards;
+ * - all writes go to throwaway tabs `bh-live-<ulid>` (and `…-mfa`, with the MFA headers), created here and deleted
+ *   afterwards;
  * - the real tabs are only read (header check).
  * Assertions compare booleans and synthetic values only: no sheet content or tab title is printed.
  */
 import { RowNotEmptyError, SchemaMismatchError } from '@budget-helper/app-services';
-import type { SpendingRow, TabKey } from '@budget-helper/contracts';
-import { headersMatch, TABS } from '@budget-helper/domain';
+import type { MfaMoneyRow, SpendingRow, TabKey } from '@budget-helper/contracts';
+import { headersMatch, TABS, tabHeaders } from '@budget-helper/domain';
 import type { sheets_v4 } from '@googleapis/sheets';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadSheetsConfig, type SheetsConfig } from '../config.js';
@@ -22,18 +23,25 @@ let client: sheets_v4.Sheets;
 let spreadsheetId: string;
 const scratch = `bh-live-${newId()}`;
 let scratchSheetId: number | undefined;
+let scratchMfaSheetId: number | undefined;
 
 const realTitles = (): Record<TabKey, string> => ({
   spending: config.TAB_SPENDING_TITLE,
   partner_spending: config.TAB_PARTNER_SPENDING_TITLE,
   calcio: config.TAB_CALCIO_TITLE,
+  mfa_money: config.TAB_MFA_MONEY_TITLE,
 });
+/** A second throwaway tab with the MFA headers (A–H), so `mfa_money` writes have somewhere safe to go. */
+const scratchMfa = `${scratch}-mfa`;
 const scratchAdapter = () =>
   new SheetsAdapter({
     client,
     spreadsheetId,
-    titles: { spending: scratch, partner_spending: scratch, calcio: scratch },
+    titles: { spending: scratch, partner_spending: scratch, calcio: scratch, mfa_money: scratchMfa },
+    mfaOwesHeaders: config.MFA_MONEY_OWES_HEADERS,
   });
+const realAdapter = () =>
+  new SheetsAdapter({ client, spreadsheetId, titles: realTitles(), mfaOwesHeaders: config.MFA_MONEY_OWES_HEADERS });
 
 /*
  * Test-only raw access to the scratch tab (bypasses the adapter on purpose, e.g. to "type by hand"). Every direct
@@ -79,28 +87,44 @@ beforeAll(async () => {
       'BUDGET_SPREADSHEET_ID is not the dev copy (its title has no "(dev)"): refusing to run live tests.',
     );
   }
-  const added = await batchUpdate('addSheet', [{ addSheet: { properties: { title: scratch } } }]);
+  const added = await batchUpdate('addSheet', [
+    { addSheet: { properties: { title: scratch } } },
+    { addSheet: { properties: { title: scratchMfa } } },
+  ]);
   scratchSheetId = added.data.replies?.[0]?.addSheet?.properties?.sheetId ?? undefined;
+  scratchMfaSheetId = added.data.replies?.[1]?.addSheet?.properties?.sheetId ?? undefined;
   await put('A1:F1', [[...TABS.spending.headers]], 'RAW');
+  await callGoogle('sheets', 'live.put', () =>
+    client.spreadsheets.values.update({
+      spreadsheetId,
+      range: a1(scratchMfa, 'A1:H1'),
+      valueInputOption: 'RAW',
+      requestBody: { values: [[...(tabHeaders('mfa_money', config.MFA_MONEY_OWES_HEADERS) ?? [])]] },
+    }),
+  );
 }, 60_000);
 
 afterAll(async () => {
-  if (scratchSheetId === undefined) return;
-  await batchUpdate('deleteSheet', [{ deleteSheet: { sheetId: scratchSheetId } }]);
+  const ids = [scratchSheetId, scratchMfaSheetId].filter((id): id is number => id !== undefined);
+  if (ids.length === 0) return;
+  await batchUpdate(
+    'deleteSheet',
+    ids.map((sheetId) => ({ deleteSheet: { sheetId } })),
+  );
 }, 60_000);
 
 describe('Sheets adapter, live (dev spreadsheet)', () => {
   it('the dev copy’s real tabs have the registry headers (read-only)', async () => {
-    const sheets = new SheetsAdapter({ client, spreadsheetId, titles: realTitles() });
-    for (const tabKey of ['spending', 'partner_spending', 'calcio'] as const) {
-      const matches = headersMatch(tabKey, await sheets.readHeader(tabKey));
+    const sheets = realAdapter();
+    for (const tabKey of ['spending', 'partner_spending', 'calcio', 'mfa_money'] as const) {
+      const matches = headersMatch(tabKey, await sheets.readHeader(tabKey), config.MFA_MONEY_OWES_HEADERS);
       expect({ tabKey, matches }).toEqual({ tabKey, matches: true });
     }
     expect((await sheets.readCategoryVocab('spending')).length).toBeGreaterThan(0);
   });
 
   it('reads the real spending tabs’ Category and Method dropdowns (read-only; counts only)', async () => {
-    const sheets = new SheetsAdapter({ client, spreadsheetId, titles: realTitles() });
+    const sheets = realAdapter();
     for (const tabKey of ['spending', 'partner_spending'] as const) {
       const lists = await sheets.readDropdownLists(tabKey);
       const summary = (l: typeof lists.category) => (l.ok ? { ok: true, some: l.options.length > 0 } : l);
@@ -219,5 +243,22 @@ describe('Sheets adapter, live (dev spreadsheet)', () => {
       }),
     );
     expect(formatted.data.values?.[0]?.[0]).toBe('$0.05');
+  });
+
+  it('writes an MFA money row across A–H and reads it back exactly (ADR-0032; throwaway tab)', async () => {
+    const sheets = scratchAdapter();
+    const row: MfaMoneyRow = {
+      item: 'Live paint 3/4',
+      date: '2026-11-23',
+      priceCents: 1001,
+      whoPaid: 'Live payer',
+      owesCents: [333, -333, null],
+      notes: 'live note',
+    };
+    const next = await sheets.findNextEmptyRow('mfa_money');
+    await sheets.writeRow('mfa_money', next, row);
+    const [read] = await sheets.readRows('mfa_money', { fromRow: next, toRow: next });
+    expect(read).toEqual({ rowNumber: next, result: { ok: true, row } });
+    await expect(sheets.writeRow('mfa_money', next, row)).rejects.toBeInstanceOf(RowNotEmptyError);
   });
 });

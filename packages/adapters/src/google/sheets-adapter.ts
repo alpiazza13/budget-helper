@@ -2,7 +2,8 @@
  * Sheets adapter (`SheetPort`, DESIGN §10, ARCHITECTURE §3) for the budget spreadsheet, as the service account
  * (Editor on that one spreadsheet only). Tab titles come from config; code uses tab keys.
  *
- * Write safety (CLAUDE.md rule 6): only columns A–F are ever written, every write first checks the tab's header row
+ * Write safety (CLAUDE.md rule 6): only the tab's registered columns are ever written (A–F, or A–H for `mfa_money`,
+ * ADR-0032; `writeCell` stays within A–F), every write first checks the tab's header row
  * (cached per adapter instance once it matched), `writeRow` refuses a row that already has content, and the next row
  * comes from column A (never `values.append`: summary formulas sit to the right of the data). The one structural
  * change: when the next row is past the end of a full tab, `writeRow` adds the missing blank rows (at most
@@ -17,8 +18,8 @@
  */
 import type { DropdownList, DropdownLists, SheetColumn, SheetPort, SheetRowRead } from '@budget-helper/app-services';
 import { GoogleApiError, RowNotEmptyError, SchemaMismatchError } from '@budget-helper/app-services';
-import type { SpendingTabKey, TabKey } from '@budget-helper/contracts';
-import { headersMatch, rowToSheetValues, sheetValuesToRow, textCell, type RowFor } from '@budget-helper/domain';
+import type { MfaOwesHeaders, SpendingTabKey, TabKey } from '@budget-helper/contracts';
+import { TABS, headersMatch, rowToSheetValues, sheetValuesToRow, textCell, type RowFor } from '@budget-helper/domain';
 import { sheets, type sheets_v4 } from '@googleapis/sheets';
 import { JWT } from 'google-auth-library';
 import type { SheetsConfig } from '../config.js';
@@ -35,7 +36,12 @@ export const MAX_READ_ROWS = 5000;
 /** Most blank rows `writeRow` adds to a full tab in one go (normally 1: the next row is just past the grid). */
 export const MAX_GROW_ROWS = 10;
 
-const COLUMNS: readonly SheetColumn[] = ['A', 'B', 'C', 'D', 'E', 'F'];
+/** Columns `writeCell` may write (an adjusted price is in E; adjusts are on spending tabs only). */
+const CELL_COLUMNS: readonly SheetColumn[] = ['A', 'B', 'C', 'D', 'E', 'F'];
+
+/** The tab's last written column (F, or H for `mfa_money`): every row range ends there. */
+const lastColumn = (tabKey: TabKey) => TABS[tabKey].lastColumn;
+const width = (tabKey: TabKey) => TABS[tabKey].width;
 
 interface Grid {
   sheetId: number;
@@ -47,6 +53,8 @@ export interface SheetsAdapterOptions {
   spreadsheetId: string;
   /** The tab title for each tab key (`TAB_*_TITLE`). */
   titles: Readonly<Record<TabKey, string>>;
+  /** `MFA_MONEY_OWES_HEADERS`: part of the `mfa_money` header check. Names people: never logged or put in an error. */
+  mfaOwesHeaders: MfaOwesHeaders;
 }
 
 /** `'Tab title'!A1:F1`: a title is always quoted, with `'` doubled (Sheets A1 notation). */
@@ -77,8 +85,11 @@ export class SheetsAdapter implements SheetPort {
   /** Tabs whose header matched during this adapter's lifetime (one per invocation; DESIGN §10 "cached"). */
   private readonly checkedHeaders = new Set<TabKey>();
 
+  readonly mfaOwesHeaders: MfaOwesHeaders;
+
   constructor(private readonly opts: SheetsAdapterOptions) {
     this.api = opts.client.spreadsheets;
+    this.mfaOwesHeaders = opts.mfaOwesHeaders;
   }
 
   private range(tabKey: TabKey, range: string): string {
@@ -98,7 +109,7 @@ export class SheetsAdapter implements SheetPort {
     const res = await this.call(tabKey, 'readHeader', () =>
       this.api.values.get({
         spreadsheetId: this.opts.spreadsheetId,
-        range: this.range(tabKey, 'A1:F1'),
+        range: this.range(tabKey, `A1:${lastColumn(tabKey)}1`),
         valueRenderOption: 'FORMATTED_VALUE',
       }),
     );
@@ -107,7 +118,9 @@ export class SheetsAdapter implements SheetPort {
 
   private async assertHeader(tabKey: TabKey): Promise<void> {
     if (this.checkedHeaders.has(tabKey)) return;
-    if (!headersMatch(tabKey, await this.readHeader(tabKey))) throw new SchemaMismatchError(tabKey);
+    if (!headersMatch(tabKey, await this.readHeader(tabKey), this.mfaOwesHeaders)) {
+      throw new SchemaMismatchError(tabKey);
+    }
     this.checkedHeaders.add(tabKey);
   }
 
@@ -120,7 +133,7 @@ export class SheetsAdapter implements SheetPort {
     const res = await this.call(tabKey, 'readRows', () =>
       this.api.get({
         spreadsheetId: this.opts.spreadsheetId,
-        ranges: [this.range(tabKey, `A${fromRow}:F${toRow}`)],
+        ranges: [this.range(tabKey, `A${fromRow}:${lastColumn(tabKey)}${toRow}`)],
         includeGridData: true,
         fields: 'sheets(data(startRow,rowData(values(effectiveValue,formattedValue))))',
       }),
@@ -131,8 +144,9 @@ export class SheetsAdapter implements SheetPort {
     const rows: SheetRowRead<K>[] = [];
     (grid?.rowData ?? []).forEach((rowData, i) => {
       const cells = rowData.values ?? [];
-      const values = COLUMNS.map((_, c) => cellValue(cells[c]));
-      const formatted = COLUMNS.map((_, c) => cells[c]?.formattedValue ?? undefined);
+      const columns = Array.from({ length: width(tabKey) }, (_, c) => c);
+      const values = columns.map((c) => cellValue(cells[c]));
+      const formatted = columns.map((c) => cells[c]?.formattedValue ?? undefined);
       const result = sheetValuesToRow(tabKey, values, formatted);
       if (!result.ok && result.reason === 'empty') return;
       rows.push({ rowNumber: firstRow + i, result });
@@ -175,7 +189,7 @@ export class SheetsAdapter implements SheetPort {
   }
 
   /**
-   * Whether A–F of the row hold anything. A row past the grid (a tab with no spare rows left) doesn't exist yet,
+   * Whether the tab's columns (A–F, or A–H) of the row hold anything. A row past the grid (a tab with no spare rows left) doesn't exist yet,
    * so it's empty, but Sheets refuses to read or write it (400): on a 400 the grid height decides.
    */
   private async rowState(tabKey: TabKey, rowNumber: number): Promise<'empty' | 'filled' | { pastGrid: Grid }> {
@@ -183,7 +197,7 @@ export class SheetsAdapter implements SheetPort {
       const existing = await this.call(tabKey, 'writeRow.check', () =>
         this.api.values.get({
           spreadsheetId: this.opts.spreadsheetId,
-          range: this.range(tabKey, `A${rowNumber}:F${rowNumber}`),
+          range: this.range(tabKey, `A${rowNumber}:${lastColumn(tabKey)}${rowNumber}`),
           valueRenderOption: 'FORMATTED_VALUE',
         }),
       );
@@ -227,7 +241,8 @@ export class SheetsAdapter implements SheetPort {
     assertRowNumber(rowNumber);
     const values = rowToSheetValues(tabKey, row);
     await this.assertHeader(tabKey);
-    const target = this.range(tabKey, `A${rowNumber}:F${rowNumber}`);
+    const target = this.range(tabKey, `A${rowNumber}:${lastColumn(tabKey)}${rowNumber}`);
+    if (values.length !== width(tabKey)) throw new RangeError('row has the wrong number of columns for its tab');
 
     const state = await this.rowState(tabKey, rowNumber);
     if (state === 'filled') throw new RowNotEmptyError(tabKey, rowNumber);
@@ -246,7 +261,7 @@ export class SheetsAdapter implements SheetPort {
 
   async writeCell(tabKey: TabKey, rowNumber: number, column: SheetColumn, value: number | string): Promise<void> {
     assertRowNumber(rowNumber);
-    if (!COLUMNS.includes(column)) throw new RangeError('column must be A-F');
+    if (!CELL_COLUMNS.includes(column)) throw new RangeError('column must be A-F');
     if (typeof value === 'number' && !Number.isFinite(value)) throw new RangeError('value must be a finite number');
     // Clearing cells isn't a v1 operation (and its update count is unverified); refuse rather than guess.
     if (value === '') throw new RangeError('value must not be empty');
@@ -353,6 +368,7 @@ export function tabTitlesOf(config: SheetsConfig): Readonly<Record<TabKey, strin
     spending: config.TAB_SPENDING_TITLE,
     partner_spending: config.TAB_PARTNER_SPENDING_TITLE,
     calcio: config.TAB_CALCIO_TITLE,
+    mfa_money: config.TAB_MFA_MONEY_TITLE,
   };
 }
 
@@ -363,5 +379,6 @@ export function createSheetsAdapter(config: SheetsConfig, opts: GoogleClientOpti
     client: createSheetsClient(key, opts),
     spreadsheetId: config.BUDGET_SPREADSHEET_ID,
     titles: tabTitlesOf(config),
+    mfaOwesHeaders: config.MFA_MONEY_OWES_HEADERS,
   });
 }

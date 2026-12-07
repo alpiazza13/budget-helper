@@ -8,6 +8,7 @@
 import {
   MAX_PARTNER_REVIEW_LABEL,
   MAX_PARTNER_TAB_LABEL,
+  MfaOwesHeaders,
   ResolveAction,
   SpendingTabKey,
 } from '@budget-helper/contracts';
@@ -151,6 +152,33 @@ const fields = {
   TAB_SPENDING_TITLE: nonEmpty,
   TAB_PARTNER_SPENDING_TITLE: nonEmpty,
   TAB_CALCIO_TITLE: nonEmpty,
+  TAB_MFA_MONEY_TITLE: nonEmpty,
+  /**
+   * The `mfa_money` tab's three "owes" headers, columns E–G in order, exactly as in row 1, as a JSON array (issue #40,
+   * ADR-0032): `["Partner Name owes First Last","Friend One owes First Last","Partner Name owes Friend One"]`. Each must
+   * read "<name> owes <name>", naming three people, one column per pair. They name people: private, never logged.
+   */
+  MFA_MONEY_OWES_HEADERS: z.string().transform((s, ctx) => {
+    let value: unknown;
+    try {
+      value = JSON.parse(s) as unknown;
+    } catch {
+      // Do not surface the JSON.parse message: it quotes the input.
+      ctx.addIssue({ code: 'custom', message: 'must be a JSON array of 3 strings' });
+      return z.NEVER;
+    }
+    const parsed = MfaOwesHeaders.safeParse(value);
+    if (!parsed.success) {
+      // The issue messages are value-free (`parseMfaOwesHeaders`); a type error says only what's expected.
+      const first = parsed.error.issues[0];
+      ctx.addIssue({
+        code: 'custom',
+        message: first?.code === 'custom' ? first.message : 'must be a JSON array of 3 strings',
+      });
+      return z.NEVER;
+    }
+    return parsed.data;
+  }),
 
   // Card routing [private]
   CARD_ROUTES: cardRoutes,
@@ -235,6 +263,7 @@ export const PRIVATE_KEYS = [
   'PARTNER_NAMES',
   'PARTNER_REVIEW_LABEL',
   'PARTNER_TAB_LABEL',
+  'MFA_MONEY_OWES_HEADERS',
   'GMAIL_ACCOUNT',
   'BUDGET_SPREADSHEET_ID',
   'TAB_PARTNER_SPENDING_TITLE',
@@ -533,6 +562,8 @@ export const SHEETS_CONFIG_KEYS = [
   'TAB_SPENDING_TITLE',
   'TAB_PARTNER_SPENDING_TITLE',
   'TAB_CALCIO_TITLE',
+  'TAB_MFA_MONEY_TITLE',
+  'MFA_MONEY_OWES_HEADERS',
 ] as const satisfies readonly ConfigKey[];
 export const SheetsConfigSchema = subsetSchema(SHEETS_CONFIG_KEYS);
 export type SheetsConfig = z.infer<typeof SheetsConfigSchema>;

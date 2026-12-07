@@ -3,6 +3,7 @@
  * Pure: no I/O. The generated TOML contains the private values, so it is gitignored and must never be printed.
  */
 import { PRIVATE_KEYS, SECRET_KEYS } from '@budget-helper/adapters';
+import { parseMfaOwesHeaders } from '@budget-helper/contracts';
 
 export type TermKind =
   /** whole-word match (Unicode-aware), whitespace-flexible: person names */
@@ -118,6 +119,24 @@ export function termGroupsFromEnv(env: Readonly<Record<string, string | undefine
     }
   }
 
+  // MFA_MONEY_OWES_HEADERS (ADR-0032): each header as typed, plus each person it names (whole words).
+  const owesHeaders: string[] = [];
+  const owesPeople: string[] = [];
+  if (env.MFA_MONEY_OWES_HEADERS?.trim()) {
+    let headers: unknown;
+    try {
+      headers = JSON.parse(env.MFA_MONEY_OWES_HEADERS);
+    } catch {
+      throw new Error('MFA_MONEY_OWES_HEADERS is not valid JSON (run `pnpm config:check`).');
+    }
+    if (Array.isArray(headers)) {
+      const strings = headers.filter((h): h is string => typeof h === 'string');
+      owesHeaders.push(...strings);
+      const parsed = parseMfaOwesHeaders(strings);
+      if (parsed.ok) owesPeople.push(...parsed.value.people);
+    }
+  }
+
   const spreadsheetIds = Object.entries(env)
     .filter(([k]) => k.startsWith('BUDGET_SPREADSHEET_ID'))
     .map(([, v]) => v ?? '');
@@ -144,6 +163,20 @@ export function termGroupsFromEnv(env: Readonly<Record<string, string | undefine
       description: 'PARTNER_TAB_LABEL (use the default "Partner spending" or the tab key partner_spending)',
       kind: 'literal',
       terms: [env.PARTNER_TAB_LABEL ?? ''],
+    },
+    {
+      // The MFA tab's owes headers name the people who share it; names shorter than 3 letters are dropped like any
+      // term, but the whole headers still catch them in context.
+      id: 'private-mfa-owes',
+      description: 'MFA_MONEY_OWES_HEADERS (use the placeholders "Partner Name owes First Last" etc.)',
+      kind: 'literal',
+      terms: owesHeaders,
+    },
+    {
+      id: 'private-mfa-people',
+      description: 'A name from MFA_MONEY_OWES_HEADERS (use First Last, Partner Name, Friend One)',
+      kind: 'name',
+      terms: withNameParts(owesPeople),
     },
     {
       id: 'private-partner-tab-title',
