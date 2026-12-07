@@ -10,6 +10,7 @@
 import { randomBytes } from 'node:crypto';
 import { serve } from '@hono/node-server';
 import type { Clock } from '@budget-helper/app-services';
+import { TabKey } from '@budget-helper/contracts';
 import { createApp } from '../app.js';
 import type { LoginProvider } from '../auth/google-login.js';
 import { jsonLogger } from '../logger.js';
@@ -58,7 +59,7 @@ async function control(request: Request): Promise<Response | undefined> {
   }
   if (pathname === '/__e2e/sheet' && request.method === 'GET') {
     const tabs = Object.fromEntries(
-      (['spending', 'partner_spending', 'calcio'] as const).map((tab) => [
+      TabKey.options.map((tab) => [
         tab,
         world.stores.sheets.rowsOf(tab).map((row, i) => ({ rowNumber: i + 2, row: row ?? null })),
       ]),

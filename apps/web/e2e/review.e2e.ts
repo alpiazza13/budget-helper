@@ -72,6 +72,33 @@ test('split: a purchase approved as two rows on the two spending tabs (issue #39
   });
 });
 
+test('MFA money: a purchase kept on Spending plus a split MFA row (issue #40)', async ({ page, request }) => {
+  await signIn(page);
+  await card(page, 'Corner Grocer').click();
+  await page.getByRole('button', { name: '+ Add row' }).click();
+  const added = page.getByRole('group', { name: 'Operation 2' });
+  await added.getByRole('combobox', { name: 'Tab' }).click();
+  await page.getByRole('option', { name: 'MFA money', exact: true }).click();
+  // The price comes from the row before; Who Paid is the default payer (placeholder names, from the e2e config).
+  await expect(added.getByLabel('Price', { exact: true })).toHaveValue('42.17');
+  await expect(added.getByRole('combobox', { name: 'Who Paid' })).toHaveText('First Last');
+  await added.getByRole('button', { name: 'Split price' }).click();
+  await expect(added.getByLabel('Partner Name owes First Last')).toHaveValue('14.05');
+  await expect(added.getByLabel('Friend One owes First Last')).toHaveValue('14.05');
+  await expect(page.getByLabel('Rows total')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Approve with changes' }).click();
+  await expect(page.getByText(/^Published: /)).toBeVisible();
+  expect(await spendingRow(request, 5)).toMatchObject({ description: 'Corner Grocer', priceCents: 4217 });
+  const mfa = (await sheet(request))['mfa_money']?.find((r) => r.rowNumber === 2)?.row;
+  expect(mfa).toEqual({
+    item: 'Corner Grocer',
+    date: '2026-11-20',
+    priceCents: 4217,
+    whoPaid: 'First Last',
+    owesCents: [1405, 1405, null],
+  });
+});
+
 test('reject with a note writes nothing and shows the note in History', async ({ page, request }) => {
   await signIn(page);
   await card(page, 'Gadget Store').click();
