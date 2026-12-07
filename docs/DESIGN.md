@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Draft v1 — approved for implementation |
-| Last updated | 2026-12-03 (Stage 9b) |
+| Last updated | 2026-12-07 (issue #39) |
 | Related | [ARCHITECTURE.md](ARCHITECTURE.md) · [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) · [ADRs](adr/) |
 
 > **Privacy rule for this repo:** the owner's partner is only ever called "partner" in code, docs, tests, commit messages and logs (the one exception: sign-in events log the signed-in email, §13). Her name, the real partner tab title, card digits, email addresses and the spreadsheet ID live only in `.env` (locally) and SSM Parameter Store (in AWS). See [ADR-0009](adr/0009-private-values-outside-git.md).

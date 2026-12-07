@@ -151,7 +151,7 @@ describe('pickRow', () => {
     const added: Operation = {
       type: 'append',
       tabKey: 'partner_spending',
-      row: { date: '2026-11-20', description: 'tip', category: 'Restaurants', method: 'Card C', priceCents: 500 },
+      row: { date: '2026-11-20', description: 'tip', category: 'Groceries', method: 'Card C', priceCents: 500 },
     };
     const s = { kind: 'reimbursement' as const, operations: [adjust(), added], aiOperations: [adjust(), append] };
     const r = pickRow(s, 0, 40, sheetRow());
