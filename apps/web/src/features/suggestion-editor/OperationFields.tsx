@@ -2,10 +2,12 @@
  * The fields of one operation, generated from its tab (ARCHITECTURE §7 "form generated from the tab schema"):
  * spending tabs get Date · Description · Category · Method · Price · Period (the A–F columns), calcio gets
  * Date · Duration · Location · Price · Notes · Period. Category and Method are strict picks from `GET /meta/tabs`;
- * Location picks from the past year's venues there, or takes a new one ("New location…", Stage 5c).
+ * Location picks from the past year's venues there, or takes a new one ("New location…", Stage 5c). The MFA money
+ * tab (issue #40) gets Item · Date · Price · Who Paid · its three owes columns · notes, with "Split price".
  */
-import { TabKey, type TabMeta } from '@budget-helper/contracts';
-import { useTabLabels } from '../../api/queries';
+import { samePerson, TabKey, type MfaPeople, type TabMeta } from '@budget-helper/contracts';
+import { useState } from 'react';
+import { useMfaPeople, useTabLabels } from '../../api/queries';
 import { Button } from '../../components/ui/button';
 import { formatCents, formatDate } from '../../format';
 import { PickField, TextAreaField, TextField } from './fields';
@@ -13,9 +15,11 @@ import {
   changeTab,
   choicesFor,
   pickOptions,
+  splitFields,
   tabOf,
   type CalcioFields,
   type FieldErrors,
+  type MfaFields,
   type OpDraft,
   type SpendingFields,
 } from './form-model';
@@ -29,13 +33,16 @@ interface Props {
   onChange: (d: OpDraft) => void;
   /** Shown as "Remove row" when the row may be removed (`canRemoveRow`). */
   onRemove?: () => void;
+  /** The price a row moved to the MFA tab takes if it has none (`priceBefore`). */
+  priceBefore?: string;
 }
 
 const TAB_KEYS = TabKey.options;
 
-export function OperationFields({ index, draft, errors, tabs, disabled, onChange, onRemove }: Props) {
+export function OperationFields({ index, draft, errors, tabs, disabled, onChange, onRemove, priceBefore }: Props) {
   const tab = tabOf(draft);
   const labels = useTabLabels();
+  const mfaPeople = useMfaPeople();
   const title =
     draft.type === 'adjust' ? `Reimbursement · ${labels[draft.tabKey]}` : `New row${tab ? ` · ${labels[tab]}` : ''}`;
   return (
@@ -70,10 +77,22 @@ export function OperationFields({ index, draft, errors, tabs, disabled, onChange
             disabled={disabled}
             onChange={(v) => {
               const next = TabKey.safeParse(v);
-              if (next.success) onChange(changeTab(draft, next.data));
+              if (next.success) {
+                onChange(changeTab(draft, next.data, { defaultPayer: mfaPeople?.defaultPayer, price: priceBefore }));
+              }
             }}
           />
-          {draft.type === 'append-calcio' ? (
+          {draft.type === 'append-mfa' ? (
+            <MfaInputs
+              fields={draft.fields}
+              errors={errors}
+              disabled={disabled}
+              people={mfaPeople}
+              onChange={(fields) => {
+                onChange({ ...draft, fields });
+              }}
+            />
+          ) : draft.type === 'append-calcio' ? (
             <CalcioInputs
               fields={draft.fields}
               errors={errors}
@@ -246,6 +265,144 @@ function CalcioInputs({
         onChange={set('period')}
       />
     </>
+  );
+}
+
+function MfaInputs({
+  fields: f,
+  errors,
+  disabled,
+  people,
+  onChange,
+}: {
+  fields: MfaFields;
+  errors: FieldErrors;
+  disabled: boolean;
+  /** From the sync status; `undefined` while it loads (then the owes fields have generic labels and no split). */
+  people: MfaPeople | undefined;
+  onChange: (f: MfaFields) => void;
+}) {
+  const set = (k: 'item' | 'date' | 'price' | 'whoPaid' | 'notes') => (v: string) => {
+    onChange({ ...f, [k]: v });
+  };
+  const setOwes = (i: number) => (v: string) => {
+    onChange({ ...f, owes: f.owes.map((o, j) => (j === i ? v : o)) as MfaFields['owes'] });
+  };
+  return (
+    <>
+      <TextField
+        label="Item"
+        value={f.item}
+        error={errors['item']}
+        disabled={disabled}
+        className="sm:col-span-2 lg:col-span-1"
+        onChange={set('item')}
+      />
+      <TextField
+        label="Date"
+        type="date"
+        value={f.date}
+        error={errors['date']}
+        disabled={disabled}
+        onChange={set('date')}
+      />
+      <TextField
+        label="Price"
+        inputMode="decimal"
+        placeholder="12.34"
+        value={f.price}
+        error={errors['price']}
+        disabled={disabled}
+        onChange={set('price')}
+      />
+      <PickField
+        label="Who Paid"
+        value={f.whoPaid}
+        options={people?.people ?? []}
+        placeholder="Pick who paid"
+        allowNew="Someone else…"
+        error={errors['whoPaid']}
+        disabled={disabled}
+        onChange={set('whoPaid')}
+      />
+      {f.owes.map((value, i) => (
+        <TextField
+          key={i}
+          label={people?.columns[i]?.header ?? `Owes ${i + 1}`}
+          inputMode="decimal"
+          placeholder="(blank)"
+          value={value}
+          error={errors[`owes${i}`]}
+          disabled={disabled}
+          onChange={setOwes(i)}
+        />
+      ))}
+      <TextField
+        label="notes"
+        placeholder="(optional)"
+        value={f.notes}
+        error={errors['notes']}
+        disabled={disabled}
+        onChange={set('notes')}
+      />
+      {people ? <SplitControl fields={f} people={people} disabled={disabled} onChange={onChange} /> : null}
+    </>
+  );
+}
+
+/**
+ * "Split price" (issue #40): tick who shares the cost (everyone by default), then fill the owes columns from the price
+ * and Who Paid (`mfaSplit`: equal shares rounded down to the cent, the payer absorbs the rest). Overwrites the three
+ * owes fields; Discard undoes it like any edit. Disabled until the price is an amount, Who Paid is one of the three
+ * and at least two people including someone other than the payer are ticked.
+ */
+function SplitControl({
+  fields,
+  people,
+  disabled,
+  onChange,
+}: {
+  fields: MfaFields;
+  people: MfaPeople;
+  disabled: boolean;
+  onChange: (f: MfaFields) => void;
+}) {
+  const [between, setBetween] = useState<readonly string[]>(people.people);
+  const split = splitFields(fields, people, between);
+  const payerKnown = people.people.some((p) => samePerson(p, fields.whoPaid));
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:col-span-2 lg:col-span-3">
+      <span className="text-sm font-medium">Split between</span>
+      {people.people.map((p) => (
+        <label key={p} className="flex items-center gap-1.5 text-sm">
+          <input
+            type="checkbox"
+            className="accent-primary size-4"
+            checked={between.includes(p)}
+            disabled={disabled}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              setBetween((b) => (checked ? [...b, p] : b.filter((x) => x !== p)));
+            }}
+          />
+          {p}
+        </label>
+      ))}
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={disabled || split === undefined}
+        onClick={() => {
+          if (split) onChange(split);
+        }}
+      >
+        Split price
+      </Button>
+      {!payerKnown && fields.whoPaid.trim() !== '' ? (
+        <span className="text-muted-foreground text-xs">Split works when Who Paid is one of the three.</span>
+      ) : null}
+    </div>
   );
 }
 

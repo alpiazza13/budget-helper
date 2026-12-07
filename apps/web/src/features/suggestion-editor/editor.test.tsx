@@ -524,3 +524,77 @@ describe('several rows from one suggestion (issue #39)', () => {
     expect(screen.queryByRole('button', { name: /Remove row/ })).not.toBeInTheDocument();
   });
 });
+
+describe('an MFA money row (issue #40)', () => {
+  const card = suggestion({
+    parsedEvent: {
+      type: 'card_purchase',
+      issuer: 'wellsfargo',
+      amountCents: 4217,
+      merchantRaw: 'CORNER GROCER',
+      date: '2026-11-20',
+    },
+  });
+  const row = (n: number) => screen.getByRole('group', { name: `Operation ${n}` });
+
+  it('adds an MFA row, splits its price, leaves it out of the rows total, and approves both rows', async () => {
+    serveOne(card);
+    const approvals: unknown[] = [];
+    server.use(
+      http.post('*/api/suggestions/:id/approve', async ({ request }) => {
+        approvals.push(await request.json());
+        return HttpResponse.json({ ...card, status: 'published', version: 2 });
+      }),
+    );
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    await user.click(await screen.findByRole('button', { name: '+ Add row' }));
+    const added = row(2);
+    await user.click(within(added).getByRole('combobox', { name: 'Tab' }));
+    await user.click(await screen.findByRole('option', { name: 'MFA money' }));
+
+    // Moved to MFA: the item, date and (from the row before) the price carry over; Who Paid is the default payer.
+    expect(within(added).getByLabelText('Item')).toHaveValue('Corner Grocer');
+    expect(within(added).getByLabelText('Price')).toHaveValue('42.17');
+    expect(within(added).getByRole('combobox', { name: 'Who Paid' })).toHaveTextContent('First Last');
+    // The owes fields are labelled with the configured headers.
+    expect(within(added).getByLabelText('Partner Name owes First Last')).toHaveValue('');
+    // An MFA row doesn't count toward the total: only one row is compared with the email.
+    expect(screen.queryByLabelText('Rows total')).not.toBeInTheDocument();
+
+    await user.click(within(added).getByRole('button', { name: 'Split price' }));
+    expect(within(added).getByLabelText('Partner Name owes First Last')).toHaveValue('14.05');
+    expect(within(added).getByLabelText('Friend One owes First Last')).toHaveValue('14.05');
+    expect(within(added).getByLabelText('Partner Name owes Friend One')).toHaveValue('');
+
+    // Split between two: untick one; only the other owes half.
+    await user.click(within(added).getByRole('checkbox', { name: 'Partner Name' }));
+    await user.click(within(added).getByRole('button', { name: 'Split price' }));
+    expect(within(added).getByLabelText('Partner Name owes First Last')).toHaveValue('');
+    expect(within(added).getByLabelText('Friend One owes First Last')).toHaveValue('21.08');
+    await user.click(within(added).getByRole('checkbox', { name: 'Friend One' }));
+    expect(within(added).getByRole('button', { name: 'Split price' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Approve with changes' }));
+    await waitFor(() => {
+      expect(approvals).toEqual([
+        {
+          version: 0,
+          operations: [
+            purchaseOp,
+            {
+              type: 'append',
+              tabKey: 'mfa_money',
+              row: {
+                item: 'Corner Grocer',
+                date: '2026-11-20',
+                priceCents: 4217,
+                whoPaid: 'First Last',
+                owesCents: [null, 2108, null],
+              },
+            },
+          ],
+        },
+      ]);
+    });
+  });
+});

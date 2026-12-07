@@ -32,10 +32,12 @@ import {
   addedRowDraft,
   canRemoveRow,
   checkForm,
+  countsTowardTotal,
   emailAmountCents,
   fromOperation,
   isDirty,
   newAppendDraft,
+  priceBefore,
   rowsTotalCents,
   type OpDraft,
 } from './form-model';
@@ -93,7 +95,8 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
   const editable = pending && canWrite;
   // A split (two or more rows) of an email with one amount shows its total next to the email's; never a blocker.
   const emailCents = emailAmountCents(s);
-  const rowsToAdd = drafts.filter((d) => d.type !== 'adjust').length;
+  // MFA rows don't count: they track the same money again or move it off the budget (owner decision D3, issue #40).
+  const rowsToAdd = drafts.filter(countsTowardTotal).length;
   const splitTotal =
     emailCents !== undefined && rowsToAdd > 1
       ? (() => {
@@ -250,6 +253,7 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
             errors={check.errors[i] ?? {}}
             tabs={tabs.data?.tabs}
             disabled={!pending || !canWrite || busy}
+            priceBefore={priceBefore(drafts, i)}
             onChange={(next) => {
               setDrafts((all) => all.map((x, j) => (j === i ? next : x)));
             }}

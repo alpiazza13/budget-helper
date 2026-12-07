@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { keys } from '../../api/queries';
 import { detail, ID1, ID2, purchaseOp, suggestion } from '../../test/factories';
 import { renderApp } from '../../test/render';
-import { server } from '../../test/server';
+import { server, SYNC_STATUS } from '../../test/server';
 
 /** Serve these suggestions as the pending list and as details; record request bodies by route. */
 function serve(items: Suggestion[]) {
@@ -499,6 +499,7 @@ describe('reject', () => {
           gmailAccount: 'inbox@example.com',
           partnerReviewLabel: 'Ask partner',
           partnerTabLabel: 'Partner spending',
+          mfaOwesHeaders: SYNC_STATUS.mfaOwesHeaders,
         }),
       ),
     );

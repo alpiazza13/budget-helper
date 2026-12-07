@@ -22,7 +22,9 @@ import {
   SyncStatus,
   TabsMeta,
   UserEmail,
+  parseMfaOwesHeaders,
   type EmailDisposition,
+  type MfaPeople,
   type Operation,
   type RawFormat,
   type SuggestionStatus,
@@ -221,6 +223,18 @@ export function usePartnerReviewLabel(): string {
 /** The tabs' names, with `partner_spending` from `PARTNER_TAB_LABEL` (the sync status); the defaults while loading. */
 export function useTabLabels(): TabLabels {
   return tabLabels(useSyncStatusConfig()?.partnerTabLabel);
+}
+
+/**
+ * The MFA money tab's people and owes columns (`MFA_MONEY_OWES_HEADERS` from the sync status, issue #40): the owes
+ * fields' labels, the Who Paid picker and "Split price". `undefined` while loading. They name people: never put into
+ * the bundle or logged.
+ */
+export function useMfaPeople(): MfaPeople | undefined {
+  const headers = useSyncStatusConfig()?.mfaOwesHeaders;
+  if (headers === undefined) return undefined;
+  const parsed = parseMfaOwesHeaders(headers);
+  return parsed.ok ? parsed.value : undefined;
 }
 
 /** `useTabLabels` for code outside components (a mutation's toast): whatever sync status is cached. */

@@ -16,6 +16,8 @@ export const SYNC_STATUS = {
   gmailAccount: 'inbox@example.com',
   partnerReviewLabel: 'Ask partner',
   partnerTabLabel: 'Partner spending',
+  // Placeholder names (issue #40): the real headers name people and come only from config.
+  mfaOwesHeaders: ['Partner Name owes First Last', 'Friend One owes First Last', 'Partner Name owes Friend One'],
 };
 
 export const TABS = {
@@ -43,6 +45,23 @@ export const TABS = {
       categories: [],
       methods: [],
       locations: ['Field B', 'Field A'],
+    },
+    {
+      tabKey: 'mfa_money',
+      headers: [
+        'Item',
+        'Date',
+        'Price',
+        'Who Paid',
+        'Partner Name owes First Last',
+        'Friend One owes First Last',
+        'Partner Name owes Friend One',
+        'notes',
+      ],
+      dateFormat: 'M/D/YYYY',
+      categories: [],
+      methods: [],
+      locations: [],
     },
   ],
 };
