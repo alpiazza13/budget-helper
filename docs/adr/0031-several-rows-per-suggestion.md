@@ -22,5 +22,5 @@ Pick-row had a second positional assumption: for a self↔partner reimbursement 
 - **Mark the provisional append** (a flag on the operation) instead of comparing with `aiOperations`: a contract change. The positional rule has one known limit: if the user removes the provisional row and adds one on the same tab in its place, pick-row fills the new row like the provisional one (keeping its method and price). It is visible before Approve, and rare.
 
 ## Consequences
-- Each split row is published like any append (its own row, its own no-double-append check) and, for a card purchase, remembered under the merchant, so the next suggestion for that merchant sees both rows as examples.
+- Each split row is published like any append (its own row, its own no-double-append check) and, for a card purchase, remembered under the merchant, so the next suggestion for that merchant sees both rows as examples. For that, the Memory sort key gains a ULID suffix (`<at>#<suggestionId>#<ulid>`): two rows of one suggestion written in the same millisecond used to share a key, and the second overwrote the first. No migration: older items keep their key and sort the same.
 - Any later change that inserts operations before an adjust, or reorders them, must revisit `withStoredRowRefs` and pick-row.
