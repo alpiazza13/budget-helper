@@ -309,6 +309,20 @@ describe('calcio Location (Stage 5c)', () => {
     });
   });
 
+  it('removing a row does not pass its "+ New location…" text mode to the row taking its place (issue #39)', async () => {
+    const op = { type: 'append', tabKey: 'calcio', row: calcioRow } as const;
+    serveOne(suggestion({ kind: 'calcio', operations: [op, op] }));
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    const first = await screen.findByRole('group', { name: 'Operation 1' });
+    await user.click(within(first).getByRole('combobox', { name: 'Location' }));
+    await user.click(await screen.findByRole('option', { name: '+ New location…' }));
+    expect(within(first).getByRole('textbox', { name: 'Location' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remove row 1' }));
+    const left = screen.getByRole('group', { name: 'Operation 1' });
+    expect(within(left).getByRole('combobox', { name: 'Location' })).toHaveTextContent(calcioRow.location);
+    expect(within(left).queryByRole('textbox', { name: 'Location' })).not.toBeInTheDocument();
+  });
+
   it('a value not in the list (the AI’s guess) shows as itself, marked new, and approves unchanged', async () => {
     const s = calcio('Field Z');
     serveOne(s);
@@ -504,6 +518,8 @@ describe('several rows from one suggestion (issue #39)', () => {
     serveOne(suggestion({ ...card, status: 'published', operations: [purchaseOp, op2] }), { published: [] });
     renderApp(`/suggestions/${ID1}`);
     expect(await screen.findByLabelText('Rows total')).toHaveTextContent('Rows total $84.34 · email amount $42.17');
+    // Nothing can change any more, so no warning colour.
+    expect(screen.getByLabelText('Rows total')).not.toHaveClass('text-warning');
     expect(screen.queryByRole('button', { name: '+ Add row' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Remove row/ })).not.toBeInTheDocument();
   });

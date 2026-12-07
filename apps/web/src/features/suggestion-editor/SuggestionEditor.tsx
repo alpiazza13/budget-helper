@@ -65,6 +65,9 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
       : s.operations.map(fromOperation),
   );
   const [drafts, setDrafts] = useState<OpDraft[]>(initial);
+  // Rows are keyed by position; a removal shifts the rows after it, so it remounts them all (a row's own UI state,
+  // such as Location's "+ New location…" text mode, must not pass to the row that takes its place).
+  const [removals, setRemovals] = useState(0);
   const [rejecting, setRejecting] = useState(false);
   const approve = useApprove(s.id);
   const edit = useEdit(s.id);
@@ -95,8 +98,8 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
     emailCents !== undefined && rowsToAdd > 1
       ? (() => {
           const total = rowsTotalCents(drafts);
-          // Amber only for a real difference, not while a price is still being typed.
-          return { total, email: emailCents, matches: total === undefined || total === emailCents };
+          // Amber only for a real difference that can still be changed, not while a price is being typed.
+          return { total, email: emailCents, matches: !editable || total === undefined || total === emailCents };
         })()
       : undefined;
   // Never approve without the lists: the strict Category/Method check needs them.
@@ -240,7 +243,7 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
       ) : null}
 
       {drafts.map((d, i) => (
-        <div key={i}>
+        <div key={`${removals}:${i}`}>
           <OperationFields
             index={i}
             draft={d}
@@ -254,6 +257,7 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
               ? {
                   onRemove: () => {
                     setDrafts((all) => all.filter((_, j) => j !== i));
+                    setRemovals((n) => n + 1);
                   },
                 }
               : {})}
@@ -321,6 +325,7 @@ export function SuggestionEditor({ suggestion: s, onResolved }: Props) {
                   disabled={busy}
                   onClick={() => {
                     setDrafts(initial);
+                    setRemovals((n) => n + 1);
                   }}
                 >
                   Discard changes
