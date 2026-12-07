@@ -8,7 +8,7 @@
  *   the AI proposed that isn't in the list is an error until something from the list is picked. Only if a list is
  *   empty (the sheet couldn't be read) is any non-blank value accepted.
  * - Rows can be added to any pending suggestion, always at the end ("+ Add row", issue #39, ADR-0031), and a row to
- *   add can be removed unless it is the last row left or a reimbursement comes after it. Edits keep each adjust's
+ *   add can be removed unless it is the only row left or a reimbursement comes after it. Edits keep each adjust's
  *   picked row by position (`withStoredRowRefs`), so an adjust must never move: adding at the end and removing only
  *   rows with no adjust after them keep every adjust at its index. Adjusts themselves are never added or removed.
  */

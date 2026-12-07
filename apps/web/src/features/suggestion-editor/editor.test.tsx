@@ -475,7 +475,7 @@ describe('several rows from one suggestion (issue #39)', () => {
     });
   });
 
-  it('removes a row; the last row left has no Remove; Discard drops an added row', async () => {
+  it('removes a row; the only row left has no Remove; Discard drops an added row', async () => {
     serveOne(card);
     const { user } = renderApp(`/suggestions/${ID1}`);
     await user.click(await screen.findByRole('button', { name: '+ Add row' }));

@@ -243,7 +243,7 @@ describe('several rows (issue #39)', () => {
     expect(check.errors[1]).toMatchObject({ tab: 'Pick a tab', price: 'Required' });
   });
 
-  it('removes only rows to add, never the last row left nor one with a reimbursement after it', () => {
+  it('removes only rows to add, never the only row left nor one with a reimbursement after it', () => {
     const a = spendingDraft();
     expect(canRemoveRow([a], 0)).toBe(false);
     expect(canRemoveRow([a, a], 0)).toBe(true);

@@ -10,7 +10,7 @@ Pick-row had a second positional assumption: for a self↔partner reimbursement 
 
 ## Decision
 - **"+ Add row"** on every pending suggestion (for users with `write`) adds a row **at the end**. It copies the last row to add (date, description, category, method, period; from a calcio row only the date and period) and leaves the **tab and price blank** (owner decision), so a split across the two tabs can't silently keep the first tab or double the amount. Approve stays blocked until both are filled in.
-- **Remove** is offered on a row to add only if it isn't the last row left and **no adjust comes after it** (owner decision). Adjusts are never added or removed. So no adjust ever changes position, and `withStoredRowRefs` stays correct without change. To drop everything, Reject.
+- **Remove** is offered on a row to add only if it isn't the only row left and **no adjust comes after it** (owner decision). Adjusts are never added or removed. So no adjust ever changes position, and `withStoredRowRefs` stays correct without change. To drop everything, Reject.
 - **Pick-row** copies the original's details only into an append that sync proposed at the same position (`aiOperations[i]` is an append on the same tab), never into a row added in the editor.
 - A split of a card purchase or a plain Venmo payment shows **"Rows total $X · email amount $Y"**, amber when they differ, and **never blocks** (owner decision): a split may leave part out on purpose.
 - No API, contract or schema change.
