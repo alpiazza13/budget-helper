@@ -14,21 +14,27 @@ import {
   type SheetSpendingRow,
   type Suggestion,
 } from '@budget-helper/contracts';
+import { isGroceriesWithoutPeriod } from './grocery-stores.js';
 
 /** Why a suggestion's operations can't be published. Codes, never row content. */
 export interface PublishProblem {
-  code: 'no_operations' | 'adjust_without_row' | 'adjust_below_zero';
+  code: 'no_operations' | 'adjust_without_row' | 'adjust_below_zero' | 'groceries_without_period';
   opIndex?: number;
 }
 
 /**
  * Publishing refuses: no operations (an unknown card, or a fallback draft not yet completed into an append), an
- * adjust without a picked row, and an adjust that would take the row's price below zero.
+ * adjust without a picked row, and an adjust that would take the row's price below zero. With `approve`, also a
+ * `groceries` spending row with a blank Period (issue #43, owner decision): checked when approving, not on a retry,
+ * so a publish that already wrote some rows can always finish.
  */
-export function publishProblems(operations: readonly Operation[]): PublishProblem[] {
+export function publishProblems(operations: readonly Operation[], opts: { approve?: boolean } = {}): PublishProblem[] {
   if (operations.length === 0) return [{ code: 'no_operations' }];
   const problems: PublishProblem[] = [];
   operations.forEach((op, opIndex) => {
+    if (opts.approve === true && isSpendingAppend(op) && isGroceriesWithoutPeriod(op.row)) {
+      problems.push({ code: 'groceries_without_period', opIndex });
+    }
     if (op.type !== 'adjust') return;
     if (op.rowRef === undefined) problems.push({ code: 'adjust_without_row', opIndex });
     else if (op.rowRef.expected.priceCents + op.deltaCents < 0) problems.push({ code: 'adjust_below_zero', opIndex });

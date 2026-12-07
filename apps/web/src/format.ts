@@ -37,6 +37,7 @@ export const WARNING_LABEL: Record<WarningCode, string> = {
   new_category: 'New category',
   no_candidate_row: 'No matching row',
   processing_error: 'Processing error',
+  grocery_store: 'Grocery store',
 };
 
 export function formatDate(localDate: string): string {

@@ -127,7 +127,7 @@ export class PublishService {
             s.operations,
             edited.map((op) => Operation.parse(op)),
           );
-    assertPublishable(operations);
+    assertPublishable(operations, { approve: true });
     const locks = await this.takeLocks(s.id, operations);
     try {
       // Under the tab locks, so no other publish can reach `writing` on the same row between check and write.
@@ -506,8 +506,8 @@ export class PublishService {
 
 // ---------- pure helpers ----------
 
-function assertPublishable(operations: readonly Operation[]): void {
-  const problems = publishProblems(operations);
+function assertPublishable(operations: readonly Operation[], opts: { approve?: boolean } = {}): void {
+  const problems = publishProblems(operations, opts);
   if (problems.length > 0) {
     throw new ServiceError('validation_failed', 'These operations can’t be published yet.', { problems });
   }
