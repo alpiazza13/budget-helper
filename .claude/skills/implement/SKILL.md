@@ -94,7 +94,10 @@ Then **STOP**: report the table and anything learned, and wait for the owner's g
 - **Unverified assumptions** and where they'll be checked (e.g. a later stage's live tests; add them to that stage in IMPLEMENTATION_PLAN).
 - **Checks**: commands and results.
 - **Release**: merging doesn't deploy (ADR-0030), so say whether this PR needs one:
-  - **Needs a release** if it changes what runs on AWS: `apps/`, `packages/` (bundled into the Lambdas) or `infra/`. It doesn't for docs, tests, or local-only `scripts/`.
+  - **Needs a release** unless every changed file is one of these: docs (`*.md`, `docs/`), tests (`*.test.ts`, fixtures), `.claude/`, or a local-only script.
+    - The Lambdas bundle `apps/` and `packages/` with every dependency, so dependency and build files count as release changes too: `pnpm-lock.yaml`, `pnpm-workspace.yaml`, the root `package.json`, `tsconfig*`. So does `infra/`.
+    - Some scripts are part of the release, not local-only: `scripts/migrations/`, `scripts/deploy-check-migrations.ts`, `scripts/lambdas.ts`.
+    - A change to `.github/workflows/deploy.yml` changes nothing on AWS, but needs a `diff` run to check the pipeline still works.
   - **Schema bump?** Does it bump a `*_SCHEMA_VERSION` or add a migration? Then the release follows DEPLOY "A deploy that bumps a schema version".
   - **Expected `diff`**: which stacks and resources should change (e.g. "App: both Lambdas' code only").
 - End with the PR attribution line from the system reminder.
@@ -125,13 +128,15 @@ Then **STOP** until the owner is satisfied; remind them merging is theirs.
 - Confirm with `gh pr view <n> --json state`. Then **offer** (and do it only with the owner's yes): switch to `main` and pull, `git branch -d <branch>`, delete the remote branch if it still exists (the repo auto-deletes merged branches), `git fetch --prune`.
 - **Release**, when the PR's Release section says one is needed. Remind the owner that merging didn't deploy it, then walk through DEPLOY "Releasing":
   1. Wait for CI on `main` to pass (`gh run list --branch main --workflow CI`).
-  2. **Schema bump**: first `pnpm lambdas:stop && pnpm migrate --env .env.aws` (the deploy job's migration guard refuses otherwise).
+     - **If the PR changes `BudgetHelper-Deploy`** (the GitHub trust and the role's permissions): that stack is laptop-only, and the pipeline may fail until it's updated. So first show `pnpm cdk diff BudgetHelper-Deploy --profile budget-helper`, deploy it from the laptop only with the owner's OK, then continue.
+  2. **Schema bump**: first `pnpm lambdas:stop && pnpm migrate --env .env.aws`. The deploy job's migration guard runs before `diff` too, so it refuses otherwise.
+     - The app is down from here until step 5. Once migrated, keep the Lambdas stopped until the new code is deployed: never `lambdas:start` the old code to back out, because it writes items in the old shape that the recorded migration won't revisit (DEPLOY).
+     - To read the diff before stopping, preview it from the laptop first: `pnpm build:web && pnpm cdk diff BudgetHelper-Data BudgetHelper-Cert BudgetHelper-App --profile budget-helper`.
   3. The owner runs Actions → Deploy → `main`, mode `diff`. They prefer to start Actions runs themselves.
      - Offer to check its log (`gh run view <id> --log`) against the PR's expected diff.
      - `WEB_DOMAIN` is private: redact it before showing output, and confirm it appears 0 times in the log.
      - Anything unexpected (IAM, tables, a replacement): stop and explain before any deploy.
   4. The owner runs mode `deploy`. Confirm the result from the log, and that the app and `/api/health` answer `200`.
   5. **Schema bump**: then `pnpm lambdas:start`.
-  - Never start the Deploy workflow, or deploy from the laptop, without the owner's yes for that run.
-  - Changes to `BudgetHelper-Deploy` (the GitHub trust) are laptop-only: show `pnpm cdk diff BudgetHelper-Deploy --profile budget-helper`, deploy only with the owner's OK, and note it in the PR's Release section.
+  - Never start the Deploy workflow, or deploy from the laptop, without the owner's yes for that run. A PR that changes `BudgetHelper-Deploy` says so in its Release section (step 1).
 - Suggest what's next (the next stage, or open follow-ups from this one), and whether a fresh session is better (usually yes, after a long one).
