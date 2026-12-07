@@ -1,5 +1,5 @@
 // The review loop end to end (Stage 7b "Done when"): sign-in, approve, edit, a split into two rows (issue #39),
-// reject, reimbursement.
+// reject, reimbursement, Ask partner.
 // The seed's sheet has rows 2–4 in Spending; a new row lands in row 5.
 import { expect, test, type Page } from '@playwright/test';
 import { reset, sheet, signIn, spendingRow } from './helpers.js';
