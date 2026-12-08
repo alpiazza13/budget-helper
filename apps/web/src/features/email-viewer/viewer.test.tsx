@@ -124,6 +124,24 @@ describe('resizing the email box (issue #51)', () => {
     expect(localStorage.getItem(HEIGHT_KEY)).toBe('500');
   });
 
+  it('a cancelled drag from the default goes back to 60vh', async () => {
+    const { bar } = await openEmail({ html: '<p>Hi</p>' });
+    fireEvent.pointerDown(bar, { button: 0, pointerId: 1, clientY: 100 });
+    fireEvent.pointerMove(bar, { pointerId: 1, clientY: 300 });
+    expect(boxHeight()).not.toBe('60vh');
+    fireEvent.pointerCancel(bar, { pointerId: 1 });
+    expect(boxHeight()).toBe('60vh');
+    expect(localStorage.getItem(HEIGHT_KEY)).toBeNull();
+  });
+
+  it('↓ on a short text email makes the box taller than the default, not smaller (measured from 60vh)', async () => {
+    const { user } = await openEmail({ text: 'Plain only' });
+    await screen.findByText('Plain only');
+    screen.getByRole('separator', { name: 'Resize email' }).focus();
+    await user.keyboard('{ArrowDown}');
+    expect(Number(localStorage.getItem(HEIGHT_KEY))).toBe(Math.round(window.innerHeight * 0.6) + KEY_STEP);
+  });
+
   it('the Text tab uses the same remembered height, as a ceiling so short text shrinks', async () => {
     const { user, bar } = await openEmail({ html: '<p>Hi</p>', text: 'Plain' });
     bar.focus();

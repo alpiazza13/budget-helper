@@ -45,16 +45,16 @@ function saveHeight(px: number): void {
  */
 export function ResizableBox({ label, fit = false, children }: { label: string; fit?: boolean; children: ReactNode }) {
   const [height, setHeight] = useState<number | undefined>(readHeight);
-  const box = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ startY: number; startHeight: number } | null>(null);
+  // `before`: the height when the drag started (undefined = the 60vh default), put back if the drag is cancelled.
+  const drag = useRef<{ startY: number; startHeight: number; before: number | undefined } | null>(null);
 
-  // The height in px right now (60vh measured, until the first resize). Only called from event handlers.
-  const current = () => height ?? box.current?.getBoundingClientRect().height ?? MIN_HEIGHT;
+  // The box's set height in px, until the first resize the 60vh default. Not the box's measured size: a `fit` box
+  // holding short text is shorter than its ceiling, and resizing starts from the ceiling. Only called from handlers.
+  const current = () => height ?? clamp(window.innerHeight * 0.6);
 
   return (
     <div>
       <div
-        ref={box}
         data-testid="email-box"
         className="flex flex-col overflow-hidden"
         style={{ [fit ? 'maxHeight' : 'height']: height === undefined ? '60vh' : `${String(height)}px` }}
@@ -79,7 +79,7 @@ export function ResizableBox({ label, fit = false, children }: { label: string; 
           e.preventDefault();
           // Capture keeps the drag going while the pointer is over the email's frame, which would otherwise take it.
           e.currentTarget.setPointerCapture(e.pointerId);
-          drag.current = { startY: e.clientY, startHeight: current() };
+          drag.current = { startY: e.clientY, startHeight: current(), before: height };
         }}
         onPointerMove={(e) => {
           if (drag.current === null) return;
@@ -95,7 +95,7 @@ export function ResizableBox({ label, fit = false, children }: { label: string; 
         onPointerCancel={() => {
           if (drag.current === null) return;
           // The browser took the pointer back: put the box back where the drag started (nothing was saved).
-          setHeight(drag.current.startHeight);
+          setHeight(drag.current.before);
           drag.current = null;
         }}
         onKeyDown={(e) => {
