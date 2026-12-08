@@ -1,7 +1,8 @@
 // Shared steps for the e2e specs: reset the e2e API's world, sign in through test-login, read the fake sheet.
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { E2E_API_PORT } from './ports.js';
 
-export const API_URL = 'http://127.0.0.1:8788';
+export const API_URL = `http://127.0.0.1:${String(E2E_API_PORT)}`;
 export const OWNER = 'owner@example.com';
 export const READER = 'reader@example.com';
 
