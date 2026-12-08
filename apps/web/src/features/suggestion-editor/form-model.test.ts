@@ -78,13 +78,15 @@ describe('spending rows', () => {
     expect(typed.ok && typed.op.type === 'append' && 'period' in typed.op.row && typed.op.row.period).toBe('11/17');
   });
 
-  it('a groceries row needs a Period: any store, listed or typed (issue #43)', () => {
-    const blank = toOperation(spendingDraft({ description: 'groceries', period: ' ' }), spendingChoices);
-    expect(blank).toEqual({ ok: false, errors: { period: GROCERIES_PERIOD_ERROR } });
-    const typed = toOperation(spendingDraft({ description: 'groceries', period: 'Elsewhere' }), spendingChoices);
-    expect(typed.ok).toBe(true);
-    // Only exactly "groceries" (owner decision D1).
-    expect(toOperation(spendingDraft({ description: 'Groceries', period: '' }), spendingChoices).ok).toBe(true);
+  it('a groceries row needs a store before Approve, but stays savable (issue #43)', () => {
+    const lists = [{ ...TABS.tabs[0], categories: ['Groceries'], methods: ['Card A'] }] as TabMeta[];
+    const blank = checkForm([spendingDraft({ description: 'groceries', period: ' ' })], lists);
+    expect(blank.errors).toEqual([{ period: GROCERIES_PERIOD_ERROR }]);
+    expect(blank.blockers).toEqual(['Pick the store for each groceries row.']);
+    expect(blank.operations).toHaveLength(1); // Save and "Done, submit review" still have the row
+    // Any store will do, listed or typed (owner decision D2); only exactly "groceries" (D1).
+    expect(checkForm([spendingDraft({ description: 'groceries', period: 'Elsewhere' })], lists).blockers).toEqual([]);
+    expect(checkForm([spendingDraft({ description: 'Groceries', period: '' })], lists).blockers).toEqual([]);
   });
 
   it('Period is the store pick only for a groceries row with a store list', () => {

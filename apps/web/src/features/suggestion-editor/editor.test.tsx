@@ -304,6 +304,36 @@ describe('groceries Period (issue #43)', () => {
     });
   });
 
+  it('a row with a blank store can still be saved (only Approve waits for the store)', async () => {
+    const s = groceries();
+    serveOne(s);
+    const saves: unknown[] = [];
+    server.use(
+      http.patch('*/api/suggestions/:id', async ({ request }) => {
+        saves.push(await request.json());
+        return HttpResponse.json({ ...s, version: 1 });
+      }),
+    );
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    await screen.findByRole('combobox', { name: 'Period' });
+    await user.clear(screen.getByRole('textbox', { name: 'Price' }));
+    await user.type(screen.getByRole('textbox', { name: 'Price' }), '40');
+    expect(screen.getByRole('button', { name: 'Approve with changes' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => {
+      expect(saves).toHaveLength(1);
+    });
+  });
+
+  it('a typed store with a trailing space is the listed one, not "not tracked"', async () => {
+    serveOne(groceries('corner grocer '));
+    renderApp(`/suggestions/${ID1}`);
+    const period = await screen.findByRole('combobox', { name: 'Period' });
+    expect(period).toHaveTextContent('corner grocer');
+    expect(period).not.toHaveTextContent('not tracked');
+    expect(screen.queryByText('Not in Grocery stores tracked')).not.toBeInTheDocument();
+  });
+
   it('other descriptions keep the plain Period box', async () => {
     serveOne(suggestion());
     renderApp(`/suggestions/${ID1}`);

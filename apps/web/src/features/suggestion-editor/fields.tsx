@@ -129,7 +129,8 @@ export function PickField({
 }) {
   const id = useId();
   const [typing, setTyping] = useState(false);
-  const isNew = allowNew !== undefined && value.trim() !== '' && !options.includes(value);
+  // Trimmed, as the value is when saved: `corner grocer ` is the listed `corner grocer`, not a new one.
+  const isNew = allowNew !== undefined && value.trim() !== '' && !options.includes(value.trim());
   const shown = isNew ? [...options, value] : options;
   if (allowNew !== undefined && typing) {
     return (
@@ -163,7 +164,9 @@ export function PickField({
   return (
     <FieldShell id={id} {...props}>
       <Select
-        value={shown.includes(value) ? value : ''}
+        value={
+          shown.includes(value) ? value : allowNew !== undefined && shown.includes(value.trim()) ? value.trim() : ''
+        }
         onValueChange={(v) => {
           if (v === NEW_VALUE) {
             setTyping(true);

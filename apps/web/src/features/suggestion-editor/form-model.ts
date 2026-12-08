@@ -379,10 +379,6 @@ export function toOperation(d: OpDraft, choices: Choices): OpResult {
   if (d.tabKey === null) errors['tab'] = 'Pick a tab';
   pick(errors, 'category', f.category, choices.categories, 'category');
   pick(errors, 'method', f.method, choices.methods, 'method');
-  // A store not in the list is allowed ("+ Store not in list…", owner decision D2); a blank one isn't.
-  if (isGroceriesWithoutPeriod({ description: f.description, period: f.period })) {
-    errors['period'] = GROCERIES_PERIOD_ERROR;
-  }
   const priceCents = money(errors, 'price', f.price);
   const parsed = SpendingRow.safeParse({
     date: f.date,
@@ -412,6 +408,15 @@ export function checkForm(drafts: readonly OpDraft[], tabs: readonly TabMeta[] |
   const blockers: string[] = [];
   if (drafts.length === 0) blockers.push('Add a row first.');
   if (results.some((r) => !r.ok)) blockers.push('Fix the highlighted fields.');
+  // A groceries row needs its store before Approve (issue #43), but stays a valid row, so Save and "Done, submit
+  // review" still work (e.g. to ask the partner which store it was). Any store will do (owner decision D2).
+  let storeMissing = false;
+  drafts.forEach((d, i) => {
+    if (d.type !== 'append-spending' || !isGroceriesWithoutPeriod(d.fields)) return;
+    storeMissing = true;
+    errors[i] = { ...errors[i], period: GROCERIES_PERIOD_ERROR };
+  });
+  if (storeMissing) blockers.push('Pick the store for each groceries row.');
   if (drafts.some((d) => d.type === 'adjust' && d.rowRef === undefined)) {
     blockers.push('Pick the original row for each reimbursement.');
   }
