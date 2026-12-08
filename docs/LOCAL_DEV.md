@@ -186,9 +186,9 @@ pnpm devsheet:lock status          # who is writing to the dev sheet (take / rel
 - Links to `secrets/` and `.claude/settings.local.json`.
 - `pnpm install`.
 - Private gitleaks rules covering the main folder's env files too.
-- The slot's tables, with your Users allowlist copied in (users only). To test with data there:
-  1. `pnpm sync:init --from-now` (or `--since <date>`), then `pnpm sync`.
-  2. If the task depends on parsing rules, `pnpm rules:set <main folder>/my-rules.md` first.
+- The slot's tables, with the migrations recorded (`pnpm migrate`) and your Users allowlist copied in (users only). To test with data there:
+  1. If the task depends on parsing rules, `pnpm rules:set <main folder>/my-rules.md`.
+  2. `pnpm sync:init --from-now` (or `--since <date>`), then `pnpm sync`.
 - `pnpm eval` ignores `SUGGESTER` (real AI unless `--fake`) and needs the main tables' rules and approved examples. In a worktree, run `pnpm eval --env <main folder>/.env`.
 
 What the sessions still share:

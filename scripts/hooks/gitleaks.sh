@@ -8,8 +8,9 @@
 # other private values, and commits here are often made by agents whose output is logged.
 #
 # Fails closed: if any local env file (.env, .env.* except .env.example; in a worktree, the main
-# folder's too) exists, the private rules must exist and be newer than every one of them. With no env file at all there are no local private
-# values to check against, so it warns and scans with the default rules only.
+# folder's too) exists, the private rules must exist and be newer than every one of them. With no
+# env file at all there are no local private values to check against, so it warns and scans with
+# the default rules only.
 set -eu
 
 mode="${1:-}"
