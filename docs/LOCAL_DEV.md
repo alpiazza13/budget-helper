@@ -168,6 +168,7 @@ Each `/implement` does its code work in its own git **worktree**: a second check
 ```bash
 pnpm worktree:new feature-x        # from the main folder: worktree + branch from origin/main + slot
 pnpm worktree:new feature-x --real-ai   # … keeping the main SUGGESTER (default there: fake)
+pnpm worktree:env feature-x [--real-ai]  # regenerate its .env from the main one (after changing .env, or to switch AI on)
 pnpm worktree:list                 # worktrees, branches and slots (the main folder is slot 0)
 pnpm worktree:remove feature-x     # after merging: removes it and the merged local branch
 pnpm worktree:remove feature-x --drop-tables   # … and deletes that slot's tables
@@ -181,17 +182,20 @@ pnpm devsheet:lock status          # who is writing to the dev sheet (take / rel
   - `GMAIL_RESOLVE_ACTION=none`
   - `SUGGESTER=fake`, unless `--real-ai`: each slot counts its own daily AI limit, so real AI everywhere would multiply it
   
-  Don't edit it: change the main `.env` and recreate the worktree.
+  Don't edit it: change the main `.env`, then run `pnpm worktree:env <branch>`.
 - Links to `secrets/` and `.claude/settings.local.json`.
 - `pnpm install`.
 - Private gitleaks rules covering the main folder's env files too.
-- The slot's tables, with your Users allowlist copied in (users only). To test with data, run `pnpm sync` there.
+- The slot's tables, with your Users allowlist copied in (users only). To test with data there:
+  1. `pnpm sync:init --from-now` (or `--since <date>`), then `pnpm sync`.
+  2. If the task depends on parsing rules, `pnpm rules:set <main folder>/my-rules.md` first.
+- `pnpm eval` ignores `SUGGESTER` (real AI unless `--fake`) and needs the main tables' rules and approved examples. In a worktree, run `pnpm eval --env <main folder>/.env`.
 
 What the sessions still share:
 
 | Shared | How |
 |---|---|
-| Web app on :5173 | One at a time: Google sign-in only returns there. A second `pnpm dev:web` fails with "port 5173 is in use"; stop the other one first. In a worktree, the web app's `/api` goes to that slot's API automatically. |
+| Web app on :5173 | One at a time: Google sign-in only returns there. A second `pnpm dev:web` fails with "Port 5173 is already in use"; stop the other one first. In a worktree, the web app's `/api` goes to that slot's API automatically. |
 | e2e (`pnpm e2e`) | Not shared: ports 8788 / 5174 move by 10 per slot. |
 | Dev spreadsheet | One writer at a time: `pnpm devsheet:lock take` before live tests or publishing locally, then `release`. |
 | Gmail inbox | Read-only from worktrees (`none`). |
