@@ -2,11 +2,13 @@
  * Parallel sessions (ADR-0033, LOCAL_DEV "Parallel sessions"). Run from the main folder.
  *
  *   pnpm worktree:new <branch>                     a worktree on a new branch from origin/main, with its own slot
+ *   pnpm worktree:new <branch> --real-ai           … keeping the main SUGGESTER (default: fake)
+ *   pnpm worktree:env <branch> [--real-ai]         regenerate a worktree's .env from the main one, in place
  *   pnpm worktree:list                             worktrees, their branches and slots
  *   pnpm worktree:remove <branch> [--drop-tables]  remove the worktree (and, with the flag, its slot's tables)
  *
  * `new` creates `.claude/worktrees/<branch>` and in it: the slot file, a generated `.env` (own TABLE_PREFIX and
- * API_PORT, GMAIL_RESOLVE_ACTION=none; lib/worktree.ts), a link to `secrets/` (and `.claude/settings.local.json`
+ * API_PORT, GMAIL_RESOLVE_ACTION=none, SUGGESTER=fake unless --real-ai; lib/worktree.ts), a link to `secrets/` (and `.claude/settings.local.json`
  * if present), `pnpm install`, private gitleaks rules, the slot's tables, and a copy of the Users allowlist (users
  * only: no email or suggestion data). Prints table prefixes, ports and counts; never values or addresses.
  */
@@ -98,7 +100,8 @@ async function createNew(branch: string | undefined): Promise<void> {
 
   // Claimed atomically before the slow `git worktree add`, so two sessions starting at once get different slots.
   const locks = sharedLocksDir();
-  const slot = claimSlot(locks, path, new Date());
+  const taken = worktrees().flatMap((w) => (w.slot === undefined ? [] : [w.slot]));
+  const slot = claimSlot(locks, path, new Date(), taken);
   if (slot === undefined) fail('All 9 slots are in use: remove a finished worktree first (pnpm worktree:list).');
   let envText: string;
   try {
@@ -131,7 +134,34 @@ async function createNew(branch: string | undefined): Promise<void> {
   console.log(
     values['real-ai']
       ? "  AI      as in the main .env (--real-ai): this slot's daily AI limit is counted separately"
-      : '  AI      SUGGESTER=fake (recreate with --real-ai to use the real AI)',
+      : `  AI      SUGGESTER=fake (pnpm worktree:env ${branch} --real-ai to use the real AI)`,
+  );
+}
+
+/**
+ * Regenerate a slot worktree's `.env` from the main `.env` in place: picks up a changed main `.env`, or switches the
+ * real AI on (`--real-ai`) or back off, for a branch already in progress. Same slot, tables and ports.
+ */
+function regenerateEnv(branch: string | undefined): void {
+  requireMainFolder();
+  if (!branch || !isValidBranchName(branch)) fail('Usage: pnpm worktree:env <branch> [--real-ai]');
+  const path = join(MAIN, WORKTREES_DIR, branch);
+  const slot = worktrees().find((w) => resolve(w.path) === resolve(path))?.slot;
+  if (slot === undefined) fail(`No slot worktree at ${relative(MAIN, path)} (made by pnpm worktree:new).`);
+  const mainEnvPath = join(MAIN, '.env');
+  const mainEnv = readEnvFile(mainEnvPath);
+  if (!mainEnv) fail('The main folder has no .env (docs/SETUP.md).');
+  try {
+    const text = worktreeEnvText(readFileSync(mainEnvPath, 'utf8'), mainEnv, slot, { realAi: values['real-ai'] });
+    writeFileSync(join(path, '.env'), text, { mode: 0o600 });
+  } catch (e) {
+    if (e instanceof WorktreeEnvError) fail(`Can't make the worktree's .env: ${e.message}.`);
+    throw e;
+  }
+  run('pnpm', ['-s', 'secrets:gitleaks'], path);
+  console.log(
+    `Regenerated ${relative(MAIN, path)}/.env (slot ${String(slot)}, ` +
+      `${values['real-ai'] ? 'AI as in the main .env' : 'SUGGESTER=fake'}). Restart its pnpm dev if running.`,
   );
 }
 
@@ -217,9 +247,15 @@ switch (command) {
   case 'list':
     list();
     break;
+  case 'env':
+    regenerateEnv(positionals[0]);
+    break;
   case 'remove':
     await remove(positionals[0]);
     break;
   default:
-    fail('Usage: pnpm worktree:new <branch> | worktree:list | worktree:remove <branch> [--drop-tables]');
+    fail(
+      'Usage: pnpm worktree:new <branch> [--real-ai] | worktree:env <branch> [--real-ai] | worktree:list | ' +
+        'worktree:remove <branch> [--drop-tables]',
+    );
 }

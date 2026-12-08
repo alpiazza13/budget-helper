@@ -52,6 +52,7 @@
     "deploy:check-migrations": "tsx scripts/deploy-check-migrations.ts",
     "worktree:new": "tsx scripts/worktree.ts new",
     "worktree:list": "tsx scripts/worktree.ts list",
+    "worktree:env": "tsx scripts/worktree.ts env",
     "worktree:remove": "tsx scripts/worktree.ts remove",
     "devsheet:lock": "tsx scripts/devsheet-lock.ts"
   },

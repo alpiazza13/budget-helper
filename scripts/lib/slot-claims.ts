@@ -36,11 +36,15 @@ function isStale(claim: Claim | undefined, now: Date): boolean {
   return !existsSync(claim.path) && now.getTime() - Date.parse(claim.claimedAt) > STALE_MS;
 }
 
-/** Claim the lowest free slot for `path`, or undefined when all are claimed. */
-export function claimSlot(dir: string, path: string, now: Date): number | undefined {
+/**
+ * Claim the lowest free slot for `path`, or undefined when all are claimed. `taken` are the slots existing worktrees
+ * use (their `.worktree-slot`), skipped even without a claim file (e.g. `.git/bh-locks` was cleared).
+ */
+export function claimSlot(dir: string, path: string, now: Date, taken: readonly number[] = []): number | undefined {
   mkdirSync(dir, { recursive: true });
   const body = `${JSON.stringify({ path, claimedAt: now.toISOString() } satisfies Claim)}\n`;
   for (let slot = 1; slot <= MAX_SLOT; slot++) {
+    if (taken.includes(slot)) continue;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         writeFileSync(claimFile(dir, slot), body, { flag: 'wx' });

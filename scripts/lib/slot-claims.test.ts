@@ -23,6 +23,10 @@ describe('slot claims', () => {
     expect(claimSlot(dir, join(root, 'c'), NOW)).toBe(1);
   });
 
+  it('skips slots existing worktrees use, even without a claim file', () => {
+    expect(claimSlot(dir, join(root, 'a'), NOW, [1, 2])).toBe(3);
+  });
+
   it('returns undefined when all 9 are claimed', () => {
     for (let i = 1; i <= 9; i++) {
       mkdirSync(join(root, `w${String(i)}`));
