@@ -141,6 +141,7 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 `pnpm e2e` drives a real Chromium through the web app ([ADR-0022](adr/0022-e2e-against-in-memory-api.md)). It starts two servers itself and stops them afterwards:
 - the **e2e API** (`apps/api/src/e2e/server.ts`, http://127.0.0.1:8788): the real `createApp` (routes, sessions, CSRF, permissions, publishing) over in-memory fakes with a synthetic seed (`apps/api/src/e2e/seed.ts`: 4 pending suggestions, 3 Spending rows, an unrecognized and an ignored email, rules v1, users `owner@example.com` with admin and `reader@example.com` with read). No `.env`, Google, AI, DynamoDB or Docker is involved, and nothing it does reaches your dev sheet or inbox.
 - **Vite** on http://localhost:5174, passing `/api` to 8788 (`API_PROXY_TARGET`), so it runs alongside `pnpm dev` on 5173.
+- In a worktree, both ports move by 10 per slot (`apps/web/e2e/ports.ts`, [Parallel sessions](#parallel-sessions)), so two sessions' e2e runs never share servers.
 
 The specs (`apps/web/e2e/*.e2e.ts`) reset the API before each test (`POST /__e2e/reset`, on the API's port only), sign in with `POST /api/auth/test-login` (`NODE_ENV=test` only) and check the fake sheet (`GET /__e2e/sheet`). They cover sign-in, approve, edit then approve, reject, reimbursement, the email viewer (sandbox, no remote loads, inert links), Needs attention with Dismiss, and the rules editor for an admin and a reader. About 10 s; one worker.
 
@@ -159,6 +160,42 @@ First time (and after `@playwright/test` is upgraded): `pnpm e2e:install` downlo
 ## Working with Claude Code
 - `/implement <what>` runs the whole workflow for a stage, feature or bug fix (`.claude/skills/implement/SKILL.md`). `<what>` is free text, e.g. `/implement stage 2`, `/implement the feature in docs/features/zelle.md`, `/implement fix: venmo dates are off by a day`. It reads the docs, finds missing prerequisites, and proposes a plan (for a bug: reproduces it with a failing test first), then waits for your approval. Next it goes through the prerequisites with you: it does the safe local steps itself, tells you exactly what to change for the rest (e.g. a `.env` value), verifies each one without printing values, and waits for your go-ahead. After that it implements on a branch, runs the checks and the `reviewer` agent, opens a PR, and offers a commit-by-commit walkthrough. After the walkthrough (or if you skip it) it gives the verification steps, re-checked against the branch as it is then, and goes through them with you. Saying "let's do stage 2" without the slash also triggers it.
 - The `reviewer` agent (`.claude/agents/reviewer.md`) can also be run on its own on any branch.
+- You can run several `/implement` sessions at once: start each one in the main folder as usual. Each works in its own worktree ([Parallel sessions](#parallel-sessions)).
+
+## Parallel sessions
+Each `/implement` does its code work in its own git **worktree**: a second checkout of the repo under `.claude/worktrees/<branch>` (gitignored) with its own branch, sharing the history. The main folder stays on `main`. [ADR-0033](adr/0033-parallel-sessions-in-worktrees.md).
+
+```bash
+pnpm worktree:new feature-x        # from the main folder: worktree + branch from origin/main + slot
+pnpm worktree:list                 # worktrees, branches and slots (the main folder is slot 0)
+pnpm worktree:remove feature-x     # after merging: removes it and the merged local branch
+pnpm worktree:remove feature-x --drop-tables   # … and deletes that slot's tables
+pnpm devsheet:lock status          # who is writing to the dev sheet (take / release [--force])
+```
+
+`worktree:new` gives the worktree a **slot** (1–9) and sets up:
+- `.env`: generated from the main `.env`. Same keys, except:
+  - `TABLE_PREFIX=bh-dev-wt<n>-` (its own tables)
+  - `API_PORT=8787+10n`
+  - `GMAIL_RESOLVE_ACTION=none`
+  
+  Don't edit it: change the main `.env` and recreate the worktree.
+- Links to `secrets/` and `.claude/settings.local.json`.
+- `pnpm install`.
+- Private gitleaks rules covering the main folder's env files too.
+- The slot's tables, with your Users allowlist copied in (users only). To test with data, run `pnpm sync` there.
+
+What the sessions still share:
+
+| Shared | How |
+|---|---|
+| Web app on :5173 | One at a time: Google sign-in only returns there. A second `pnpm dev:web` fails with "port 5173 is in use"; stop the other one first. In a worktree, the web app's `/api` goes to that slot's API automatically. |
+| e2e (`pnpm e2e`) | Not shared: ports 8788 / 5174 move by 10 per slot. |
+| Dev spreadsheet | One writer at a time: `pnpm devsheet:lock take` before live tests or publishing locally, then `release`. |
+| Gmail inbox | Read-only from worktrees (`none`). |
+| Anthropic API | Same key and spending cap. |
+
+To check a branch yourself: `cd .claude/worktrees/<branch>`, then `pnpm dev` or the usual commands there.
 
 ## Signing in locally
 Use the real Google login. Needs `LOGIN_OAUTH_CLIENT_ID/SECRET` and `SESSION_JWT_SECRET` in `.env` (SETUP §2.6), and your email in the Users table (`pnpm users:add you@example.com --perms read,write,admin`).

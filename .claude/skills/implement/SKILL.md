@@ -10,6 +10,15 @@ The owner's request is in the arguments (free text). Follow the phases below **i
 
 Throughout: CLAUDE.md's hard rules apply (privacy, never touch the real spreadsheet or trash real email, no secrets in output). Refer to the partner only as "partner".
 
+## Parallel sessions (always on)
+The owner may run several `/implement` sessions at once, all started in the main folder ([ADR-0033](../../../docs/adr/0033-parallel-sessions-in-worktrees.md), LOCAL_DEV "Parallel sessions"). So every session follows these rules, even when it looks like the only one:
+- **The main folder stays on `main`.** Phases 0–2b run there, read-only for git: `git fetch` and `git pull` on `main` are fine; never `git switch`, commit, or leave edits there. Code work happens only in this session's own worktree, created in Phase 3.
+- **A worktree has a slot** (1–9, in its `.worktree-slot`): its own tables (`bh-dev-wt<n>-`), API port (8787 + 10 × slot) and e2e ports, and `GMAIL_RESOLVE_ACTION=none`. Its `.env` is generated: never edit it; to change config, the owner edits the main `.env` and the worktree is recreated (or the key is set the same way in both).
+- **The dev web app (5173) runs in one place at a time**, because Google sign-in returns only there. If `pnpm dev:web` says the port is in use, find who holds it (`lsof -nP -iTCP:5173 -sTCP:LISTEN`, then `lsof -p <pid> -a -d cwd`) and tell the owner which worktree; don't stop another session's server yourself.
+- **The dev sheet is written by one session at a time.** Before anything that writes it (live tests, publishing through the local app or API), `pnpm devsheet:lock take`; if another branch holds it, tell the owner who and since when, and wait. `pnpm devsheet:lock release` as soon as that step is done. `--force` only with the owner's yes.
+- **Shared numbers:** before creating an ADR, migration or `*_SCHEMA_VERSION` bump, check the highest number on `origin/main` **and** in open PRs (`gh pr list`, `gh pr diff <n> --name-only`), and say in the PR if another open PR uses the next one.
+- **Shared inbox and AI spend:** a worktree never labels or trashes mail. Real-AI syncs in two sessions both count against the same Anthropic spending cap; mention it when you're about to run one.
+
 ## Writing for the owner
 - Every question or decision you put to the owner includes **background** (where the thing is used), a **concrete example** (e.g. a realistic sheet row or email), the **options with trade-offs**, and your **recommendation**. Explain jargon (schema, zod, render option…) in plain words. A terse one-line question is not acceptable.
 - Keep status updates short; put detail where a decision needs it.
@@ -27,7 +36,7 @@ Throughout: CLAUDE.md's hard rules apply (privacy, never touch the real spreadsh
    - **Stage / feature:** `docs/DESIGN.md` and `docs/ARCHITECTURE.md` **in full**. The cross-cutting rules (privacy, New York dates, sheet-write safety, trashing) are spread across them and not repeated in stage sections. If the two together grow past about 1,500 lines, read their headings instead, then every section that touches the areas this task changes (plus §13 Security and privacy), and say in the plan which sections you read.
    - **Bug:** don't read the design docs in full. Find the sections that describe the affected behavior (by headings or `grep`) and read those, plus the code and tests around the reported behavior.
    - **Other docs and ADRs:** only those the instructions or the sections you read point to (e.g. `docs/PARSERS.md` for parser work, `docs/SETUP.md` for Google/AWS setup, an ADR cited for a decision you're touching). Not all of them.
-4. `git fetch` and confirm the starting point: on `main`, clean working tree, up to date with `origin/main`. For a stage, confirm the previous stage or sub-stage in the plan is merged (its CHANGELOG "Stage N done" / "Stage 5a done" line is on `main`). If anything is off, report it and include it in the Phase 2 STOP.
+4. `git fetch` and confirm the starting point: the main folder is on `main`, clean, and up to date with `origin/main` (`git pull` if only behind). If it's on another branch or has edits, don't switch or stash: another session may be using it. Report it in the Phase 2 STOP; the work itself starts from `origin/main` in a worktree either way. For a stage, confirm the previous stage or sub-stage in the plan is merged (its CHANGELOG "Stage N done" / "Stage 5a done" line is on `main`). If anything is off, report it and include it in the Phase 2 STOP.
 
 ## Phase 1 — Prerequisites
 Work out what this task needs from the owner's machine or accounts **before** writing code, and check what you can:
@@ -63,13 +72,17 @@ Once the decisions are settled, and before any branch or code, go through the pr
    - `pnpm config:check` for key status.
    - Value-free checks of the values that matter, printed only as booleans or counts (e.g. `suggesterIsFake true`, `trashDisabled true`). Write any temporary check script as a dotfile under `scripts/`, run it **from the repo root** (relative paths in `.env`, like the service-account key file, resolve against the working directory), and delete it in the same command. Import only packages that `scripts/package.json` depends on.
    - Read-only calls to prove credentials work: e.g. Gmail `currentHistoryId()` (token valid for the inbox), a Sheets `readHeader` on each tab compared with the tab registry (dev sheet reachable, headers match). Never write, trash, or print content, addresses, titles or IDs.
-   - The state of the local data the task depends on (e.g. item counts per table, whether a sync cursor exists), so leftovers from earlier experiments don't surprise anyone later.
+   - The state of the local data the task depends on (e.g. item counts per table, whether a sync cursor exists), so leftovers from earlier experiments don't surprise anyone later. The worktree's tables don't exist yet: they start in Phase 3 with only the Users allowlist, so say what the task will need to put in them (e.g. "a `pnpm sync` with `SUGGESTER=fake` in the worktree").
 4. If a check fails, work out whether it's a real problem or a problem with the check itself (wrong working directory, missing package dependency) before reporting it, and say which it was. Note anything that affects the implementation (e.g. "the CLI must resolve the key path against the repo root").
 
 Then **STOP**: report the table and anything learned, and wait for the owner's go-ahead before Phase 3. If the task needs nothing from the owner's machine or accounts, say so in one line and continue to Phase 3 without stopping.
 
 ## Phase 3 — Implement
-- Branch from up-to-date `main`: `stage-<n>-<short-name>`, `feature-<short-name>` (no number; pick a name not used by an existing branch or one named in the plan, e.g. `feature-sheet-dropdowns`), or `fix-<short-name>`.
+- Create this session's worktree and move into it. Pick the branch name: `stage-<n>-<short-name>`, `feature-<short-name>` (no number; not used by an existing branch, an open PR or one named in the plan, e.g. `feature-sheet-dropdowns`), or `fix-<short-name>`. Then:
+  1. In the main folder, `pnpm worktree:new <branch>`. It creates `.claude/worktrees/<branch>` on a new branch from `origin/main` and takes the next free slot. It also generates the `.env` and links `secrets/`, then installs, writes the private gitleaks rules, creates the slot's tables and copies the Users allowlist. Show the owner its summary (slot, tables, ports).
+  2. `EnterWorktree` with `path` set to that folder (absolute). From here every command runs there; never `cd` back to the main folder to work.
+  3. If the session was started inside a worktree already (`claude -w`), skip both steps and branch there with `git switch -c <branch>`. That worktree has no slot or generated `.env`, so it shares the main folder's tables and ports: tell the owner.
+  - If `worktree:new` fails partway, show the error, then remove what it made (`pnpm worktree:remove <branch>`) before retrying.
 - Follow CLAUDE.md conventions (zod at boundaries, integer cents, New York dates, dependency rule, tests next to code).
 - Small conventional commits that each pass the checks where practical. Never commit to `main`, never force-push.
 - Update docs **in the same change** (CLAUDE.md "Every change"). If routes changed, `pnpm gen:openapi` and commit the generated types.
@@ -81,6 +94,7 @@ Then **STOP**: report the table and anything learned, and wait for the owner's g
 2. Run the **reviewer agent** (`Agent` with `subagent_type: "reviewer"`). In its prompt, give it: the stage/feature/bug, the owner's decisions from Phase 2, your own design choices that deserve scrutiny, and the assumptions you couldn't verify.
 3. Fix every finding you agree with, each as its own `fix:` commit (or a small group of related fixes). If you disagree with one, don't fix it; explain why in the PR and to the owner. Re-run the checks.
 4. **No unreviewed code leaves the session.** This is mechanical, not a judgment call:
+   - Before **every push**, also `git fetch origin main` and, if `main` moved, merge it into the branch (`git merge origin/main`, never rebase: no history rewrites). Resolve conflicts (usually `CHANGELOG.md`: keep both lines) and re-run the checks; the merge commit goes through the reviewer like any other.
    - Before **every push** to the PR branch (the first one in Phase 5, then review fixes, walkthrough additions, owner requests), run the reviewer on all commits not yet reviewed, scoped to just those commits (`git log <last-reviewed>..HEAD`), with the same context as step 2 plus what changed and why. Nothing is pushed unreviewed.
    - Commits that touch **spending** (AI calls, limits, anything billed), **credentials/IAM**, **privacy** (redaction, logging, what goes to the AI or into tracked files, **including fixtures**) or **data safety** (sheet writes, trashing, the sync cursor, stored records) are reviewed as soon as they're made, before any further work is stacked on them.
    - Docs-only commits and plain data commits (e.g. eval expectations; not fixtures, which are privacy-sensitive) may share a review run with other commits instead of getting their own, but are still reviewed before the push that carries them.
@@ -117,7 +131,7 @@ Tell the owner, concisely:
 
 ## Verification (after the walkthrough, or instead of it) — **STOP**
 Give the owner the **how to verify locally** steps, re-derived from the branch **as it is now**: commits added during the walkthrough often change test counts, expected command output and local data. Never reuse numbers from an earlier message without re-checking them.
-1. The exact commands, with what output to expect: `git switch <branch> && git pull && pnpm install`, then `pnpm typecheck && pnpm lint && pnpm test` (current file/test counts; whether a "SKIPPED" notice is expected), plus the task's manual checks (e.g. "run `pnpm sync` against the dev sheet and confirm no duplicates on a second run"), saying what each should print given the current local data.
+1. The exact commands, with what output to expect: `cd <main folder>/.claude/worktrees/<branch>` (the owner checks the branch in its worktree; `git switch` in the main folder would disturb other sessions), then `pnpm typecheck && pnpm lint && pnpm test` (current file/test counts; whether a "SKIPPED" notice is expected), plus the task's manual checks (e.g. "run `pnpm sync` against the dev sheet and confirm no duplicates on a second run"), saying what each should print given the current local data.
 2. The best real-data check for the task (e.g. "leave a self↔partner Venmo transfer in the inbox, sync, and confirm both copies are on one suggestion"), where to look at the result, and what would count as wrong.
 3. Point to where these commands live in the docs (e.g. LOCAL_DEV sections) so the owner can rerun them later; if a command used during the session isn't documented, add it.
 4. Offer to go through them together: run the safe ones yourself when asked, read results with the owner using value-free checks (counts, codes, booleans), and explain anything surprising before suggesting a fix. A data reset or other destructive step needs the owner's explicit yes.
@@ -125,7 +139,7 @@ Give the owner the **how to verify locally** steps, re-derived from the branch *
 Then **STOP** until the owner is satisfied; remind them merging is theirs.
 
 ## After merge (when the owner says it's merged)
-- Confirm with `gh pr view <n> --json state`. Then **offer** (and do it only with the owner's yes): switch to `main` and pull, `git branch -d <branch>`, delete the remote branch if it still exists (the repo auto-deletes merged branches), `git fetch --prune`.
+- Confirm with `gh pr view <n> --json state`. Then **offer** (and do it only with the owner's yes), from the main folder: `git pull` on `main`, then `pnpm worktree:remove <branch>`. It removes the worktree, deletes the merged local branch and releases a dev-sheet lock it held. Add `--drop-tables` to delete that slot's tables too; ask separately, since it deletes data. Then delete the remote branch if it still exists (the repo auto-deletes merged branches) and `git fetch --prune`. Leave the session's worktree first (`ExitWorktree` with `keep`: the script does the removal).
 - **Release**, when the PR's Release section says one is needed. Remind the owner that merging didn't deploy it, then walk through DEPLOY "Releasing":
   1. Wait for CI on `main` to pass (`gh run list --branch main --workflow CI`).
      - **If the PR changes `BudgetHelper-Deploy`** (the GitHub trust and the role's permissions): that stack is laptop-only, and the pipeline may fail until it's updated. So first show `pnpm cdk diff BudgetHelper-Deploy --profile budget-helper`, deploy it from the laptop only with the owner's OK, then continue.
