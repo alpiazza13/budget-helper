@@ -410,13 +410,11 @@ export function checkForm(drafts: readonly OpDraft[], tabs: readonly TabMeta[] |
   if (results.some((r) => !r.ok)) blockers.push('Fix the highlighted fields.');
   // A groceries row needs its store before Approve (issue #43), but stays a valid row, so Save and "Done, submit
   // review" still work (e.g. to ask the partner which store it was). Any store will do (owner decision D2).
-  let storeMissing = false;
-  drafts.forEach((d, i) => {
-    if (d.type !== 'append-spending' || !isGroceriesWithoutPeriod(d.fields)) return;
-    storeMissing = true;
-    errors[i] = { ...errors[i], period: GROCERIES_PERIOD_ERROR };
-  });
-  if (storeMissing) blockers.push('Pick the store for each groceries row.');
+  const storeMissing = drafts.flatMap((d, i) =>
+    d.type === 'append-spending' && isGroceriesWithoutPeriod(d.fields) ? [i] : [],
+  );
+  for (const i of storeMissing) errors[i] = { ...errors[i], period: GROCERIES_PERIOD_ERROR };
+  if (storeMissing.length > 0) blockers.push('Pick the store for each groceries row.');
   if (drafts.some((d) => d.type === 'adjust' && d.rowRef === undefined)) {
     blockers.push('Pick the original row for each reimbursement.');
   }
