@@ -65,8 +65,8 @@ function TextPart({ messageId }: { messageId: string }) {
   return (
     <Part query={text} missing="This email has no plain-text part. See the HTML tab.">
       {(content) => (
-        <ResizableBox label="email">
-          <pre className="bg-muted/40 h-full overflow-auto rounded-md border p-3 text-xs whitespace-pre-wrap">
+        <ResizableBox label="email" fit>
+          <pre className="bg-muted/40 min-h-0 overflow-auto rounded-md border p-3 text-xs whitespace-pre-wrap">
             {content}
           </pre>
         </ResizableBox>

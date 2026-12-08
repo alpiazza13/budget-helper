@@ -113,7 +113,18 @@ describe('resizing the email box (issue #51)', () => {
     expect(localStorage.getItem(HEIGHT_KEY)).toBe(String(400 + KEY_STEP));
   });
 
-  it('the Text tab uses the same remembered height', async () => {
+  it('a cancelled drag puts the box back and saves nothing', async () => {
+    localStorage.setItem(HEIGHT_KEY, '500');
+    const { bar } = await openEmail({ html: '<p>Hi</p>' });
+    fireEvent.pointerDown(bar, { button: 0, pointerId: 1, clientY: 100 });
+    fireEvent.pointerMove(bar, { pointerId: 1, clientY: 300 });
+    expect(boxHeight()).toBe('700px');
+    fireEvent.pointerCancel(bar, { pointerId: 1 });
+    expect(boxHeight()).toBe('500px');
+    expect(localStorage.getItem(HEIGHT_KEY)).toBe('500');
+  });
+
+  it('the Text tab uses the same remembered height, as a ceiling so short text shrinks', async () => {
     const { user, bar } = await openEmail({ html: '<p>Hi</p>', text: 'Plain' });
     bar.focus();
     await user.keyboard('{ArrowUp}');
@@ -121,6 +132,8 @@ describe('resizing the email box (issue #51)', () => {
     expect(height).not.toBeNull();
     await user.click(screen.getByRole('tab', { name: 'Text' }));
     await screen.findByText('Plain');
-    expect(boxHeight()).toBe(`${String(height)}px`);
+    const box = screen.getByTestId('email-box');
+    expect(box.style.maxHeight).toBe(`${String(height)}px`);
+    expect(box.style.height).toBe('');
   });
 });

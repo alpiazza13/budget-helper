@@ -38,7 +38,12 @@ function saveHeight(px: number): void {
   }
 }
 
-export function ResizableBox({ label, children }: { label: string; children: ReactNode }) {
+/**
+ * `fit`: the height is a ceiling, not a size, so short content (a one-line text email) shrinks the box. Only for
+ * content the page can measure: the HTML frame can't be, so it always takes the full height. A `fit` child should be
+ * `min-h-0 overflow-auto`, so it scrolls once it reaches the ceiling.
+ */
+export function ResizableBox({ label, fit = false, children }: { label: string; fit?: boolean; children: ReactNode }) {
   const [height, setHeight] = useState<number | undefined>(readHeight);
   const box = useRef<HTMLDivElement>(null);
   const drag = useRef<{ startY: number; startHeight: number } | null>(null);
@@ -51,8 +56,8 @@ export function ResizableBox({ label, children }: { label: string; children: Rea
       <div
         ref={box}
         data-testid="email-box"
-        className="overflow-hidden"
-        style={{ height: height === undefined ? '60vh' : `${String(height)}px` }}
+        className="flex flex-col overflow-hidden"
+        style={{ [fit ? 'maxHeight' : 'height']: height === undefined ? '60vh' : `${String(height)}px` }}
       >
         {children}
       </div>
@@ -88,6 +93,9 @@ export function ResizableBox({ label, children }: { label: string; children: Rea
           saveHeight(next);
         }}
         onPointerCancel={() => {
+          if (drag.current === null) return;
+          // The browser took the pointer back: put the box back where the drag started (nothing was saved).
+          setHeight(drag.current.startHeight);
           drag.current = null;
         }}
         onKeyDown={(e) => {
