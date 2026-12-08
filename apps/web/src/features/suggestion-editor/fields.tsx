@@ -91,9 +91,10 @@ export function WrappingTextField({
         value={value}
         rows={1}
         disabled={props.disabled}
-        className="aria-invalid:ring-destructive/20 aria-invalid:border-destructive max-h-36 min-h-9 resize-none overflow-y-auto py-[7px]"
+        className="aria-invalid:ring-destructive/20 aria-invalid:border-destructive max-h-36 min-h-9 resize-none overflow-y-auto py-[5px] md:py-[7px]"
         aria-invalid={props.error ? true : undefined}
         aria-describedby={props.error ? `${id}-error` : undefined}
+        // 36 px tall for one line, like `Input`'s `h-9`: 24 px (`text-base`) or 20 px (`md:text-sm`) + padding + border.
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.preventDefault();
         }}
