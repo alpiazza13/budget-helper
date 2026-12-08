@@ -65,6 +65,46 @@ export function TextField({
   );
 }
 
+/** Line breaks (`\r\n`, `\n`, `\r`) as single spaces: a sheet cell like Description holds one line. */
+export function oneLine(text: string): string {
+  return text.replace(/\r\n|\r|\n/g, ' ');
+}
+
+/**
+ * One line of text that wraps instead of scrolling sideways (spending Description, MFA Item; issue #45). It looks like
+ * a `TextField`, grows with the text (`field-sizing: content`) up to about 6 lines, then scrolls. It is still a single
+ * sheet cell, so Enter adds no line break and pasted line breaks become spaces.
+ */
+export function WrappingTextField({
+  value,
+  onChange,
+  ...props
+}: FieldProps & {
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  const id = useId();
+  return (
+    <FieldShell id={id} {...props}>
+      <Textarea
+        id={id}
+        value={value}
+        rows={1}
+        disabled={props.disabled}
+        className="aria-invalid:ring-destructive/20 aria-invalid:border-destructive max-h-36 min-h-9 resize-none overflow-y-auto py-[7px]"
+        aria-invalid={props.error ? true : undefined}
+        aria-describedby={props.error ? `${id}-error` : undefined}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.preventDefault();
+        }}
+        onChange={(e) => {
+          onChange(oneLine(e.target.value));
+        }}
+      />
+    </FieldShell>
+  );
+}
+
 /**
  * Multi-line text (calcio Notes, Stage 5c: logs run to thousands of characters). Starts at about 3 lines, grows with
  * the text (`field-sizing: content`) up to about 12, then scrolls.
