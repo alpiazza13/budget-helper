@@ -12,7 +12,7 @@ import { useState } from 'react';
 import { useMfaPeople, useTabLabels } from '../../api/queries';
 import { Button } from '../../components/ui/button';
 import { formatCents, formatDate } from '../../format';
-import { PickField, TextAreaField, TextField } from './fields';
+import { PickField, TextAreaField, TextField, WrappingTextField } from './fields';
 import {
   changeTab,
   choicesFor,
@@ -156,7 +156,7 @@ function SpendingInputs({
         disabled={disabled}
         onChange={set('date')}
       />
-      <TextField
+      <WrappingTextField
         label="Description"
         value={f.description}
         error={errors['description']}
@@ -314,7 +314,7 @@ function MfaInputs({
   };
   return (
     <>
-      <TextField
+      <WrappingTextField
         label="Item"
         value={f.item}
         error={errors['item']}

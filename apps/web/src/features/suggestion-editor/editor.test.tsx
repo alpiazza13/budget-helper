@@ -342,6 +342,39 @@ describe('groceries Period (issue #43)', () => {
   });
 });
 
+describe('Description wraps but stays one line (issue #45)', () => {
+  function serveAndCaptureSaves(s: Suggestion) {
+    serveOne(s);
+    const saves: unknown[] = [];
+    server.use(
+      http.patch('*/api/suggestions/:id', async ({ request }) => {
+        saves.push(await request.json());
+        return HttpResponse.json({ ...s, version: 1 });
+      }),
+    );
+    return saves;
+  }
+
+  it('is a box that wraps; Enter adds no line break and pasted line breaks become spaces', async () => {
+    const saves = serveAndCaptureSaves(suggestion());
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    const description = await screen.findByRole('textbox', { name: 'Description' });
+    expect(description.tagName).toBe('TEXTAREA');
+    await user.clear(description);
+    await user.type(description, 'Dinner{Enter}out');
+    expect(description).toHaveValue('Dinnerout');
+    await user.clear(description);
+    await user.click(description);
+    await user.paste('Dinner\nwith\r\npartner\rout');
+    expect(description).toHaveValue('Dinner with partner out');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => {
+      expect(saves).toHaveLength(1);
+    });
+    expect(JSON.stringify(saves[0])).toContain('"description":"Dinner with partner out"');
+  });
+});
+
 describe('calcio Location (Stage 5c)', () => {
   const calcioRow = {
     date: '2026-11-19',

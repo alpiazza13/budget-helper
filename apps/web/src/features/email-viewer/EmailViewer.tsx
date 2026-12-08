@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { describeError } from '../../api/messages';
 import { useRawEmail } from '../../api/queries';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';
+import { ResizableBox } from './ResizableBox';
 import { emailSrcdoc } from './srcdoc';
 
 export function EmailViewer({ messageId }: { messageId: string }) {
@@ -47,13 +48,15 @@ function HtmlFrame({ html }: { html: string }) {
   const srcdoc = useMemo(() => emailSrcdoc(html), [html]);
   return (
     // An empty `sandbox`: no scripts, an opaque origin, no forms, popups or navigation of the app (DESIGN §13).
-    <iframe
-      title="Email (HTML)"
-      sandbox=""
-      referrerPolicy="no-referrer"
-      srcDoc={srcdoc}
-      className="h-[60vh] w-full rounded-md border bg-white"
-    />
+    <ResizableBox label="email">
+      <iframe
+        title="Email (HTML)"
+        sandbox=""
+        referrerPolicy="no-referrer"
+        srcDoc={srcdoc}
+        className="h-full w-full rounded-md border bg-white"
+      />
+    </ResizableBox>
   );
 }
 
@@ -62,9 +65,11 @@ function TextPart({ messageId }: { messageId: string }) {
   return (
     <Part query={text} missing="This email has no plain-text part. See the HTML tab.">
       {(content) => (
-        <pre className="bg-muted/40 max-h-[60vh] overflow-auto rounded-md border p-3 text-xs whitespace-pre-wrap">
-          {content}
-        </pre>
+        <ResizableBox label="email" fit>
+          <pre className="bg-muted/40 min-h-0 overflow-auto rounded-md border p-3 text-xs whitespace-pre-wrap">
+            {content}
+          </pre>
+        </ResizableBox>
       )}
     </Part>
   );

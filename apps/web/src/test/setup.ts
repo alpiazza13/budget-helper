@@ -5,9 +5,11 @@ import { toast } from 'sonner';
 import { afterAll, afterEach, beforeAll } from 'vitest';
 import { server } from './server';
 
-// Radix Select and Dialog use these; jsdom doesn't implement them (the DOM types say they always exist).
+// Radix Select and Dialog, and the email box's resize bar, use these; jsdom doesn't implement them (the DOM types say
+// they always exist).
 const elementStubs = {
   hasPointerCapture: () => false,
+  setPointerCapture: () => undefined,
   releasePointerCapture: () => undefined,
   scrollIntoView: () => undefined,
 };
@@ -32,6 +34,8 @@ afterEach(() => {
   // Sonner keeps toasts in a module-level store: without this, one test's toasts reappear in the next.
   toast.dismiss();
   server.resetHandlers();
+  // The email box remembers its height in localStorage: start every test from the default.
+  localStorage.clear();
 });
 afterAll(() => {
   server.close();
