@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 
 export const REPO_ROOT = resolve(import.meta.dirname, '..', '..');
@@ -40,4 +41,31 @@ export function localEnvFiles(dir: string = REPO_ROOT): string[] {
     .filter((f) => (f === '.env' || f.startsWith('.env.')) && f !== '.env.example')
     .sort()
     .map((f) => join(dir, f));
+}
+
+/**
+ * The main folder of this checkout: `dir` itself there, or the folder a worktree was made from (ADR-0033). Git's
+ * common directory is `<main>/.git` in both.
+ */
+export function mainRepoRoot(dir: string = REPO_ROOT): string {
+  const common = execFileSync('git', ['-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'], {
+    encoding: 'utf8',
+  }).trim();
+  return dirname(common);
+}
+
+/** Where the dev-sheet lock lives: inside git's common directory, so every worktree sees the same one. */
+export function devSheetLockDir(dir: string = REPO_ROOT): string {
+  return join(mainRepoRoot(dir), '.git', 'bh-locks');
+}
+
+/**
+ * The env files whose private values the gitleaks rules must cover: this folder's, plus, in a worktree, the main
+ * folder's (its `.env.aws` and others aren't copied into the worktree, but their values must still never be
+ * committed from it).
+ */
+export function privateEnvFiles(dir: string = REPO_ROOT): string[] {
+  const main = mainRepoRoot(dir);
+  const own = localEnvFiles(dir);
+  return resolve(main) === resolve(dir) ? own : [...own, ...localEnvFiles(main)];
 }

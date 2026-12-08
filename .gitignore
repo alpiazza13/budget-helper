@@ -14,8 +14,14 @@ docs/case-studies/SOURCES.local.md
 .env.*
 !.env.example
 secrets/
+# A worktree's link to the main folder's secrets/ (ADR-0033): a link isn't a folder, so `secrets/` doesn't match it
+/secrets
 .gitleaks.private.toml
 my-rules.md
+
+# Parallel sessions (ADR-0033): the worktrees, and each one's slot number
+.claude/worktrees/
+.worktree-slot
 
 # Local data and raw fixture captures
 .data/

@@ -13,6 +13,7 @@ export default defineConfig(
     '**/node_modules/**',
     'packages/api-client/src/generated/**',
     '**/cdk.out/**', // CDK's synthesized templates and bundled Lambdas
+    '.claude/worktrees/**', // other sessions' checkouts (ADR-0033): each lints itself
   ]),
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,

@@ -7,8 +7,8 @@
 # line (finding.tmpl): gitleaks' own verbose output prints the surrounding line, which can contain
 # other private values, and commits here are often made by agents whose output is logged.
 #
-# Fails closed: if any local env file (.env, .env.* except .env.example) exists, the private rules
-# must exist and be newer than every one of them. With no env file at all there are no local private
+# Fails closed: if any local env file (.env, .env.* except .env.example; in a worktree, the main
+# folder's too) exists, the private rules must exist and be newer than every one of them. With no env file at all there are no local private
 # values to check against, so it warns and scans with the default rules only.
 set -eu
 
@@ -22,16 +22,23 @@ if ! command -v gitleaks >/dev/null 2>&1; then
   exit 1
 fi
 
+# In a worktree (ADR-0033) the main folder's env files count too: `pnpm secrets:gitleaks` covers them there.
+main="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+
 env_files=0
-for f in "$root"/.env "$root"/.env.*; do
-  [ -f "$f" ] || continue
-  [ "$(basename "$f")" = ".env.example" ] && continue
-  env_files=$((env_files + 1))
-  if [ ! -f "$private" ] || [ "$f" -nt "$private" ]; then
-    echo "Private gitleaks rules are missing or older than $(basename "$f"). Run: pnpm secrets:gitleaks" >&2
-    exit 1
-  fi
-done
+check_env_files() {
+  for f in "$1"/.env "$1"/.env.*; do
+    [ -f "$f" ] || continue
+    [ "$(basename "$f")" = ".env.example" ] && continue
+    env_files=$((env_files + 1))
+    if [ ! -f "$private" ] || [ "$f" -nt "$private" ]; then
+      echo "Private gitleaks rules are missing or older than $f. Run: pnpm secrets:gitleaks" >&2
+      exit 1
+    fi
+  done
+}
+check_env_files "$root"
+[ "$main" = "$root" ] || check_env_files "$main"
 
 config_args=""
 if [ -f "$private" ]; then
