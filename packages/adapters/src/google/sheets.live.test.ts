@@ -136,6 +136,19 @@ describe('Sheets adapter, live (dev spreadsheet)', () => {
     }
   });
 
+  it('reads the Grocery stores tracked list (read-only; counts only; issue #43)', async () => {
+    if (config.TAB_GROCERY_STORES_TITLE === undefined) return; // the list is off: nothing to read
+    const sheets = new SheetsAdapter({
+      client,
+      spreadsheetId,
+      titles: realTitles(),
+      mfaOwesHeaders: config.MFA_MONEY_OWES_HEADERS,
+      groceryStoresTitle: config.TAB_GROCERY_STORES_TITLE,
+    });
+    const read = await sheets.readGroceryStores();
+    expect(read.ok ? { ok: true, some: read.stores.length > 0 } : read).toEqual({ ok: true, some: true });
+  });
+
   it('writes a row as real date + number + plain text, and reads it back exactly (ARCHITECTURE §3)', async () => {
     const sheets = scratchAdapter();
     expect(await sheets.findNextEmptyRow('spending')).toBe(2);
