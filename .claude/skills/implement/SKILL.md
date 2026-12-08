@@ -142,7 +142,8 @@ Then **STOP** until the owner is satisfied; remind them merging is theirs.
 ## After merge (when the owner says it's merged)
 - Confirm with `gh pr view <n> --json state`. Then **offer** (and do it only with the owner's yes):
   1. Leave the session's worktree first: `ExitWorktree` with `keep`. `worktree:remove` refuses to run from inside a worktree, and the script does the removal itself.
-  2. From the main folder, `git pull` on `main`, then `pnpm worktree:remove <branch>`. It removes the worktree, deletes the merged local branch and releases a dev-sheet lock it held. Add `--drop-tables` to delete that slot's tables too; ask separately, since it deletes data.   3. Delete the remote branch if it still exists (the repo auto-deletes merged branches), then `git fetch --prune`.
+  2. From the main folder, `git pull` on `main`, then `pnpm worktree:remove <branch>`. It removes the worktree, deletes the merged local branch and releases a dev-sheet lock it held. Add `--drop-tables` to delete that slot's tables too; ask separately, since it deletes data.
+  3. Delete the remote branch if it still exists (the repo auto-deletes merged branches), then `git fetch --prune`.
 - **Release**, when the PR's Release section says one is needed. Remind the owner that merging didn't deploy it, then walk through DEPLOY "Releasing":
   1. Wait for CI on `main` to pass (`gh run list --branch main --workflow CI`).
      - **If the PR changes `BudgetHelper-Deploy`** (the GitHub trust and the role's permissions): that stack is laptop-only, and the pipeline may fail until it's updated. So first show `pnpm cdk diff BudgetHelper-Deploy --profile budget-helper`, deploy it from the laptop only with the owner's OK, then continue.
