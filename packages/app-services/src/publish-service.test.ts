@@ -130,6 +130,30 @@ describe('approve', () => {
     expect((await suggestions.get(s.id))?.status).toBe('pending');
   });
 
+  it('refuses a groceries row with a blank Period, stored or edited, until the store is filled in (issue #43)', async () => {
+    const groceries = appendOp({ description: 'groceries' });
+    const s = await store(suggestion(1, { operations: [groceries] }));
+    const refused = await service()
+      .approve(s.id, 0, USER)
+      .catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(ServiceError);
+    expect((refused as ServiceError).details).toEqual({
+      problems: [{ code: 'groceries_without_period', opIndex: 0 }],
+    });
+    expect(await codeOf(service().approve(s.id, 0, USER, [groceries]))).toBe('validation_failed');
+    expect(sheets.writes).toHaveLength(0);
+    // Any store will do, listed or not (owner decision D2).
+    const out = await service().approve(s.id, 0, USER, [appendOp({ description: 'groceries', period: 'Anywhere' })]);
+    expect(out.status).toBe('published');
+  });
+
+  it('a retry is not refused for a blank groceries Period: rows already written must be able to finish', async () => {
+    const s = await store(
+      suggestion(1, { status: 'publish_failed', operations: [appendOp({ description: 'groceries' })] }),
+    );
+    expect((await service().retry(s.id, 0, USER)).status).toBe('published');
+  });
+
   it('a fallback suggestion with only a draft is refused until approved with the completed append', async () => {
     const s = await store(
       suggestion(1, {

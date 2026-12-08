@@ -176,7 +176,18 @@ export interface SheetPort {
    * @throws GoogleApiError
    */
   readDropdownLists(tabKey: SpendingTabKey): Promise<DropdownLists>;
+  /**
+   * The "Grocery stores tracked" tab's store names (issue #43): column A below a header of exactly `Store Name`,
+   * trimmed, blanks and repeats dropped, in the sheet's order. Read-only: that tab is never written. Without
+   * `TAB_GROCERY_STORES_TITLE` it makes no request (`not_configured`); a header that isn't `Store Name` gives
+   * `header_mismatch`; only a failed request (e.g. no tab with that title) throws.
+   * @throws GoogleApiError
+   */
+  readGroceryStores(): Promise<GroceryStoresRead>;
 }
+
+export type GroceryStoresRead =
+  { ok: true; stores: string[] } | { ok: false; reason: 'not_configured' | 'header_mismatch' };
 
 /**
  * Why a column has no list to read: no Table on the tab starts at row 1 and covers the column (`no_table`), more

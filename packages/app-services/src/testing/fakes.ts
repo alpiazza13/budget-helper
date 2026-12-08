@@ -3,6 +3,7 @@
  * with the contracts' schemas like the real ones, and copy on read/write so tests can't share mutable state.
  */
 import {
+  GroceryStoresCache,
   Interaction,
   MemoryEntry,
   SourceEmail,
@@ -43,6 +44,7 @@ import {
   type NewMessageIds,
   type DropdownList,
   type DropdownLists,
+  type GroceryStoresRead,
   type SheetColumn,
   type SheetPort,
   type SheetRowRead,
@@ -219,6 +221,16 @@ export class FakeMeta implements MetaRepo {
     this.vocab.set(v.tabKey, copy(v));
     return Promise.resolve();
   }
+  groceryStores: GroceryStoresCache | undefined;
+  failGroceryStoresWrite: Error | undefined;
+  getGroceryStores() {
+    return Promise.resolve(copy(this.groceryStores));
+  }
+  putGroceryStores(c: GroceryStoresCache) {
+    if (this.failGroceryStoresWrite) return Promise.reject(this.failGroceryStoresWrite);
+    this.groceryStores = GroceryStoresCache.parse(copy(c));
+    return Promise.resolve();
+  }
   listMigrations() {
     return Promise.resolve([]);
   }
@@ -315,6 +327,13 @@ export class FakeSheetBook implements SheetPort {
   readDropdownLists(tabKey: SpendingTabKey): Promise<DropdownLists> {
     if (this.failReads) return Promise.reject(this.failReads);
     return Promise.resolve(fakeDropdownLists(this.dropdowns.get(tabKey)));
+  }
+
+  /** The "Grocery stores tracked" answer; not configured by default. */
+  groceryStores: GroceryStoresRead = { ok: false, reason: 'not_configured' };
+  readGroceryStores(): Promise<GroceryStoresRead> {
+    if (this.failReads) return Promise.reject(this.failReads);
+    return Promise.resolve(copy(this.groceryStores));
   }
 
   rowsOf(tabKey: TabKey): (AnyRow | undefined)[] {
@@ -529,8 +548,17 @@ export class FakeMail implements MailPort {
 /** Sheet rows per tab, as (date, priceCents[, category]) starting at row 2, plus each tab's category vocabulary. */
 export class FakeSheets implements Pick<
   SheetPort,
-  'findNextEmptyRow' | 'readRows' | 'readCategoryVocab' | 'readDropdownLists'
+  'findNextEmptyRow' | 'readRows' | 'readCategoryVocab' | 'readDropdownLists' | 'readGroceryStores'
 > {
+  /** The "Grocery stores tracked" answer; not configured by default. */
+  groceryStores: GroceryStoresRead = { ok: false, reason: 'not_configured' };
+  failGroceryStores: Error | undefined;
+  groceryStoresReads = 0;
+  readGroceryStores(): Promise<GroceryStoresRead> {
+    this.groceryStoresReads++;
+    if (this.failGroceryStores) return Promise.reject(this.failGroceryStores);
+    return Promise.resolve(copy(this.groceryStores));
+  }
   /** Rows per tab; calcio rows also take `location` and `notes`, spending rows `method`. */
   readonly rows = new Map<
     TabKey,
@@ -607,13 +635,21 @@ export class StubSuggester implements SuggesterPort {
   failFallback: Error | undefined;
   /** The category `enrichPurchase` answers (default: the placeholder). */
   category = 'Uncategorized';
+  /** The description `enrichPurchase` answers (default: the merchant text or Venmo note), and its period. */
+  description: string | undefined;
+  period: string | undefined;
   enrichPurchase(input: PurchaseEnrichmentRequest, context: SuggestionContext): Promise<PurchaseEnrichment> {
     this.purchaseCalls.push(input);
     this.contexts.push(context);
     const next = this.failEach.length > 0 ? this.failEach.shift() : this.fail;
     if (next) return Promise.reject(next);
-    const description = input.source === 'card' ? input.merchantRaw : input.note || 'Venmo';
-    return Promise.resolve({ description, category: this.category, confidence: 0.5 });
+    const description = this.description ?? (input.source === 'card' ? input.merchantRaw : input.note || 'Venmo');
+    return Promise.resolve({
+      description,
+      category: this.category,
+      ...(this.period === undefined ? {} : { period: this.period }),
+      confidence: 0.5,
+    });
   }
   readonly calcioCalls: { input: CalcioExtractionRequest; context: CalcioContext }[] = [];
   /** What `extractCalcio` answers (default: the placeholders). */

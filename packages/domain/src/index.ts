@@ -18,4 +18,5 @@ export * from './candidates.js';
 export * from './calcio.js';
 export * from './reimbursed.js';
 export * from './publish.js';
+export * from './grocery-stores.js';
 export * from './mfa.js';

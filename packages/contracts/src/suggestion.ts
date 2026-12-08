@@ -30,6 +30,11 @@ export const WarningCode = z.enum([
   'new_category',
   'no_candidate_row',
   'processing_error',
+  /**
+   * A `groceries` row whose Period is blank or isn't in "Grocery stores tracked" (issue #43). Additive value, no
+   * schema-version bump.
+   */
+  'grocery_store',
 ]);
 export type WarningCode = z.infer<typeof WarningCode>;
 

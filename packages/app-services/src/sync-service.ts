@@ -53,6 +53,8 @@ import {
   enrichmentRequest,
   fallbackDraft,
   fallbackRequest,
+  groceryStoreWarnings,
+  hasGroceriesRow,
   isAccountSecurityMail,
   localDateOf,
   newCategoryWarnings,
@@ -87,6 +89,7 @@ import {
   type TabOptions,
 } from '@budget-helper/domain';
 import { emailBlobKeys } from './blob-keys.js';
+import { loadGroceryStores } from './grocery-stores.js';
 import { loadTabLists, type TabLists } from './tab-lists.js';
 import {
   GoogleApiError,
@@ -219,9 +222,12 @@ export interface SyncDeps {
   mail: MailPort;
   /**
    * Read-only here: the duplicate check and the AI's examples read the last rows of the tabs involved; the Category
-   * and Method lists (the dropdowns, else recent rows) refresh the Meta cache.
+   * and Method lists (the dropdowns, else recent rows) and the grocery store list refresh the Meta cache.
    */
-  sheets: Pick<SheetPort, 'findNextEmptyRow' | 'readRows' | 'readCategoryVocab' | 'readDropdownLists'>;
+  sheets: Pick<
+    SheetPort,
+    'findNextEmptyRow' | 'readRows' | 'readCategoryVocab' | 'readDropdownLists' | 'readGroceryStores'
+  >;
   emails: EmailsRepo;
   suggestions: SuggestionsRepo;
   meta: MetaRepo;
@@ -392,6 +398,8 @@ class RunState {
   readonly sheetRows = new Map<TabKey, SheetRowRead<TabKey>[] | undefined>();
   /** Each spending tab's Category and Method lists, read once. */
   readonly lists = new Map<SpendingTabKey, TabLists>();
+  /** The "Grocery stores tracked" list, read once when a draft first has a `groceries` row (`list` may be unknown). */
+  groceryStores: { list: readonly string[] | undefined } | undefined;
   rules: { version: number; text?: string } | undefined;
   /** Messages that couldn't be fetched or stored this run, with the step and a value-free code (`describeError`). */
   readonly failed = new Map<string, { step: GaveUpStep; code: string }>();
@@ -1070,6 +1078,9 @@ export class SyncService {
       ...duplicates,
       ...reimbursed,
       ...newCategoryWarnings(draft.operations, draft.draftRow, vocab),
+      ...(hasGroceriesRow(draft.operations, draft.draftRow)
+        ? groceryStoreWarnings(draft.operations, draft.draftRow, await this.groceryStoresFor(run))
+        : []),
       ...o.post,
     ];
     const now = this.deps.clock.now().toISOString();
@@ -1170,6 +1181,17 @@ export class SyncService {
     });
     run.lists.set(tab, lists);
     return lists;
+  }
+
+  /**
+   * The "Grocery stores tracked" list (`grocery-stores.ts`: 15-minute Meta cache, stale on a failed read), read once
+   * per run and only when needed. Unknown (`undefined`) means no "isn't in the list" warning.
+   */
+  private async groceryStoresFor(run: RunState): Promise<readonly string[] | undefined> {
+    run.groceryStores ??= {
+      list: await loadGroceryStores(this.deps, { logPrefix: 'sync', isFatal, describe: describeError }),
+    };
+    return run.groceryStores.list;
   }
 
   /** Pending suggestions' appends as they were when the run started (listed once per run). */

@@ -772,7 +772,8 @@
                           "needs_review",
                           "new_category",
                           "no_candidate_row",
-                          "processing_error"
+                          "processing_error",
+                          "grocery_store"
                         ]
                       },
                       "message": {
@@ -1717,7 +1718,8 @@
                         "needs_review",
                         "new_category",
                         "no_candidate_row",
-                        "processing_error"
+                        "processing_error",
+                        "grocery_store"
                       ]
                     },
                     "message": {
@@ -2902,7 +2904,8 @@
                     "needs_review",
                     "new_category",
                     "no_candidate_row",
-                    "processing_error"
+                    "processing_error",
+                    "grocery_store"
                   ]
                 },
                 "message": {
@@ -4198,7 +4201,8 @@
                           "needs_review",
                           "new_category",
                           "no_candidate_row",
-                          "processing_error"
+                          "processing_error",
+                          "grocery_store"
                         ]
                       },
                       "message": {
@@ -4825,6 +4829,12 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "groceryStores": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [
@@ -4833,7 +4843,8 @@
                 "dateFormat",
                 "categories",
                 "methods",
-                "locations"
+                "locations",
+                "groceryStores"
               ],
               "additionalProperties": false
             }

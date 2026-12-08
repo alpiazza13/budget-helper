@@ -2415,7 +2415,7 @@ export interface components {
                 version: number;
                 warnings: {
                     /** @enum {string} */
-                    code: "possible_duplicate" | "needs_review" | "new_category" | "no_candidate_row" | "processing_error";
+                    code: "possible_duplicate" | "needs_review" | "new_category" | "no_candidate_row" | "processing_error" | "grocery_store";
                     message?: string;
                     opIndex?: number;
                 }[];
@@ -2760,7 +2760,7 @@ export interface components {
             version: number;
             warnings: {
                 /** @enum {string} */
-                code: "possible_duplicate" | "needs_review" | "new_category" | "no_candidate_row" | "processing_error";
+                code: "possible_duplicate" | "needs_review" | "new_category" | "no_candidate_row" | "processing_error" | "grocery_store";
                 message?: string;
                 opIndex?: number;
             }[];
@@ -3003,7 +3003,7 @@ export interface components {
                 version: number;
                 warnings: {
                     /** @enum {string} */
-                    code: "possible_duplicate" | "needs_review" | "new_category" | "no_candidate_row" | "processing_error";
+                    code: "possible_duplicate" | "needs_review" | "new_category" | "no_candidate_row" | "processing_error" | "grocery_store";
                     message?: string;
                     opIndex?: number;
                 }[];
@@ -3208,7 +3208,7 @@ export interface components {
                 version: number;
                 warnings: {
                     /** @enum {string} */
-                    code: "possible_duplicate" | "needs_review" | "new_category" | "no_candidate_row" | "processing_error";
+                    code: "possible_duplicate" | "needs_review" | "new_category" | "no_candidate_row" | "processing_error" | "grocery_store";
                     message?: string;
                     opIndex?: number;
                 }[];
@@ -3254,6 +3254,7 @@ export interface components {
             tabs: {
                 categories: string[];
                 dateFormat: string;
+                groceryStores: string[];
                 headers: string[];
                 locations: string[];
                 methods: string[];

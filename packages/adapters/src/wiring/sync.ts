@@ -48,6 +48,7 @@ export function createSheetsFor(config: SheetsConfig, baseDir: string): SheetsAd
     spreadsheetId: config.BUDGET_SPREADSHEET_ID,
     titles: tabTitlesOf(config),
     mfaOwesHeaders: config.MFA_MONEY_OWES_HEADERS,
+    groceryStoresTitle: config.TAB_GROCERY_STORES_TITLE,
   });
 }
 
@@ -70,6 +71,7 @@ export function sheetsAdapterFactory(
       spreadsheetId: config.BUDGET_SPREADSHEET_ID,
       titles,
       mfaOwesHeaders: config.MFA_MONEY_OWES_HEADERS,
+      groceryStoresTitle: config.TAB_GROCERY_STORES_TITLE,
     });
 }
 

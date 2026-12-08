@@ -1320,6 +1320,72 @@ describe('SyncService: AI (Stage 5b)', () => {
     expect(s?.warnings).toEqual([]);
   });
 
+  describe('grocery stores (issue #43)', () => {
+    beforeEach(() => {
+      sheets.groceryStores = { ok: true, stores: ['corner grocer', "market & co's"] };
+      suggester.description = 'groceries';
+    });
+    const groceryWarnings = () => all().flatMap((s) => s.warnings.filter((w) => w.code === 'grocery_store'));
+
+    it('warns when the store is not exactly in the list, without changing it', async () => {
+      suggester.period = 'Corner Grocer';
+      listing([wf('m1')]);
+      await service().run();
+      const [s] = all();
+      expect(s?.operations[0]).toMatchObject({ row: { description: 'groceries', period: 'Corner Grocer' } });
+      expect(groceryWarnings()).toEqual([
+        { code: 'grocery_store', opIndex: 0, message: "this store isn't in Grocery stores tracked" },
+      ]);
+    });
+
+    it('no warning for a listed store; the list is read once per run', async () => {
+      suggester.period = "market & co's";
+      listing([wf('m1'), wf('m2', '$9.99')]);
+      await service().run();
+      expect(all()).toHaveLength(2);
+      expect(groceryWarnings()).toEqual([]);
+      expect(sheets.groceryStoresReads).toBe(1);
+      // And cached in Meta for the next 15 minutes.
+      expect(meta.groceryStores?.stores).toEqual(['corner grocer', "market & co's"]);
+    });
+
+    it('warns about a blank Period even with the list off', async () => {
+      sheets.groceryStores = { ok: false, reason: 'not_configured' };
+      listing([wf('m1')]);
+      await service().run();
+      expect(groceryWarnings()).toEqual([
+        { code: 'grocery_store', opIndex: 0, message: 'no store in Period: a groceries row needs one' },
+      ]);
+      expect(logger.lines.some((l) => l.event === 'sync.grocery_stores.unavailable')).toBe(false);
+    });
+
+    it('a failed read only drops the "not in the list" check, and is logged without values', async () => {
+      sheets.failGroceryStores = new GoogleApiError('sheets', 'readGroceryStores', 400, 'INVALID_ARGUMENT');
+      suggester.period = 'Anywhere';
+      listing([wf('m1')]);
+      await service().run();
+      expect(all()).toHaveLength(1);
+      expect(groceryWarnings()).toEqual([]);
+      expect(logger.lines.find((l) => l.event === 'sync.grocery_stores.unavailable')?.fields).toEqual({
+        error: expect.stringContaining('readGroceryStores') as unknown,
+        stale: false,
+      });
+    });
+
+    it('a revoked token from the store list read still stops the run', async () => {
+      sheets.failGroceryStores = new GoogleApiError('sheets', 'readGroceryStores', 400, 'invalid_grant');
+      listing([wf('m1')]);
+      await expect(service().run()).rejects.toThrow(/invalid_grant/);
+    });
+
+    it('never reads the list without a groceries row', async () => {
+      suggester.description = undefined;
+      listing([wf('m1')]);
+      await service().run();
+      expect(sheets.groceryStoresReads).toBe(0);
+    });
+  });
+
   it('stops calling the AI once the run reaches its limit (spending guard)', async () => {
     suggester.fallbackAnswer = fullAnswer;
     listing([wf('m1'), wf('m2', '$9.99'), note('n')]);

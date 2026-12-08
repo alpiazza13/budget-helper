@@ -28,7 +28,7 @@ import {
   type TabKey,
   type TabMeta,
 } from '@budget-helper/contracts';
-import { formatCents, mfaSplit, parseMoneyToCents } from '@budget-helper/domain';
+import { formatCents, isGroceries, isGroceriesWithoutPeriod, mfaSplit, parseMoneyToCents } from '@budget-helper/domain';
 
 export interface SpendingFields {
   date: string;
@@ -71,9 +71,19 @@ export type FieldErrors = Partial<Record<string, string>>;
 export interface Choices {
   categories: readonly string[];
   methods: readonly string[];
+  /** Period options of a `groceries` row (issue #43); absent or empty when the list is off or couldn't be read. */
+  groceryStores?: readonly string[];
 }
 
 export const NO_CHOICES: Choices = { categories: [], methods: [] };
+
+/** The Period error of a `groceries` row left blank (issue #43, owner decision: required). */
+export const GROCERIES_PERIOD_ERROR = 'Pick the store: a groceries row needs one';
+
+/** True when Period should be the store list: a spending row whose Description is exactly `groceries`, with a list. */
+export function periodIsStorePick(description: string, choices: Choices): boolean {
+  return isGroceries(description) && (choices.groceryStores ?? []).length > 0;
+}
 
 /** `-3000` → `-30.00`: the text an amount field starts with. */
 export function centsToInput(cents: number): string {
@@ -281,7 +291,7 @@ export function tabOf(d: OpDraft): TabKey | null {
 
 export function choicesFor(tabs: readonly TabMeta[] | undefined, tab: TabKey | null): Choices {
   const meta = tabs?.find((t) => t.tabKey === tab);
-  return meta ? { categories: meta.categories, methods: meta.methods } : NO_CHOICES;
+  return meta ? { categories: meta.categories, methods: meta.methods, groceryStores: meta.groceryStores } : NO_CHOICES;
 }
 
 /** The options a pick field shows: the list, or (only when the list is empty) the current value by itself. */
@@ -398,6 +408,13 @@ export function checkForm(drafts: readonly OpDraft[], tabs: readonly TabMeta[] |
   const blockers: string[] = [];
   if (drafts.length === 0) blockers.push('Add a row first.');
   if (results.some((r) => !r.ok)) blockers.push('Fix the highlighted fields.');
+  // A groceries row needs its store before Approve (issue #43), but stays a valid row, so Save and "Done, submit
+  // review" still work (e.g. to ask the partner which store it was). Any store will do (owner decision D2).
+  const storeMissing = drafts.flatMap((d, i) =>
+    d.type === 'append-spending' && isGroceriesWithoutPeriod(d.fields) ? [i] : [],
+  );
+  for (const i of storeMissing) errors[i] = { ...errors[i], period: GROCERIES_PERIOD_ERROR };
+  if (storeMissing.length > 0) blockers.push('Pick the store for each groceries row.');
   if (drafts.some((d) => d.type === 'adjust' && d.rowRef === undefined)) {
     blockers.push('Pick the original row for each reimbursement.');
   }

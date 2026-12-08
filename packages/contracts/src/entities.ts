@@ -275,6 +275,16 @@ export const VocabCache = z.strictObject({
 });
 export type VocabCache = z.infer<typeof VocabCache>;
 
+/**
+ * The "Grocery stores tracked" tab's store names (issue #43), cached in `Meta` item `grocery-stores` for 15 min: the
+ * Period options of a `groceries` row, in the sheet's order.
+ */
+export const GroceryStoresCache = z.strictObject({
+  stores: z.array(z.string()),
+  fetchedAt: IsoDateTime,
+});
+export type GroceryStoresCache = z.infer<typeof GroceryStoresCache>;
+
 /** AI calls made on one New York day (`Meta` item `ai-usage#<date>`): the daily spending limit (DESIGN §12). */
 export const AiUsage = z.strictObject({
   date: LocalDate,

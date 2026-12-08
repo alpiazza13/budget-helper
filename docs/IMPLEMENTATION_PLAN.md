@@ -407,3 +407,4 @@ Two PRs: the infrastructure is reviewed (and diffed) before anything is deployed
 - Workload Identity Federation (AWS → GCP) instead of a service-account key.
 - Edit-rate metrics per field (how often the AI's description/category gets changed).
 - More tabs (earnings, groceries detail, etc.).
+- Send the "Grocery stores tracked" list to the AI with each purchase and fallback prompt (issue #43, owner decision D3: not yet), so it picks an exact spelling instead of only being flagged. New prompt versions; check with `pnpm eval` that it doesn't force an unfamiliar store onto a listed one.

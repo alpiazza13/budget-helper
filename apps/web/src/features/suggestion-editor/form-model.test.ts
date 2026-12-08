@@ -7,12 +7,15 @@ import {
   centsToInput,
   changeTab,
   checkForm,
+  choicesFor,
   countsTowardTotal,
   emailAmountCents,
   fromOperation,
+  GROCERIES_PERIOD_ERROR,
   isDirty,
   newAppendDraft,
   NO_CHOICES,
+  periodIsStorePick,
   pickOptions,
   priceBefore,
   rowsTotalCents,
@@ -73,6 +76,28 @@ describe('spending rows', () => {
     expect(blank.ok && blank.op.type === 'append' && 'period' in blank.op.row && blank.op.row.period).toBeFalsy();
     const typed = toOperation(spendingDraft({ period: '11/17' }), spendingChoices);
     expect(typed.ok && typed.op.type === 'append' && 'period' in typed.op.row && typed.op.row.period).toBe('11/17');
+  });
+
+  it('a groceries row needs a store before Approve, but stays savable (issue #43)', () => {
+    const lists = [{ ...TABS.tabs[0], categories: ['Groceries'], methods: ['Card A'] }] as TabMeta[];
+    const blank = checkForm([spendingDraft({ description: 'groceries', period: ' ' })], lists);
+    expect(blank.errors).toEqual([{ period: GROCERIES_PERIOD_ERROR }]);
+    expect(blank.blockers).toEqual(['Pick the store for each groceries row.']);
+    expect(blank.operations).toHaveLength(1); // Save and "Done, submit review" still have the row
+    // Any store will do, listed or typed (owner decision D2); only exactly "groceries" (D1).
+    expect(checkForm([spendingDraft({ description: 'groceries', period: 'Elsewhere' })], lists).blockers).toEqual([]);
+    expect(checkForm([spendingDraft({ description: 'Groceries', period: '' })], lists).blockers).toEqual([]);
+  });
+
+  it('Period is the store pick only for a groceries row with a store list', () => {
+    const withStores = { ...spendingChoices, groceryStores: ['corner grocer'] };
+    expect(periodIsStorePick('groceries', withStores)).toBe(true);
+    expect(periodIsStorePick(' groceries ', withStores)).toBe(true);
+    expect(periodIsStorePick('Groceries', withStores)).toBe(false);
+    expect(periodIsStorePick('groceries', spendingChoices)).toBe(false);
+    expect(periodIsStorePick('groceries', { ...spendingChoices, groceryStores: [] })).toBe(false);
+    expect(choicesFor(tabs, 'spending').groceryStores).toEqual(['corner grocer', "market & co's"]);
+    expect(choicesFor(tabs, 'calcio').groceryStores).toEqual([]);
   });
 
   it('accepts only a category and method from the lists', () => {
