@@ -8,13 +8,13 @@ import { execFileSync } from 'node:child_process';
 import { relative } from 'node:path';
 import { parseArgs } from 'node:util';
 import { readLock, releaseLock, takeLock } from './lib/devsheet-lock.js';
-import { REPO_ROOT, devSheetLockDir, mainRepoRoot } from './lib/env-file.js';
+import { REPO_ROOT, sharedLocksDir, mainRepoRoot } from './lib/env-file.js';
 import { describeLock } from './lib/worktree.js';
 
 const [command, ...rest] = process.argv.slice(2);
 const { values } = parseArgs({ args: rest, options: { force: { type: 'boolean', default: false } } });
 
-const dir = devSheetLockDir();
+const dir = sharedLocksDir();
 const worktree = relative(mainRepoRoot(), REPO_ROOT) || '.';
 const branch = execFileSync('git', ['-C', REPO_ROOT, 'branch', '--show-current'], { encoding: 'utf8' }).trim();
 const now = new Date();

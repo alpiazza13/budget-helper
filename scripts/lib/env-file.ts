@@ -48,15 +48,18 @@ export function localEnvFiles(dir: string = REPO_ROOT): string[] {
  * common directory is `<main>/.git` in both.
  */
 export function mainRepoRoot(dir: string = REPO_ROOT): string {
-  const common = execFileSync('git', ['-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'], {
-    encoding: 'utf8',
-  }).trim();
-  return dirname(common);
+  return dirname(gitCommonDir(dir));
 }
 
-/** Where the dev-sheet lock lives: inside git's common directory, so every worktree sees the same one. */
-export function devSheetLockDir(dir: string = REPO_ROOT): string {
-  return join(mainRepoRoot(dir), '.git', 'bh-locks');
+/** Where the dev-sheet lock and slot claims live: inside git's common directory, so every worktree sees them. */
+export function sharedLocksDir(dir: string = REPO_ROOT): string {
+  return join(gitCommonDir(dir), 'bh-locks');
+}
+
+function gitCommonDir(dir: string): string {
+  return execFileSync('git', ['-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'], {
+    encoding: 'utf8',
+  }).trim();
 }
 
 /**

@@ -14,25 +14,32 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { createDynamoClient, createPersistence, deleteTables, dynamoOptions } from '@budget-helper/adapters';
+import {
+  createDynamoClient,
+  createPersistence,
+  deleteTables,
+  dynamoOptions,
+  type DataConfig,
+} from '@budget-helper/adapters';
 import { loadDataEnvOrExit, requireLocalEndpointOrExit } from './lib/data-env.js';
 import { readLock, releaseLock } from './lib/devsheet-lock.js';
-import { REPO_ROOT, devSheetLockDir, mainRepoRoot, readEnvFile } from './lib/env-file.js';
+import { REPO_ROOT, mainRepoRoot, readEnvFile, sharedLocksDir } from './lib/env-file.js';
+import { claimSlot, releaseSlot } from './lib/slot-claims.js';
 import {
   SLOT_FILE,
   WORKTREES_DIR,
   WorktreeEnvError,
   isValidBranchName,
   parseSlot,
-  pickFreeSlot,
   slotPorts,
+  slotTablePrefix,
   worktreeEnvText,
 } from './lib/worktree.js';
 
 const [command, ...rest] = process.argv.slice(2);
 const { values, positionals } = parseArgs({
   args: rest,
-  options: { 'drop-tables': { type: 'boolean', default: false } },
+  options: { 'drop-tables': { type: 'boolean', default: false }, 'real-ai': { type: 'boolean', default: false } },
   allowPositionals: true,
 });
 
@@ -85,22 +92,24 @@ async function createNew(branch: string | undefined): Promise<void> {
   if (git(['branch', '--list', branch]) !== '') fail(`A local branch ${branch} already exists.`);
   if (git(['ls-remote', '--heads', 'origin', branch]) !== '') fail(`origin already has a branch ${branch}.`);
 
-  const slot = pickFreeSlot(worktrees().flatMap((w) => (w.slot === undefined ? [] : [w.slot])));
-  if (slot === undefined) fail('All 9 slots are in use: remove a finished worktree first (pnpm worktree:list).');
-
   const mainEnvPath = join(MAIN, '.env');
   const mainEnv = readEnvFile(mainEnvPath);
   if (!mainEnv) fail('The main folder has no .env (docs/SETUP.md).');
+
+  // Claimed atomically before the slow `git worktree add`, so two sessions starting at once get different slots.
+  const locks = sharedLocksDir();
+  const slot = claimSlot(locks, path, new Date());
+  if (slot === undefined) fail('All 9 slots are in use: remove a finished worktree first (pnpm worktree:list).');
   let envText: string;
   try {
-    envText = worktreeEnvText(readFileSync(mainEnvPath, 'utf8'), mainEnv, slot);
+    envText = worktreeEnvText(readFileSync(mainEnvPath, 'utf8'), mainEnv, slot, { realAi: values['real-ai'] });
+    // --no-track: a branch started from origin/main would otherwise track main, and `git pull` there would pull it.
+    run('git', ['worktree', 'add', '--quiet', '--no-track', '-b', branch, path, 'origin/main'], MAIN);
   } catch (e) {
+    releaseSlot(locks, slot, path);
     if (e instanceof WorktreeEnvError) fail(`Can't make the worktree's .env: ${e.message}.`);
     throw e;
   }
-
-  // --no-track: a branch started from origin/main would otherwise track main, and `git pull` there would pull main.
-  run('git', ['worktree', 'add', '--quiet', '--no-track', '-b', branch, path, 'origin/main'], MAIN);
   writeFileSync(join(path, SLOT_FILE), `${String(slot)}\n`);
   writeFileSync(join(path, '.env'), envText, { mode: 0o600 });
   for (const linked of ['secrets', '.claude/settings.local.json']) {
@@ -119,6 +128,11 @@ async function createNew(branch: string | undefined): Promise<void> {
   console.log(`  API     :${String(ports.api)} (pnpm dev:api); web app on :5173, one worktree at a time`);
   console.log(`  e2e     API :${String(ports.e2eApi)}, web :${String(ports.e2eWeb)}`);
   console.log('  Gmail   GMAIL_RESOLVE_ACTION=none');
+  console.log(
+    values['real-ai']
+      ? "  AI      as in the main .env (--real-ai): this slot's daily AI limit is counted separately"
+      : '  AI      SUGGESTER=fake (recreate with --real-ai to use the real AI)',
+  );
 }
 
 /** Copy the Users table (the sign-in allowlist) from the main folder's tables. Users only; prints a count. */
@@ -145,13 +159,26 @@ function list(): void {
 
 async function remove(branch: string | undefined): Promise<void> {
   requireMainFolder();
-  if (!branch) fail('Usage: pnpm worktree:remove <branch> [--drop-tables]');
+  if (!branch || !isValidBranchName(branch)) fail('Usage: pnpm worktree:remove <branch> [--drop-tables]');
   const path = join(MAIN, WORKTREES_DIR, branch);
-  if (!worktrees().some((w) => resolve(w.path) === resolve(path))) fail(`No worktree at ${relative(MAIN, path)}.`);
+  const target = worktrees().find((w) => resolve(w.path) === resolve(path));
+  if (!target) fail(`No worktree at ${relative(MAIN, path)}.`);
+  const slot = target.slot;
 
-  // Read its config before the folder (and its .env) is gone.
-  const config = values['drop-tables'] ? loadDataEnvOrExit(join(path, '.env')) : undefined;
-  if (config) requireLocalEndpointOrExit(config, 'worktree:remove --drop-tables');
+  // Read its config before the folder (and its .env) is gone. Tables are dropped only when they are provably this
+  // slot's own: a worktree made another way could name the main folder's tables.
+  let config: DataConfig | undefined;
+  if (values['drop-tables']) {
+    const mainPrefix = loadDataEnvOrExit(join(MAIN, '.env')).TABLE_PREFIX;
+    config = loadDataEnvOrExit(join(path, '.env'));
+    requireLocalEndpointOrExit(config, 'worktree:remove --drop-tables');
+    if (slot === undefined || config.TABLE_PREFIX !== slotTablePrefix(mainPrefix, slot)) {
+      fail(
+        `Nothing removed: ${relative(MAIN, path)}'s tables aren't its slot's own (no ${SLOT_FILE}, or another ` +
+          'TABLE_PREFIX). Remove it without --drop-tables.',
+      );
+    }
+  }
   // Git refuses (and changes nothing) if the worktree has uncommitted changes or untracked files.
   try {
     run('git', ['worktree', 'remove', path], MAIN);
@@ -159,7 +186,8 @@ async function remove(branch: string | undefined): Promise<void> {
     fail(`Nothing removed: ${relative(MAIN, path)} has uncommitted or untracked files (git status there).`);
   }
   console.log(`Removed ${relative(MAIN, path)}.`);
-  const lockDir = devSheetLockDir();
+  const lockDir = sharedLocksDir();
+  if (slot !== undefined) releaseSlot(lockDir, slot, path);
   if (readLock(lockDir)?.worktree === relative(MAIN, path)) {
     releaseLock(lockDir, relative(MAIN, path), false);
     console.log('Released the dev-sheet lock it held.');
