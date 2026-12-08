@@ -8,9 +8,10 @@
  *   pnpm worktree:remove <branch> [--drop-tables]  remove the worktree (and, with the flag, its slot's tables)
  *
  * `new` creates `.claude/worktrees/<branch>` and in it: the slot file, a generated `.env` (own TABLE_PREFIX and
- * API_PORT, GMAIL_RESOLVE_ACTION=none, SUGGESTER=fake unless --real-ai; lib/worktree.ts), a link to `secrets/` (and `.claude/settings.local.json`
- * if present), `pnpm install`, private gitleaks rules, the slot's tables, and a copy of the Users allowlist (users
- * only: no email or suggestion data). Prints table prefixes, ports and counts; never values or addresses.
+ * API_PORT, GMAIL_RESOLVE_ACTION=none, SUGGESTER=fake unless --real-ai; lib/worktree.ts), a link to `secrets/`
+ * (and `.claude/settings.local.json` if present), `pnpm install`, private gitleaks rules, the slot's tables with
+ * the migrations recorded, and a copy of the Users allowlist (users only: no email or suggestion data). Prints
+ * table prefixes, ports and counts; never values or addresses.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -122,6 +123,9 @@ async function createNew(branch: string | undefined): Promise<void> {
   run('pnpm', ['install', '--frozen-lockfile', '--silent'], path);
   run('pnpm', ['-s', 'secrets:gitleaks'], path);
   run('pnpm', ['-s', 'db:create-tables'], path);
+  // Fresh tables have no migration records: record them now (each migration is a no-op on empty tables), so a later
+  // branch's `pnpm migrate` here runs only its own new migration (as for `.env.prod-local`, LOCAL_DEV).
+  run('pnpm', ['-s', 'migrate'], path);
   const copied = await copyAllowlist(path);
 
   const ports = slotPorts(slot);
