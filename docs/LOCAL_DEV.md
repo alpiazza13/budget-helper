@@ -167,6 +167,7 @@ Each `/implement` does its code work in its own git **worktree**: a second check
 
 ```bash
 pnpm worktree:new feature-x        # from the main folder: worktree + branch from origin/main + slot
+pnpm worktree:new feature-x --real-ai   # … keeping the main SUGGESTER (default there: fake)
 pnpm worktree:list                 # worktrees, branches and slots (the main folder is slot 0)
 pnpm worktree:remove feature-x     # after merging: removes it and the merged local branch
 pnpm worktree:remove feature-x --drop-tables   # … and deletes that slot's tables
@@ -178,6 +179,7 @@ pnpm devsheet:lock status          # who is writing to the dev sheet (take / rel
   - `TABLE_PREFIX=bh-dev-wt<n>-` (its own tables)
   - `API_PORT=8787+10n`
   - `GMAIL_RESOLVE_ACTION=none`
+  - `SUGGESTER=fake`, unless `--real-ai`: each slot counts its own daily AI limit, so real AI everywhere would multiply it
   
   Don't edit it: change the main `.env` and recreate the worktree.
 - Links to `secrets/` and `.claude/settings.local.json`.
@@ -193,7 +195,7 @@ What the sessions still share:
 | e2e (`pnpm e2e`) | Not shared: ports 8788 / 5174 move by 10 per slot. |
 | Dev spreadsheet | One writer at a time: `pnpm devsheet:lock take` before live tests or publishing locally, then `release`. |
 | Gmail inbox | Read-only from worktrees (`none`). |
-| Anthropic API | Same key and spending cap. |
+| Anthropic API | Same key and Console spending cap. Fake by default in a worktree; with `--real-ai`, that slot has its own daily limit. |
 
 To check a branch yourself: `cd .claude/worktrees/<branch>`, then `pnpm dev` or the usual commands there.
 
