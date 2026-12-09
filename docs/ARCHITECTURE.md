@@ -59,13 +59,13 @@ budget-helper/
 │  │  ├─ src/routes/       # auth, system (health, me), review (suggestions, emails, sync, meta, rules)
 │  │  ├─ src/middleware/   # request ID + access log, session/permissions, csrf, error mapping
 │  │  ├─ src/openapi-files.ts # generates the api-client contract (pnpm gen:openapi)
-│  │  └─ src/e2e/          # the e2e API: createApp over in-memory fakes + synthetic seed (ADR-0022; never in prod)
+│  │  └─ src/e2e/          # the e2e API: createApp over in-memory fakes + synthetic seed (ADR-0022; never in prod); demo seed for screenshots
 │  └─ web/                 # Vite + React + TS SPA (pnpm dev:web on 5173; build → dist/site)
 │     ├─ src/api/          # openapi-fetch client (generated types), zod-checked responses, TanStack Query hooks
 │     ├─ src/components/ui/# shadcn/ui components, copied in (ADR-0021)
 │     ├─ src/features/     # auth, inbox, suggestion-editor, sync (7a); email-viewer, attention, history, rules (7b)
 │     ├─ src/test/         # MSW fake API, synthetic factories, render helper
-│     └─ e2e/              # Playwright specs (*.e2e.ts) + config (7b; pnpm e2e, ADR-0022)
+│     └─ e2e/              # Playwright specs (*.e2e.ts) + config (7b; pnpm e2e, ADR-0022); README screenshots (pnpm screenshots)
 ├─ packages/
 │  ├─ contracts/           # zod schemas shared by api, web, domain (DTOs, enums, Operation)
 │  ├─ domain/              # PURE logic, no I/O: parsers/ (forward unwrap, registry, one file per parser),
