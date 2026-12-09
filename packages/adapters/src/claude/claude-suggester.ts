@@ -19,7 +19,7 @@ import {
 import { CalcioExtraction, FallbackExtraction, LocalDate, PurchaseEnrichment } from '@budget-helper/contracts';
 import type { CalcioExtractionRequest, FallbackRequest, PurchaseEnrichmentRequest } from '@budget-helper/domain';
 import { CALCIO_EXTRACT_V1 } from './prompts/calcio-extract.v1.js';
-import { ENRICH_PURCHASE_V1 } from './prompts/enrich-purchase.v1.js';
+import { ENRICH_PURCHASE_V2 } from './prompts/enrich-purchase.v2.js';
 import { FALLBACK_EXTRACT_V1 } from './prompts/fallback-extract.v1.js';
 
 /** The part of the SDK client the suggester uses (a fake in tests). */
@@ -36,7 +36,7 @@ const EFFORT = 'low' as const;
 /** Email text is processed in the US only (owner decision D4; billed at 1.1x). */
 export const INFERENCE_GEO = 'us';
 /** The prompt versions in use, for eval reports. */
-export const PROMPT_VERSIONS = [ENRICH_PURCHASE_V1.id, FALLBACK_EXTRACT_V1.id, CALCIO_EXTRACT_V1.id] as const;
+export const PROMPT_VERSIONS = [ENRICH_PURCHASE_V2.id, FALLBACK_EXTRACT_V1.id, CALCIO_EXTRACT_V1.id] as const;
 
 /**
  * A value-free failure: `code` is e.g. `invalid_output`, `refusal`, `http_429`, `timeout`. A `SuggesterError`, so the
@@ -128,8 +128,8 @@ export class ClaudeSuggester implements SuggesterPort {
   }
 
   async enrichPurchase(input: PurchaseEnrichmentRequest, context: SuggestionContext): Promise<PurchaseEnrichment> {
-    const json = await this.call('enrich', ENRICH_PURCHASE_V1.system, ENRICH_PURCHASE_V1.render(input, context), {
-      schema: ENRICH_PURCHASE_V1.schema,
+    const json = await this.call('enrich', ENRICH_PURCHASE_V2.system, ENRICH_PURCHASE_V2.render(input, context), {
+      schema: ENRICH_PURCHASE_V2.schema,
       parse: (j) => {
         if (!isObject(j)) return undefined;
         const period = optString(j.period);

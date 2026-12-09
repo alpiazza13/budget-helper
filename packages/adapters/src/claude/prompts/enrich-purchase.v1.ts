@@ -1,6 +1,9 @@
 /**
  * Prompt template `enrich-purchase@1`: Description, Category and Period for one row whose facts are already decided
  * by code (CLAUDE.md rule 4). Change a template by adding a new version file, so eval results stay comparable.
+ *
+ * Superseded by `enrich-purchase@2` (issue #68: the merchant and the Venmo note weren't escaped); no longer used,
+ * kept for comparison.
  */
 import type { SuggestionContext } from '@budget-helper/app-services';
 import { formatCents, type PurchaseEnrichmentRequest } from '@budget-helper/domain';
