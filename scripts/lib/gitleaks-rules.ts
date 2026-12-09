@@ -4,6 +4,7 @@
  */
 import { PRIVATE_KEYS, SECRET_KEYS } from '@budget-helper/adapters';
 import { parseMfaOwesHeaders } from '@budget-helper/contracts';
+import { cardLast4s, splitList } from './private-values.js';
 
 export type TermKind =
   /** whole-word match (Unicode-aware), whitespace-flexible: person names */
@@ -65,12 +66,6 @@ export function domainTerms(value: string | undefined): string[] {
 /** Two-label endings under which the last two labels are not a registered domain (never made a term). */
 const KNOWN_TWO_PART_ENDINGS = new Set(['co.uk', 'org.uk', 'me.uk', 'com.au', 'net.au', 'co.nz', 'co.jp', 'com.br']);
 
-const splitList = (value: string | undefined) =>
-  (value ?? '')
-    .split(',')
-    .map((t) => t.trim())
-    .filter((t) => t.length > 0);
-
 /** A full name plus each individual name in it. */
 const withNameParts = (names: readonly string[]) => [...names, ...names.flatMap((n) => n.split(/\s+/))];
 
@@ -104,21 +99,7 @@ const tomlString = (s: string) => JSON.stringify(s);
 
 /** Collect private terms from parsed env files. Unknown or blank keys are skipped. */
 export function termGroupsFromEnv(env: Readonly<Record<string, string | undefined>>): TermGroup[] {
-  const cardDigits: string[] = [];
-  if (env.CARD_ROUTES?.trim()) {
-    let routes: unknown;
-    try {
-      routes = JSON.parse(env.CARD_ROUTES);
-    } catch {
-      throw new Error('CARD_ROUTES is not valid JSON (run `pnpm config:check`).');
-    }
-    if (routes && typeof routes === 'object') {
-      for (const key of Object.keys(routes)) {
-        const m = /:(\d{4})$/.exec(key);
-        if (m?.[1]) cardDigits.push(m[1]);
-      }
-    }
-  }
+  const cardDigits = cardLast4s(env);
 
   // MFA_MONEY_OWES_HEADERS (ADR-0032): each header as typed, plus each person it names (whole words).
   const owesHeaders: string[] = [];
