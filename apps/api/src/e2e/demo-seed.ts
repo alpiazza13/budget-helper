@@ -317,7 +317,7 @@ export async function seedDemo(clock: Clock): Promise<World> {
     text: [
       '# Parsing rules',
       '',
-      '- Groceries: Description is "groceries" and Period is the store.',
+      '- Groceries: Description is the store.',
       '- Restaurants and takeout are Dining; coffee is Dining too.',
       '- Venmo payments: use the note for the Description.',
       '- Anything bought for the apartment is Home.',
