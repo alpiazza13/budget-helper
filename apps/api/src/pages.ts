@@ -1,8 +1,6 @@
 /** Minimal HTML pages for browser navigations (the sign-in callback). Every inserted value is escaped. */
 import { PUBLIC_APP_NAME } from '@budget-helper/contracts';
 
-// Shown to people who aren't signed in: always the public name, never APP_NAME (issue #46).
-
 const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
 export function escapeHtml(text: string): string {
@@ -12,7 +10,10 @@ export function escapeHtml(text: string): string {
 /** No scripts, no remote resources, can't be framed. */
 export const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'";
 
-/** `bodyHtml` is trusted markup built by the caller with `escapeHtml` around any value. */
+/**
+ * `bodyHtml` is trusted markup built by the caller with `escapeHtml` around any value. These pages are shown to people
+ * who aren't signed in, so the title always has the public name, never APP_NAME (issue #46).
+ */
 export function page(title: string, bodyHtml: string): string {
   return `<!doctype html>
 <html lang="en">
