@@ -19,7 +19,7 @@ export const MeSchema = z
       .optional()
       .meta({
         description:
-          'The private site name (`APP_NAME`), only for a user with the `name` permission and only when it is set; ' +
+          'The private site name (`APP_NAME`), only for a user with the `site_name` permission and only when it is set; ' +
           'otherwise absent, and the app shows "Budget Helper". Never logged.',
         example: 'Private Site Name',
       }),

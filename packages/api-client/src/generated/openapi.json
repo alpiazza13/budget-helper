@@ -44,7 +44,7 @@
                 "read",
                 "write",
                 "admin",
-                "name"
+                "site_name"
               ]
             }
           },
@@ -52,7 +52,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 40,
-            "description": "The private site name (`APP_NAME`), only for a user with the `name` permission and only when it is set; otherwise absent, and the app shows \"Budget Helper\". Never logged.",
+            "description": "The private site name (`APP_NAME`), only for a user with the `site_name` permission and only when it is set; otherwise absent, and the app shows \"Budget Helper\". Never logged.",
             "example": "Private Site Name"
           }
         },
@@ -5033,7 +5033,7 @@
           "system"
         ],
         "summary": "The signed-in user",
-        "description": "Permission: `read`. `appName` only with `name` too.",
+        "description": "Permission: `read`. `appName` only with `site_name` too.",
         "security": [
           {
             "session": []

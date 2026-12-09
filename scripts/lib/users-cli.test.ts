@@ -23,13 +23,14 @@ const now = () => new Date('2026-11-22T10:00:00.000Z');
 describe('parsePermissions', () => {
   it('normalizes order, case, spaces and repeats', () => {
     expect(parsePermissions('admin, READ,write,read')).toEqual(['read', 'write', 'admin']);
-    expect(parsePermissions('name,read,write')).toEqual(['read', 'write', 'name']);
+    expect(parsePermissions('site_name,read,write')).toEqual(['read', 'write', 'site_name']);
   });
 
   it('rejects missing or unknown permissions', () => {
     expect(parsePermissions(undefined)).toMatch(/required/);
     expect(parsePermissions('read,owner')).toMatch(/unknown permission/);
     expect(parsePermissions('read,')).toMatch(/unknown permission/);
+    expect(parsePermissions('read,name')).toMatch(/unknown permission/);
   });
 });
 
@@ -70,11 +71,11 @@ describe('users CLI', () => {
     await runUsersCommand('add', { positionals: ['you@example.com'], perms: 'read,write' }, { users, now });
     const r = await runUsersCommand(
       'add',
-      { positionals: ['you@example.com'], perms: 'read,write,name' },
+      { positionals: ['you@example.com'], perms: 'read,write,site_name' },
       { users, now },
     );
-    expect(r.lines).toEqual(['Updated you@example.com: read,write → read,write,name']);
-    expect(users.map.get('you@example.com')?.permissions).toEqual(['read', 'write', 'name']);
+    expect(r.lines).toEqual(['Updated you@example.com: read,write → read,write,site_name']);
+    expect(users.map.get('you@example.com')?.permissions).toEqual(['read', 'write', 'site_name']);
   });
 
   it.each([
@@ -84,8 +85,8 @@ describe('users CLI', () => {
     [['a@example.com'], undefined],
     [['a@example.com'], 'write'],
     [['a@example.com'], 'admin'],
-    [['a@example.com'], 'name'],
-    [['a@example.com'], 'write,name'],
+    [['a@example.com'], 'site_name'],
+    [['a@example.com'], 'write,site_name'],
   ])('refuses add %j --perms %s', async (positionals, perms) => {
     const users = memoryUsers();
     const r = await runUsersCommand('add', { positionals, perms }, { users, now });

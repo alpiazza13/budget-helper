@@ -50,7 +50,7 @@ Stages 0–8 run **entirely locally**. AWS starts in Stage 9.
 - Lease-based lock helper (`acquire(name, ttl)`, `release`).
 - Blob store: filesystem (`.data/blobs`) and S3 implementations behind `BlobPort`.
 - Migration runner: `scripts/migrate.ts` runs `scripts/migrations/NNNN-*.ts` not yet recorded in `Meta`.
-- CLI: `pnpm users:add <email> --perms read,write[,admin]`, `users:list`, `users:remove`. (Issue #46 later added `name`, for the private site name.)
+- CLI: `pnpm users:add <email> --perms read,write[,admin]`, `users:list`, `users:remove`. (Issue #46 later added `site_name`, for the private site name.)
 - Integration tests against DynamoDB Local.
 
 *Done; notes for later stages:* `db:reset --yes` and `meta:unlock <name>` were added (LOCAL_DEV and RUNBOOK already referred to them). Strict `schemaVersion` reads plus migrations ([ADR-0015](adr/0015-schema-versions-and-migrations.md)). DynamoDB integration tests are skipped locally when DynamoDB Local is down and required in CI. Data CLIs need only the AWS/data config keys (`loadDataConfig`). For Stage 5a: `findByDedupeKey` reads an eventually consistent GSI, so sync must also track dedupe keys it created in the current run. For Stage 9a: the S3 blob store has only been tested with a stubbed client; verify it against the bucket (see 9a). For Stages 5–6: `SourceEmail` and `Suggestion` updates carry `expectedVersion`; on `VersionConflictError`, re-read and retry (sync) or return `version_conflict` (API); `NotFoundError` maps to `not_found`.

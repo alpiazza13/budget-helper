@@ -12,7 +12,7 @@ export interface CliResult {
 
 const USAGE = [
   'Usage:',
-  '  pnpm users:add <email> --perms read,write[,admin][,name]   (name: sees the private site name)',
+  '  pnpm users:add <email> --perms read,write[,admin][,site_name]   (site_name: sees the private site name)',
   '  pnpm users:list',
   '  pnpm users:remove <email>',
   'All accept --env <file> (default .env).',
@@ -56,8 +56,8 @@ export async function runUsersCommand(
       if (perms.includes('write') && !perms.includes('read')) {
         return fail('write without read makes no sense; use --perms read,write.');
       }
-      if (perms.includes('name') && !perms.includes('read')) {
-        return fail('name without read makes no sense; use --perms read,write,name.');
+      if (perms.includes('site_name') && !perms.includes('read')) {
+        return fail('site_name without read makes no sense; use --perms read,write,site_name.');
       }
       const existing = await deps.users.get(email);
       const user: User = existing

@@ -117,7 +117,7 @@ const fields = {
     .optional(),
   /**
    * The private site name (issue #46): shown in the header and the browser tab, only to signed-in users with the
-   * `name` permission (by `GET /me`). Optional: unset means everyone sees `PUBLIC_APP_NAME`. Never logged, never built
+   * `site_name` permission (by `GET /me`). Optional: unset means everyone sees `PUBLIC_APP_NAME`. Never logged, never built
    * into the web app (its files are public on AWS).
    */
   APP_NAME: z

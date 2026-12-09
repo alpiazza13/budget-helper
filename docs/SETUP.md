@@ -89,7 +89,7 @@ Lines starting with `#` are ignored. CI **fails** on pushes and same-repo PRs if
 
 ## 6. Users and rules
 ```bash
-pnpm users:add you@example.com --perms read,write,admin,name   # name: sees the private site name (APP_NAME)
+pnpm users:add you@example.com --perms read,write,admin,site_name   # site_name: sees the private site name (APP_NAME)
 pnpm rules:set ./my-rules.md     # my-rules.md is gitignored; rules live in the DB
 pnpm rules:show                  # the active version (--text prints it)
 ```

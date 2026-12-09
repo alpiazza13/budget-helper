@@ -240,7 +240,7 @@ Base path `/api`. Every endpoint except `auth/*` and `health` requires a session
 | `GET /auth/google/start` | — | redirect to Google (state + PKCE, stored in a short-lived signed cookie) |
 | `GET /auth/google/callback` | — | exchange code, verify ID token, allowlist check, set session cookie |
 | `POST /auth/logout` | — | clear cookie |
-| `GET /me` | read | current user + permissions, and `appName` (the private site name, `APP_NAME`) only when it is set and the user has `name` (issue #46, DESIGN §13) |
+| `GET /me` | read | current user + permissions, and `appName` (the private site name, `APP_NAME`) only when it is set and the user has `site_name` (issue #46, DESIGN §13) |
 | `GET /suggestions?status=&askPartner=&cursor=&limit=` | read | list (default `pending`), newest `createdAt` first (`byStatus` index); `askPartner=true` only flagged ones (§4) |
 | `GET /suggestions/{id}` | read | suggestion + source email summaries (no body) + `missingMessageIds` + interactions |
 | `GET /suggestions/{id}/candidates` | read | per adjust: the top 5 reimbursement candidate rows (computed live, DESIGN §8) |

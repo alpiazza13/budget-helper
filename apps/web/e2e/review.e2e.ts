@@ -22,7 +22,7 @@ test('sign-in: no session shows the sign-in page; test-login opens the inbox', a
   await expect(page.getByRole('region', { name: 'Pending suggestions' }).getByRole('listitem')).toHaveCount(4);
 });
 
-test('site name: public before sign-in and for a user without `name`, private for the owner (issue #46)', async ({
+test('site name: public before sign-in and for a user without `site_name`, private for the owner (issue #46)', async ({
   page,
 }) => {
   await page.goto('/');

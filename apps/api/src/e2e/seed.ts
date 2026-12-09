@@ -175,8 +175,8 @@ export async function seedWorld(clock: Clock): Promise<World> {
   const stores = makeStores(clock);
   const users = new MemoryUsers();
   const newId = testing.testIds('01JE2E');
-  // `name`: the owner sees the e2e API's APP_NAME; the reader doesn't (issue #46).
-  users.add(OWNER, ['read', 'write', 'admin', 'name']);
+  // `site_name`: the owner sees the e2e API's APP_NAME; the reader doesn't (issue #46).
+  users.add(OWNER, ['read', 'write', 'admin', 'site_name']);
   users.add(READER, ['read']);
 
   SHEET_ROWS.forEach((r, i) => {

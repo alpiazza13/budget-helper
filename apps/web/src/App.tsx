@@ -27,7 +27,7 @@ import { SyncChip } from './features/sync/SyncChip';
 /** Signed-in check first: no session → the sign-in page; otherwise the app (ARCHITECTURE §7). */
 export function App() {
   const me = useMe();
-  // The private site name only for a signed-in user with `name`; the public one otherwise, and after sign-out.
+  // The private site name only for a signed-in user with `site_name`; the public one otherwise, and after sign-out.
   const siteName = me.data?.appName ?? PUBLIC_APP_NAME;
   useEffect(() => {
     document.title = siteName;

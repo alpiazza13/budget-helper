@@ -13,7 +13,7 @@ const healthRoute = createRoute({
 });
 
 /**
- * `appName` is the private site name: only for a user with `name`, only when `APP_NAME` is set (issue #46). It is
+ * `appName` is the private site name: only for a user with `site_name`, only when `APP_NAME` is set (issue #46). It is
  * never built into the web app, whose files anyone can download on AWS.
  */
 export function registerSystemRoutes(
@@ -28,7 +28,7 @@ export function registerSystemRoutes(
     path: '/api/me',
     tags: ['system'],
     summary: 'The signed-in user',
-    description: 'Permission: `read`. `appName` only with `name` too.',
+    description: 'Permission: `read`. `appName` only with `site_name` too.',
     security: SESSION_SECURITY,
     middleware: [requirePerm('read')] as const,
     responses: {
@@ -40,7 +40,7 @@ export function registerSystemRoutes(
 
   app.openapi(meRoute, (c) => {
     const user = c.get('user');
-    const showName = appName !== undefined && user.permissions.includes('name');
+    const showName = appName !== undefined && user.permissions.includes('site_name');
     return c.json({ email: user.email, permissions: user.permissions, ...(showName ? { appName } : {}) }, 200);
   });
 }

@@ -34,7 +34,7 @@ describe('site name', () => {
   it('is the private name for a user given one, and the public name again after Sign out', async () => {
     server.use(
       http.get('*/api/me', () =>
-        HttpResponse.json({ ...ME, permissions: ['read', 'write', 'name'], appName: PRIVATE }),
+        HttpResponse.json({ ...ME, permissions: ['read', 'write', 'site_name'], appName: PRIVATE }),
       ),
       http.post('*/api/auth/logout', () => {
         server.use(http.get('*/api/me', unauthorized));

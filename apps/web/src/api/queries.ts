@@ -50,7 +50,7 @@ import { api, isApiError, unwrap } from './client';
 import { describeAddError, describeEmailError, describeError } from './messages';
 import { toWire } from './wire';
 
-/** `appName`: the private site name, only for a user with `name` (issue #46); never a constant in the bundle. */
+/** `appName`: the private site name, only for a user with `site_name` (issue #46); never a constant in the bundle. */
 export const Me = z.strictObject({
   email: UserEmail,
   permissions: z.array(Permission),
