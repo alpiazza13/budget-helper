@@ -240,7 +240,7 @@ Base path `/api`. Every endpoint except `auth/*` and `health` requires a session
 | `GET /auth/google/start` | — | redirect to Google (state + PKCE, stored in a short-lived signed cookie) |
 | `GET /auth/google/callback` | — | exchange code, verify ID token, allowlist check, set session cookie |
 | `POST /auth/logout` | — | clear cookie |
-| `GET /me` | read | current user + permissions |
+| `GET /me` | read | current user + permissions, and `appName` (the private site name, `APP_NAME`) only when it is set and the user has `site_name` (issue #46, DESIGN §13) |
 | `GET /suggestions?status=&askPartner=&cursor=&limit=` | read | list (default `pending`), newest `createdAt` first (`byStatus` index); `askPartner=true` only flagged ones (§4) |
 | `GET /suggestions/{id}` | read | suggestion + source email summaries (no body) + `missingMessageIds` + interactions |
 | `GET /suggestions/{id}/candidates` | read | per adjust: the top 5 reimbursement candidate rows (computed live, DESIGN §8) |
@@ -382,6 +382,7 @@ On the 404 fallback, `messages.list` excludes Trash and the search excludes `lab
   - **Sync** (7a): status chip ("Synced 12 min ago · 3 pending", amber when the last run failed, the last success is over 2 h old, or `lastAiIssue` is set: then "· AI unavailable", "· AI errors" or "· AI limit reached", with the sentence on hover; item 7 before Stage 8) + "Sync now" (a `429` says how long to wait, from `Retry-After`); lists are re-read when a run finishes. `AiIssueBanner` (`features/sync/`) above the Inbox and Needs attention lists only for a problem the owner must fix (`http_400/401/403/404`: key, credit or spend limit, model ID), saying what to check and when it was last seen (owner decision D3).
   - **Rules** (7b, `features/rules/`, `/rules`): the active text and every version (`GET /rules/versions`; a version opens read-only). Everyone sees them; only `admin` edits and saves (owner decision D4), with the UTF-8 size shown against `MAX_RULES_BYTES`. `PUT /rules` carries no "based on" version, so Save first re-reads the active version and, if someone saved a newer one meanwhile, asks before replacing it ("Save mine anyway"). Unsaved text is guarded like the editor's (in-app dialog, browser prompt, Sign out asks).
 - **Permissions**: a user without `write` sees everything with the fields disabled and no action buttons; the API checks again on every request.
+- **Site name** (issue #46): the header and the browser tab title (`document.title`, set in `App`) show `GET /me`'s `appName`, or "Budget Helper" (`PUBLIC_APP_NAME`) when it is absent, before sign-in and after sign-out. `index.html` and the sign-in page always say "Budget Helper": the private name is never in the bundle.
 
 ## 8. Configuration
 

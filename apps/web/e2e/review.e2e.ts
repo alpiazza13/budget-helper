@@ -2,7 +2,7 @@
 // reject, reimbursement, Ask partner.
 // The seed's sheet has rows 2–4 in Spending; a new row lands in row 5.
 import { expect, test, type Page } from '@playwright/test';
-import { reset, sheet, signIn, spendingRow } from './helpers.js';
+import { READER, reset, sheet, signIn, spendingRow } from './helpers.js';
 
 test.beforeEach(async ({ request }) => {
   await reset(request);
@@ -20,6 +20,27 @@ test('sign-in: no session shows the sign-in page; test-login opens the inbox', a
   await signIn(page);
   await expect(card(page, 'Corner Grocer')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Pending suggestions' }).getByRole('listitem')).toHaveCount(4);
+});
+
+test('site name: public before sign-in and for a user without `site_name`, private for the owner (issue #46)', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await expect(page.getByRole('link', { name: 'Sign in with Google' })).toBeVisible();
+  await expect(page).toHaveTitle('Budget Helper');
+  expect(await page.content()).not.toContain('Private Site Name');
+
+  await signIn(page);
+  await expect(page.getByRole('banner').getByRole('heading', { name: 'Private Site Name' })).toBeVisible();
+  await expect(page).toHaveTitle('Private Site Name');
+
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByRole('link', { name: 'Sign in with Google' })).toBeVisible();
+  await expect(page).toHaveTitle('Budget Helper');
+
+  await signIn(page, READER);
+  await expect(page.getByRole('banner').getByRole('heading', { name: 'Budget Helper' })).toBeVisible();
+  await expect(page).toHaveTitle('Budget Helper');
 });
 
 test('approve writes the row to the sheet and moves the suggestion to History', async ({ page, request }) => {

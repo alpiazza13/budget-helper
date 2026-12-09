@@ -3,13 +3,27 @@
  * Components are named with zod's own `.meta({ id })`: zod 4 schemas created before `@hono/zod-openapi` loads (all
  * of contracts) have no `.openapi()` method.
  */
-import { ApiError, Permission, UserEmail } from '@budget-helper/contracts';
+import { ApiError, MAX_APP_NAME, Permission, UserEmail } from '@budget-helper/contracts';
 import { z } from '@hono/zod-openapi';
 
 export const ApiErrorSchema = ApiError.meta({ id: 'ApiError' });
 
 export const MeSchema = z
-  .object({ email: UserEmail.meta({ example: 'you@example.com' }), permissions: z.array(Permission) })
+  .object({
+    email: UserEmail.meta({ example: 'you@example.com' }),
+    permissions: z.array(Permission),
+    appName: z
+      .string()
+      .min(1)
+      .max(MAX_APP_NAME)
+      .optional()
+      .meta({
+        description:
+          'The private site name (`APP_NAME`), only for a user with the `site_name` permission and only when it is set; ' +
+          'otherwise absent, and the app shows "Budget Helper". Never logged.',
+        example: 'Private Site Name',
+      }),
+  })
   .meta({ id: 'Me' });
 
 export const HealthSchema = z.object({ status: z.literal('ok') }).meta({ id: 'Health' });

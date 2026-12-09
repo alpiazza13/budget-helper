@@ -40,7 +40,7 @@ export function createApp(deps: AppDeps): App {
     description: 'Session cookie set by the sign-in callback (12 h).',
   });
 
-  registerSystemRoutes(app, requirePerm);
+  registerSystemRoutes(app, requirePerm, deps.config.APP_NAME);
   registerAuthRoutes(app, deps, tokens);
   registerReviewRoutes(app, deps, requirePerm);
   if (NODE_ENV === 'test') registerTestLogin(app, deps, tokens);

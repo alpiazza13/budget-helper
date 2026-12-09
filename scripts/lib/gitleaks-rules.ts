@@ -33,6 +33,7 @@ export const PLACEHOLDERS = new Set(
     'budget-inbox@example.com',
     'ask partner',
     'partner spending',
+    'budget helper',
   ].map((t) => t.toLowerCase()),
 );
 
@@ -163,6 +164,13 @@ export function termGroupsFromEnv(env: Readonly<Record<string, string | undefine
       description: 'PARTNER_TAB_LABEL (use the default "Partner spending" or the tab key partner_spending)',
       kind: 'literal',
       terms: [env.PARTNER_TAB_LABEL ?? ''],
+    },
+    {
+      // The private site name (issue #46), as a whole; the public name "Budget Helper" is a placeholder.
+      id: 'private-app-name',
+      description: 'APP_NAME (use "Budget Helper" or the placeholder "Private Site Name")',
+      kind: 'literal',
+      terms: [env.APP_NAME ?? ''],
     },
     {
       // The MFA tab's owes headers name the people who share it; names shorter than 3 letters are dropped like any

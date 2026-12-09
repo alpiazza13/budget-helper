@@ -13,8 +13,17 @@ import { CalcioRow, SpendingRow, SpendingTabKey, TabKey } from './rows.js';
 export const UserEmail = z.email().transform((s) => s.toLowerCase());
 export type UserEmail = z.infer<typeof UserEmail>;
 
-export const Permission = z.enum(['read', 'write', 'admin']);
+/**
+ * `site_name` grants no API action: it only lets the user see the private site name (`APP_NAME`, issue #46) after
+ * signing in, so a user added later sees `PUBLIC_APP_NAME` unless the owner grants it.
+ */
+export const Permission = z.enum(['read', 'write', 'admin', 'site_name']);
 export type Permission = z.infer<typeof Permission>;
+
+/** The site's name before sign-in, on the sign-in pages, and for users without `site_name` (issue #46). */
+export const PUBLIC_APP_NAME = 'Budget Helper';
+/** Longest `APP_NAME` (the header and the browser tab title). */
+export const MAX_APP_NAME = 40;
 
 /** An allowlisted user (DESIGN §13). */
 export const User = z.strictObject({

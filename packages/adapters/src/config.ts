@@ -6,6 +6,7 @@
  * only, NEVER values: several keys are private (ADR-0009) or secret.
  */
 import {
+  MAX_APP_NAME,
   MAX_PARTNER_REVIEW_LABEL,
   MAX_PARTNER_TAB_LABEL,
   MfaOwesHeaders,
@@ -112,6 +113,18 @@ const fields = {
     .trim()
     .min(1)
     .max(MAX_PARTNER_TAB_LABEL, `must be at most ${MAX_PARTNER_TAB_LABEL} characters`)
+    .refine((s) => !/[\r\n]/.test(s), 'must be one line')
+    .optional(),
+  /**
+   * The private site name (issue #46): shown in the header and the browser tab, only to signed-in users with the
+   * `site_name` permission (by `GET /me`). Optional: unset means everyone sees `PUBLIC_APP_NAME`. Never logged, never built
+   * into the web app (its files are public on AWS).
+   */
+  APP_NAME: z
+    .string()
+    .trim()
+    .min(1)
+    .max(MAX_APP_NAME, `must be at most ${MAX_APP_NAME} characters`)
     .refine((s) => !/[\r\n]/.test(s), 'must be one line')
     .optional(),
 
@@ -269,6 +282,7 @@ export const PRIVATE_KEYS = [
   'PARTNER_NAMES',
   'PARTNER_REVIEW_LABEL',
   'PARTNER_TAB_LABEL',
+  'APP_NAME',
   'MFA_MONEY_OWES_HEADERS',
   'GMAIL_ACCOUNT',
   'BUDGET_SPREADSHEET_ID',
@@ -622,6 +636,7 @@ export const API_CONFIG_KEYS = [
   'SYNC_FUNCTION_NAME',
   'PARTNER_REVIEW_LABEL',
   'PARTNER_TAB_LABEL',
+  'APP_NAME',
 ] as const satisfies readonly ConfigKey[];
 export const ApiConfigSchema = subsetSchema(API_CONFIG_KEYS);
 export type ApiConfig = z.infer<typeof ApiConfigSchema>;

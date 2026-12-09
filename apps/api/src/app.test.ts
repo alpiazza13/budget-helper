@@ -43,13 +43,16 @@ describe('authorization matrix', () => {
     'writer@example.com': ['read', 'write'],
     'admin@example.com': ['read', 'write', 'admin'],
     'writeonly@example.com': ['write'],
+    'nameonly@example.com': ['site_name'],
   };
-  const expected: Record<string, Record<Permission, number>> = {
+  const expected: Record<string, Record<'read' | 'write' | 'admin', number>> = {
     'reader@example.com': { read: 200, write: 403, admin: 403 },
     'writer@example.com': { read: 200, write: 200, admin: 403 },
     'admin@example.com': { read: 200, write: 200, admin: 200 },
     // Permissions don't imply each other.
     'writeonly@example.com': { read: 403, write: 200, admin: 403 },
+    // `site_name` only shows the private site name (issue #46): it opens no route.
+    'nameonly@example.com': { read: 403, write: 403, admin: 403 },
   };
 
   for (const [email, perms] of Object.entries(users)) {
@@ -76,6 +79,34 @@ describe('authorization matrix', () => {
     expect(await ok.json()).toEqual({ email: 'reader@example.com', permissions: ['read'] });
     const denied = await t.app.request('/api/me', withCookie(await sessionFor(t, 'writeonly@example.com')));
     expect(denied.status).toBe(403);
+  });
+
+  it('/api/me gives the private site name only to a user with `site_name`, and only when it is set (issue #46)', async () => {
+    const t = makeTestApp({ APP_NAME: 'Private Site Name' });
+    t.users.add('owner@example.com', ['read', 'write', 'site_name']);
+    t.users.add('newuser@example.com', ['read', 'write', 'admin']);
+    const named = await t.app.request('/api/me', withCookie(await sessionFor(t, 'owner@example.com')));
+    expect(await named.json()).toEqual({
+      email: 'owner@example.com',
+      permissions: ['read', 'write', 'site_name'],
+      appName: 'Private Site Name',
+    });
+    // Admin alone isn't enough: a user added later sees only the public name.
+    const other = await t.app.request('/api/me', withCookie(await sessionFor(t, 'newuser@example.com')));
+    expect(await other.json()).not.toHaveProperty('appName');
+
+    const unset = makeTestApp();
+    unset.users.add('owner@example.com', ['read', 'site_name']);
+    const res = await unset.app.request('/api/me', withCookie(await sessionFor(unset, 'owner@example.com')));
+    expect(await res.json()).toEqual({ email: 'owner@example.com', permissions: ['read', 'site_name'] });
+  });
+
+  it('/api/me with only `site_name` (no read) is refused', async () => {
+    const t = makeTestApp({ APP_NAME: 'Private Site Name' });
+    t.users.add('nameonly@example.com', ['site_name']);
+    const res = await t.app.request('/api/me', withCookie(await sessionFor(t, 'nameonly@example.com')));
+    expect(res.status).toBe(403);
+    expect(await res.text()).not.toContain('Private Site Name');
   });
 
   it.each([

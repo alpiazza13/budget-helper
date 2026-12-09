@@ -12,7 +12,7 @@ export interface CliResult {
 
 const USAGE = [
   'Usage:',
-  '  pnpm users:add <email> --perms read,write[,admin]',
+  '  pnpm users:add <email> --perms read,write[,admin][,site_name]   (site_name: sees the private site name)',
   '  pnpm users:list',
   '  pnpm users:remove <email>',
   'All accept --env <file> (default .env).',
@@ -56,6 +56,9 @@ export async function runUsersCommand(
       if (perms.includes('write') && !perms.includes('read')) {
         return fail('write without read makes no sense; use --perms read,write.');
       }
+      if (perms.includes('site_name') && !perms.includes('read')) {
+        return fail('site_name without read makes no sense; use --perms read,write,site_name.');
+      }
       const existing = await deps.users.get(email);
       const user: User = existing
         ? { ...existing, permissions: perms }
@@ -75,11 +78,13 @@ export async function runUsersCommand(
       const users = await deps.users.list();
       if (users.length === 0) return { code: 0, lines: ['No users. Add one with `pnpm users:add`.'] };
       const width = Math.max(...users.map((u) => u.email.length));
+      // Wide enough for every permission at once, so the last-login column lines up.
+      const permsWidth = Permission.options.join(',').length;
       return {
         code: 0,
         lines: users.map(
           (u) =>
-            `${u.email.padEnd(width)}  ${u.permissions.join(',').padEnd(16)}  last login ${u.lastLoginAt ?? 'never'}`,
+            `${u.email.padEnd(width)}  ${u.permissions.join(',').padEnd(permsWidth)}  last login ${u.lastLoginAt ?? 'never'}`,
         ),
       };
     }
