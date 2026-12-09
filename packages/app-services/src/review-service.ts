@@ -39,7 +39,6 @@ import type { MailPort, SheetPort } from './ports/google.js';
 import type { Logger } from './ports/logger.js';
 import {
   AlreadyExistsError,
-  NotFoundError,
   VersionConflictError,
   type BlobPort,
   type Clock,
@@ -55,7 +54,8 @@ import {
 } from './ports/persistence.js';
 import type { SyncTrigger } from './ports/sync-trigger.js';
 import { manualSuggestionIdFor } from './suggestion-id.js';
-import { ServiceError, notFound, versionConflict } from './service-error.js';
+import { ServiceError, invalidState, notFound, versionConflict } from './service-error.js';
+import { getSuggestion, loadSuggestion, updateSuggestion } from './suggestion-access.js';
 import { describeError } from './sync-service.js';
 import { loadTabLists } from './tab-lists.js';
 import { loadCalcioLocations } from './calcio-locations.js';
@@ -607,10 +607,8 @@ export class ReviewService {
     return this.deps.clock.now().toISOString();
   }
 
-  private async getSuggestion(id: string): Promise<Suggestion> {
-    const s = await this.deps.suggestions.get(id);
-    if (s === undefined) throw notFound('suggestion');
-    return s;
+  private getSuggestion(id: string): Promise<Suggestion> {
+    return getSuggestion(this.deps.suggestions, id);
   }
 
   private async getEmail(messageId: string): Promise<SourceEmail> {
@@ -619,20 +617,12 @@ export class ReviewService {
     return e;
   }
 
-  private async load(id: string, version: number): Promise<Suggestion> {
-    const s = await this.getSuggestion(id);
-    if (s.version !== version) throw versionConflict();
-    return s;
+  private load(id: string, version: number): Promise<Suggestion> {
+    return loadSuggestion(this.deps.suggestions, id, version);
   }
 
-  private async update(next: Suggestion, expectedVersion: number): Promise<Suggestion> {
-    try {
-      return await this.deps.suggestions.update(next, expectedVersion);
-    } catch (e) {
-      if (e instanceof VersionConflictError) throw versionConflict();
-      if (e instanceof NotFoundError) throw notFound('suggestion');
-      throw e;
-    }
+  private update(next: Suggestion, expectedVersion: number): Promise<Suggestion> {
+    return updateSuggestion(this.deps.suggestions, next, expectedVersion);
   }
 
   private async audit(
@@ -661,10 +651,6 @@ function checkManual(s: Suggestion, messageId: string): Suggestion {
     throw new Error('manual suggestion ID collision');
   }
   return s;
-}
-
-function invalidState(status: string, verb: string): ServiceError {
-  return new ServiceError('invalid_state', `A ${status} suggestion can’t be ${verb}.`, { status });
 }
 
 function validation(code: string): ServiceError {

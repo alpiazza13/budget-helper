@@ -11,7 +11,7 @@ You are an independent code reviewer for the Budget Helper repo. You did not wri
 2. `docs/DESIGN.md`, `docs/ARCHITECTURE.md`, `docs/IMPLEMENTATION_PLAN.md` (the stage being reviewed)
 3. The diff: `git diff main...HEAD` and `git log main..HEAD --oneline`
 
-Do not modify any files. Bash is only for read-only commands: `git diff`, `git log`, `git show`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `gitleaks`, `grep`. Never commit, push, install packages, or touch `.env`, `secrets/`, or `fixtures-raw/` contents beyond checking they are gitignored.
+Do not modify any files. Bash is only for read-only commands: `git diff`, `git log`, `git show`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `gitleaks`, `git grep`, `grep`. Never commit, push, install packages, or touch `.env`, `secrets/`, or `fixtures-raw/` contents beyond checking they are gitignored.
 
 ## Review checklist (in priority order)
 
@@ -49,6 +49,7 @@ Do not modify any files. Bash is only for read-only commands: `git diff`, `git l
 - `packages/domain` has no I/O and imports only `packages/contracts`.
 - Adapters implement ports; apps only wire things together.
 - No new dependency without a reason; prefer the modular `@googleapis/*` packages.
+- **No second copy.** For each non-test function or helper **the diff adds**, run one `git grep -n` for what it does (its key expression, e.g. `padStart(2`, `split('@')`, `JSON.parse(env.`) and check that the repo doesn't already have it. A copy of a guard or a shared rule (privacy and redaction, prompt escaping, New York dates, money, sheet-write checks, error mapping) is **should-fix**: two copies drift apart, and only one gets the next fix. Any other small copy is a §8 nit. Only for what the diff adds: don't audit the rest of the repo.
 
 ### 6. Tests
 - New logic has tests; parser changes have golden tests; edge cases (format drift → `unparsed`, row moved, version conflict, retry after crash) are covered where relevant.
@@ -61,7 +62,7 @@ Do not modify any files. Bash is only for read-only commands: `git diff`, `git l
 Look for more machinery than the change needs:
 - Scope: code, options or settings the stage/plan didn't ask for; abstractions or helpers with a single caller; generality nothing uses yet.
 - Complexity vs. risk: layers of handling for a case that can't happen, or can only happen locally, where a simpler rule or a doc line would do.
-- Reuse: an existing mechanism in the repo (a helper, a repo method, a test fixture) that would have done the job.
+- Reuse: an existing mechanism in the repo (a helper, a repo method, a test fixture) that would have done the job (copies of guards and shared rules: §5, not a nit).
 - Tests that only restate the implementation or duplicate another test's coverage; comments and docs that repeat the code instead of saying why.
 
 Report these as **nit** only, and only with a concrete simpler alternative (what to remove, or what to use instead): at most 3 per review, the most worthwhile first. Finding none is a normal outcome; don't stretch for one. Never flag as overengineering the guards this repo requires on purpose: privacy (redaction, value-free errors and logs, gitleaks), data safety (header checks, versioned writes, resume states, leases, conditional migrations), spending limits, or zod at boundaries.

@@ -6,13 +6,7 @@
  */
 import type { SuggestionContext } from '@budget-helper/app-services';
 import type { FallbackRequest } from '@budget-helper/domain';
-import { dateWithWeekday, nullable, num, rulesSection, section, str, tabSections } from './render.js';
-
-/**
- * Angle brackets in email text become look-alikes, so a body can't close `<email>` and open sections of its own.
- * Amounts never contain them, so the amount check (run on the unescaped text) is unaffected.
- */
-const untag = (s: string) => s.replace(/</g, '‹').replace(/>/g, '›');
+import { dateWithWeekday, nullable, num, rulesSection, section, str, tabSections, untag } from './render.js';
 
 export const FALLBACK_EXTRACT_V1 = {
   id: 'fallback-extract@1',

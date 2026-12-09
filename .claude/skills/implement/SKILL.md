@@ -85,6 +85,7 @@ Then **STOP**: report the table and anything learned, and wait for the owner's g
   3. If the session was started inside a worktree already (`claude -w`), skip both steps and branch there with `git switch -c <branch>`. That worktree has no slot or generated `.env`, so it shares the main folder's tables and ports: tell the owner.
   - If `worktree:new` fails partway, show the error, then remove what it made (`pnpm worktree:remove <branch>`) before retrying.
 - Follow CLAUDE.md conventions (zod at boundaries, integer cents, New York dates, dependency rule, tests next to code).
+- Before writing a helper, `grep` once for one that already does the job (by what it does, e.g. `padStart(2`, `split('@')`), and use it. If the logic you need exists only as a private copy elsewhere, move it somewhere shared and use it in both places; don't add a second copy.
 - Small conventional commits that each pass the checks where practical. Never commit to `main`, never force-push.
 - Update docs **in the same change** (CLAUDE.md "Every change"). If routes changed, `pnpm gen:openapi` and commit the generated types.
 - **STOP mid-way** when the plan said the owner must act, e.g. **before committing fixtures**: show the owner the scrubbed files' paths, ask them to open each one and confirm no names, digits, or addresses survived. Never commit anything from `fixtures-raw/`.

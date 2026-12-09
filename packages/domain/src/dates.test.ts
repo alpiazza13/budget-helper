@@ -5,6 +5,7 @@ import {
   daysBetween,
   formatTabDate,
   isLocalDate,
+  localDateFrom,
   localDateOf,
   parseSheetDate,
   parseTabDate,
@@ -73,6 +74,21 @@ describe('localDateOf: instants resolve to the New York calendar date', () => {
     expect(() => localDateOf(Number.NaN)).toThrow(RangeError);
     expect(() => localDateOf(1e17)).toThrow(RangeError);
     expect(() => localDateOf(-1e15)).toThrow(RangeError);
+  });
+});
+
+describe('localDateFrom', () => {
+  it('pads year, month and day', () => {
+    expect(localDateFrom(2026, 3, 5)).toBe('2026-03-05');
+    expect(localDateFrom(999, 12, 31)).toBe('0999-12-31');
+  });
+
+  it('is undefined for dates that do not exist', () => {
+    expect(localDateFrom(2026, 2, 29)).toBeUndefined();
+    expect(localDateFrom(2028, 2, 29)).toBe('2028-02-29');
+    expect(localDateFrom(2026, 4, 31)).toBeUndefined();
+    expect(localDateFrom(2026, 13, 1)).toBeUndefined();
+    expect(localDateFrom(2026, 0, 10)).toBeUndefined();
   });
 });
 

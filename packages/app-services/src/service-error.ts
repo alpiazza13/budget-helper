@@ -24,3 +24,6 @@ export class ServiceError extends Error {
 export const notFound = (what: string) => new ServiceError('not_found', `No such ${what}.`);
 export const versionConflict = () =>
   new ServiceError('version_conflict', 'It was changed by someone else: reload and try again.');
+/** The suggestion's status doesn't allow the action, e.g. `A published suggestion can’t be rejected.` */
+export const invalidState = (status: string, verb: string) =>
+  new ServiceError('invalid_state', `A ${status} suggestion can’t be ${verb}.`, { status });

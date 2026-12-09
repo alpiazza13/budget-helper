@@ -36,6 +36,15 @@ export function isLocalDate(value: unknown): value is LocalDate {
   return LocalDate.safeParse(value).success;
 }
 
+/**
+ * The LocalDate for a year, month (1–12) and day, or `undefined` when that isn't a real date (Feb 29 in a non-leap
+ * year, Apr 31, month 13). The one place parsers build a date from parts they read.
+ */
+export function localDateFrom(year: number, month: number, day: number): LocalDate | undefined {
+  const date = toLocalDate({ year, month, day });
+  return isLocalDate(date) ? date : undefined;
+}
+
 /** The calendar date in America/New_York at `instant` (a Date or epoch milliseconds). */
 export function localDateOf(instant: Date | number): LocalDate {
   const ms = typeof instant === 'number' ? instant : instant.getTime();

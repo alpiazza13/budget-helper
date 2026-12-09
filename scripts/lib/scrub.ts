@@ -3,6 +3,7 @@
  * identifying content in DECODED email text with placeholders, and checks the result for survivors.
  * Nothing here ever returns or prints a private value: `findSurvivors` reports rule names only.
  */
+import { cardLast4s, splitList } from './private-values.js';
 
 export interface ScrubTerm {
   term: string;
@@ -66,12 +67,6 @@ const WEBMAIL_DOMAINS = new Set([
   'protonmail.com',
 ]);
 
-const splitList = (value: string | undefined) =>
-  (value ?? '')
-    .split(',')
-    .map((t) => t.trim())
-    .filter((t) => t.length > 0);
-
 /** Lines `term` or `term => replacement`; `#` starts a comment line. */
 export function parseScrubTerms(text: string): ScrubTerm[] {
   return text
@@ -89,21 +84,7 @@ export function scrubConfigFromEnv(
   env: Readonly<Record<string, string | undefined>>,
   extraTermsText = '',
 ): ScrubConfig {
-  const last4s: string[] = [];
-  if (env.CARD_ROUTES?.trim()) {
-    let routes: unknown;
-    try {
-      routes = JSON.parse(env.CARD_ROUTES);
-    } catch {
-      throw new Error('CARD_ROUTES is not valid JSON (run `pnpm config:check`).');
-    }
-    if (routes && typeof routes === 'object') {
-      for (const key of Object.keys(routes).sort()) {
-        const m = /:(\d{4})$/.exec(key);
-        if (m?.[1] && !last4s.includes(m[1])) last4s.push(m[1]);
-      }
-    }
-  }
+  const last4s = cardLast4s(env);
   // A webmail domain is never kept, even if a sender there is allowlisted: it would keep every personal address there.
   const senderDomains = splitList(env.INGEST_SENDERS)
     .map((a) => a.split('@')[1]?.toLowerCase() ?? '')

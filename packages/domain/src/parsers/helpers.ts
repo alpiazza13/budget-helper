@@ -1,6 +1,6 @@
 /** Small extraction helpers shared by the parsers. Pure. */
 import type { LocalDate } from '@budget-helper/contracts';
-import { isLocalDate, localDateOf } from '../dates.js';
+import { localDateFrom, localDateOf } from '../dates.js';
 import { parseMoneyToCents } from '../money.js';
 import { monthNameDate } from './text.js';
 import type { MessageView } from './types.js';
@@ -39,23 +39,16 @@ export function labelValue(text: string, label: string): string | undefined {
   return undefined;
 }
 
-const ymd = (y: number, m: number, d: number) =>
-  `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-
 /** `11/20/2026` (M/D/YYYY, as written by the bank) → LocalDate. */
 export function slashDate(text: string): LocalDate | undefined {
   const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text.trim());
-  if (!m) return undefined;
-  const date = ymd(Number(m[3]), Number(m[1]), Number(m[2]));
-  return isLocalDate(date) ? date : undefined;
+  return m ? localDateFrom(Number(m[3]), Number(m[1]), Number(m[2])) : undefined;
 }
 
 /** `November 17, 2026` / `Nov 17, 2026` → LocalDate. */
 export function longDate(text: string): LocalDate | undefined {
   const d = monthNameDate(text);
-  if (!d) return undefined;
-  const date = ymd(d.year, d.month, d.day);
-  return isLocalDate(date) ? date : undefined;
+  return d ? localDateFrom(d.year, d.month, d.day) : undefined;
 }
 
 /**
