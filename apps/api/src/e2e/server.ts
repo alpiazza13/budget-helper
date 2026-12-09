@@ -5,7 +5,7 @@
  *
  * Two control routes exist only here, on the API's own port (Vite passes only `/api` through, so the browser can't
  * reach them): `POST /__e2e/reset` reseeds everything, `GET /__e2e/sheet` returns the fake sheet's rows.
- * Never imported by the real server or the Lambda.
+ * Never imported by the real server or the Lambda. `pnpm screenshots` starts it with `E2E_SEED=demo` (demo-seed.ts).
  */
 import { randomBytes } from 'node:crypto';
 import { serve } from '@hono/node-server';
@@ -14,6 +14,7 @@ import { TabKey } from '@budget-helper/contracts';
 import { createApp } from '../app.js';
 import type { LoginProvider } from '../auth/google-login.js';
 import { jsonLogger } from '../logger.js';
+import { seedDemo } from './demo-seed.js';
 import { seedWorld, servicesFor, type World } from './seed.js';
 
 const API_PORT = Number(process.env['E2E_API_PORT'] ?? '8788');
@@ -27,7 +28,10 @@ const noGoogle: LoginProvider = {
   signIn: () => Promise.reject(new Error('Google sign-in is not available in e2e')),
 };
 
-let world: World = await seedWorld(clock);
+/** `E2E_SEED=demo`: the fuller world the README screenshots are taken from (`demo-seed.ts`); otherwise the tests'. */
+const seed = process.env['E2E_SEED'] === 'demo' ? seedDemo : seedWorld;
+
+let world: World = await seed(clock);
 
 const app = createApp({
   config: {
@@ -55,7 +59,7 @@ const app = createApp({
 async function control(request: Request): Promise<Response | undefined> {
   const { pathname } = new URL(request.url);
   if (pathname === '/__e2e/reset' && request.method === 'POST') {
-    world = await seedWorld(clock);
+    world = await seed(clock);
     return new Response(null, { status: 204 });
   }
   if (pathname === '/__e2e/sheet' && request.method === 'GET') {

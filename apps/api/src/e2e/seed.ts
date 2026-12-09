@@ -4,7 +4,14 @@
  * digits only (CLAUDE.md rule 1).
  */
 import { PublishService, ReviewService, emailBlobKeys, testing, type Clock } from '@budget-helper/app-services';
-import type { Operation, SourceEmail, SpendingRow, Suggestion } from '@budget-helper/contracts';
+import {
+  DEFAULT_PARTNER_REVIEW_LABEL,
+  DEFAULT_PARTNER_TAB_LABEL,
+  type Operation,
+  type SourceEmail,
+  type SpendingRow,
+  type Suggestion,
+} from '@budget-helper/contracts';
 import type { Services } from '../env.js';
 import { MemoryUsers, makeStores, type Stores } from '../test-helpers.js';
 
@@ -89,13 +96,18 @@ function reimbursement(): Suggestion {
   });
 }
 
-interface EmailSeed {
+export interface EmailSeed {
   email: SourceEmail;
   html?: string;
   text?: string;
 }
 
-function emailSeed(messageId: string, over: Partial<SourceEmail>, body: { html?: string; text: string }): EmailSeed {
+/** A source email with its stored bodies (HTML optional). Shared with the screenshot seed (`demo-seed.ts`). */
+export function emailSeed(
+  messageId: string,
+  over: Partial<SourceEmail>,
+  body: { html?: string; text: string },
+): EmailSeed {
   const keys = emailBlobKeys(messageId);
   return {
     email: testing.email(messageId, {
@@ -164,11 +176,34 @@ function emails(): EmailSeed[] {
   ];
 }
 
+/** Stores each email with its bodies and the headers blob the email viewer reads. */
+export async function storeEmails(stores: Stores, seeds: EmailSeed[]): Promise<void> {
+  for (const e of seeds) {
+    const keys = emailBlobKeys(e.email.messageId);
+    if (e.html !== undefined) await stores.blobs.put(keys.html, e.html);
+    if (e.text !== undefined) await stores.blobs.put(keys.text, e.text);
+    await stores.blobs.put(
+      keys.headers,
+      JSON.stringify({
+        id: e.email.messageId,
+        threadId: e.email.threadId,
+        internalDate: e.email.internalDate,
+        from: e.email.from,
+        subject: e.email.subject,
+        labelIds: ['INBOX'],
+      }),
+    );
+    await stores.emails.create(e.email);
+  }
+}
+
 export interface World {
   stores: Stores;
   users: MemoryUsers;
   /** One ID sequence per world: services are built per request and must not restart it. */
   newId: () => string;
+  /** The app's default labels instead of the e2e ones (the screenshot seed, `demo-seed.ts`). */
+  defaultLabels?: boolean;
 }
 
 export async function seedWorld(clock: Clock): Promise<World> {
@@ -193,23 +228,7 @@ export async function seedWorld(clock: Clock): Promise<World> {
     await stores.suggestions.create(s);
   }
 
-  for (const e of emails()) {
-    const keys = emailBlobKeys(e.email.messageId);
-    if (e.html !== undefined) await stores.blobs.put(keys.html, e.html);
-    if (e.text !== undefined) await stores.blobs.put(keys.text, e.text);
-    await stores.blobs.put(
-      keys.headers,
-      JSON.stringify({
-        id: e.email.messageId,
-        threadId: e.email.threadId,
-        internalDate: e.email.internalDate,
-        from: e.email.from,
-        subject: e.email.subject,
-        labelIds: ['INBOX'],
-      }),
-    );
-    await stores.emails.create(e.email);
-  }
+  await storeEmails(stores, emails());
   // A message sync gave up on (item 3 before Stage 8): a placeholder with no content, no blobs, no thread.
   await stores.emails.create({
     messageId: 'm-x1',
@@ -250,8 +269,8 @@ export function servicesFor(world: World, clock: Clock): Services {
         cardRoutes: CARD_ROUTES,
         gmailAccount: 'inbox@example.com',
         // Not the default, so the e2e test sees the configured label reach the screen.
-        partnerReviewLabel: 'Ask Partner Name',
-        partnerTabLabel: 'Partner Name spending',
+        partnerReviewLabel: world.defaultLabels === true ? DEFAULT_PARTNER_REVIEW_LABEL : 'Ask Partner Name',
+        partnerTabLabel: world.defaultLabels === true ? DEFAULT_PARTNER_TAB_LABEL : 'Partner Name spending',
       },
     ),
   };
