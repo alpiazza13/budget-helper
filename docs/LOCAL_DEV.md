@@ -99,6 +99,7 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 | `pnpm config:check [--env <file>]`                        | report which config keys are set / missing / invalid, without printing values. Run this first for any config problem   |
 | `pnpm hooks:install`                                      | install the lefthook git hooks                                                                                          |
 | `pnpm e2e` / `pnpm e2e:install`                           | Playwright e2e against the e2e API (in-memory fakes, no `.env`; see [End-to-end tests](#end-to-end-tests)) / download its Chromium once |
+| `pnpm screenshots`                                        | retake the README screenshots into `docs/screenshots/` from the demo seed (see [Screenshots](#screenshots))              |
 | `pnpm db:create-tables`                                   | create DynamoDB Local tables from the shared definitions (existing tables keep their data and only get missing GSIs; then run `pnpm migrate`; localhost only) |
 | `pnpm db:reset --yes`                                     | drop + recreate local tables (destroys local data; localhost only)                                                     |
 | `pnpm migrate [--dry-run]`                                | run pending data migrations (`scripts/migrations/`, ADR-0015)                                                           |
@@ -146,6 +147,13 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 The specs (`apps/web/e2e/*.e2e.ts`) reset the API before each test (`POST /__e2e/reset`, on the API's port only), sign in with `POST /api/auth/test-login` (`NODE_ENV=test` only) and check the fake sheet (`GET /__e2e/sheet`). They cover sign-in, approve, edit then approve, reject, reimbursement, the email viewer (sandbox, no remote loads, inert links), Needs attention with Dismiss, and the rules editor for an admin and a reader. About 10 s; one worker.
 
 First time (and after `@playwright/test` is upgraded): `pnpm e2e:install` downloads its Chromium (~100 MB, into `~/Library/Caches/ms-playwright`). If 8788 or 5174 is already serving from an earlier run, it is reused locally (never in CI). A failure leaves a screenshot and a trace under `.data/e2e/results/` (`pnpm --filter @budget-helper/web exec playwright show-trace <trace.zip>`). CI runs it as its own job.
+
+## Screenshots
+The README's screenshots (`docs/screenshots/*.png`, issue #47) are taken by `pnpm screenshots`: the e2e setup above, with the API started on a fuller **demo seed** (`E2E_SEED=demo`, `apps/api/src/e2e/demo-seed.ts`: 8 pending suggestions of every kind, a few weeks of sheet rows, the app's default labels, user `you@example.com` without `site_name`, so the public name shows). The script (`apps/web/e2e/screenshots.shots.ts`) signs in, edits, splits and approves a few suggestions on the way, and overwrites the PNGs (1440×900 at 2×, notices hidden). The e2e tests keep their own seed; `pnpm e2e` and CI never run the script.
+- **Retake them** after a visible UI change: `pnpm screenshots` (about 5 s), then look at every image before committing. Images escape the secret scan, so check by eye that only placeholder names and `example.com` addresses appear; the seed uses only the scrubber's placeholders (First Last, Partner Name, Friend One…).
+- Dates are relative to the run ("today"), so a retake changes every image even without a UI change; commit them only when the UI changed.
+- It never reuses a running server (one left by `pnpm e2e` has the tests' seed): stop it first if the ports are taken.
+- To add a shot: a step and a `shot(page, '<nn-name>')` in the script, demo data in `demo-seed.ts` if needed, and a line in the README.
 
 ## Git hooks and secret scanning
 - **pre-commit**: gitleaks scans the staged changes, then `pnpm typecheck` runs (incremental, about a second; it checks the whole working tree, so unstaged type errors also block the commit), then lint-staged runs Prettier on staged files. Lint and tests stay in CI and the `pnpm typecheck && pnpm lint && pnpm test` gate.
