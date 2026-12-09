@@ -91,6 +91,9 @@ export function parseAddressList(header: string | undefined): string[] {
   return [...found];
 }
 
+/** The lowercased domain of an address (`x@Mail.Example.com` → `mail.example.com`); the whole text if it has no `@`. */
+export const domainOf = (address: string): string => address.trim().toLowerCase().split('@').pop() ?? '';
+
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 /**

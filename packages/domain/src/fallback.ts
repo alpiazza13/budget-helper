@@ -11,6 +11,7 @@
 import type { DraftRow, FallbackExtraction, LocalDate, Operation, Warning } from '@budget-helper/contracts';
 import { addDays, compareLocalDates, localDateOf } from './dates.js';
 import { parseMoneyToCents } from './money.js';
+import { domainOf } from './parsers/text.js';
 import type { MessageView } from './parsers/types.js';
 import { redactDomain, redactForAi, type RedactionNames } from './redact.js';
 import type { Draft } from './suggestion-builder.js';
@@ -47,8 +48,6 @@ export interface FallbackContext {
   selfEmails: readonly string[];
   names: RedactionNames;
 }
-
-const domainOf = (address: string) => address.trim().toLowerCase().split('@').pop() ?? '';
 
 /** What to ask the AI about an unparsed message (call `isAccountSecurityMail` first: those never go). */
 export function fallbackRequest(
