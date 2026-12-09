@@ -12,7 +12,15 @@ const healthRoute = createRoute({
   responses: { 200: { description: 'Up', content: { 'application/json': { schema: HealthSchema } } } },
 });
 
-export function registerSystemRoutes(app: OpenAPIHono<AppEnv>, requirePerm: RequirePerm): void {
+/**
+ * `appName` is the private site name: only for a user with `name`, only when `APP_NAME` is set (issue #46). It is
+ * never built into the web app, whose files anyone can download on AWS.
+ */
+export function registerSystemRoutes(
+  app: OpenAPIHono<AppEnv>,
+  requirePerm: RequirePerm,
+  appName: string | undefined,
+): void {
   app.openapi(healthRoute, (c) => c.json({ status: 'ok' as const }, 200));
 
   const meRoute = createRoute({
@@ -20,7 +28,7 @@ export function registerSystemRoutes(app: OpenAPIHono<AppEnv>, requirePerm: Requ
     path: '/api/me',
     tags: ['system'],
     summary: 'The signed-in user',
-    description: 'Permission: `read`.',
+    description: 'Permission: `read`. `appName` only with `name` too.',
     security: SESSION_SECURITY,
     middleware: [requirePerm('read')] as const,
     responses: {
@@ -32,6 +40,7 @@ export function registerSystemRoutes(app: OpenAPIHono<AppEnv>, requirePerm: Requ
 
   app.openapi(meRoute, (c) => {
     const user = c.get('user');
-    return c.json({ email: user.email, permissions: user.permissions }, 200);
+    const showName = appName !== undefined && user.permissions.includes('name');
+    return c.json({ email: user.email, permissions: user.permissions, ...(showName ? { appName } : {}) }, 200);
   });
 }

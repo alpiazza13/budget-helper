@@ -644,7 +644,7 @@ export interface paths {
         };
         /**
          * The signed-in user
-         * @description Permission: `read`.
+         * @description Permission: `read`. `appName` only with `name` too.
          */
         get: {
             parameters: {
@@ -2474,11 +2474,16 @@ export interface components {
         };
         Me: {
             /**
+             * @description The private site name (`APP_NAME`), only for a user with the `name` permission and only when it is set; otherwise absent, and the app shows "Budget Helper". Never logged.
+             * @example Private Site Name
+             */
+            appName?: string;
+            /**
              * Format: email
              * @example you@example.com
              */
             email: string;
-            permissions: ("read" | "write" | "admin")[];
+            permissions: ("read" | "write" | "admin" | "name")[];
         };
         ParsingRules: {
             active: boolean;

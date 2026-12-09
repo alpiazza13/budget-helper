@@ -43,9 +43,17 @@
               "enum": [
                 "read",
                 "write",
-                "admin"
+                "admin",
+                "name"
               ]
             }
+          },
+          "appName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "description": "The private site name (`APP_NAME`), only for a user with the `name` permission and only when it is set; otherwise absent, and the app shows \"Budget Helper\". Never logged.",
+            "example": "Private Site Name"
           }
         },
         "required": [
@@ -5025,7 +5033,7 @@
           "system"
         ],
         "summary": "The signed-in user",
-        "description": "Permission: `read`.",
+        "description": "Permission: `read`. `appName` only with `name` too.",
         "security": [
           {
             "session": []

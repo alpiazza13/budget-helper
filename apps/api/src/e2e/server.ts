@@ -36,6 +36,7 @@ const app = createApp({
     LOGIN_OAUTH_CLIENT_ID: 'e2e-client-id',
     LOGIN_OAUTH_CLIENT_SECRET: 'e2e-client-secret',
     SESSION_JWT_SECRET: randomBytes(48).toString('base64'),
+    APP_NAME: 'Private Site Name',
   },
   // Through `world`, so a reset swaps every store at once.
   users: {

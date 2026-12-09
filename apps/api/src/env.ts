@@ -13,7 +13,12 @@ export interface Services {
 export interface AppDeps {
   config: Pick<
     ApiConfig,
-    'NODE_ENV' | 'APP_BASE_URL' | 'LOGIN_OAUTH_CLIENT_ID' | 'LOGIN_OAUTH_CLIENT_SECRET' | 'SESSION_JWT_SECRET'
+    | 'NODE_ENV'
+    | 'APP_BASE_URL'
+    | 'LOGIN_OAUTH_CLIENT_ID'
+    | 'LOGIN_OAUTH_CLIENT_SECRET'
+    | 'SESSION_JWT_SECRET'
+    | 'APP_NAME'
   >;
   users: UsersRepo;
   clock: Clock;

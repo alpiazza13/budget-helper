@@ -1,4 +1,7 @@
 /** Minimal HTML pages for browser navigations (the sign-in callback). Every inserted value is escaped. */
+import { PUBLIC_APP_NAME } from '@budget-helper/contracts';
+
+// Shown to people who aren't signed in: always the public name, never APP_NAME (issue #46).
 
 const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -16,7 +19,7 @@ export function page(title: string, bodyHtml: string): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)} · Budget Helper</title>
+<title>${escapeHtml(title)} · ${PUBLIC_APP_NAME}</title>
 <style>body{font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;line-height:1.5}</style>
 </head>
 <body>
