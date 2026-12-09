@@ -55,6 +55,7 @@ export const AWS_PLACEMENT: Readonly<Record<ConfigKey, Placement>> = {
   VENMO_DIRECT_OWNER: shared,
   PARTNER_REVIEW_LABEL: api,
   PARTNER_TAB_LABEL: api,
+  APP_NAME: api,
   GMAIL_ACCOUNT: shared,
   GMAIL_OAUTH_CLIENT_ID: shared,
   GMAIL_OAUTH_CLIENT_SECRET: shared,

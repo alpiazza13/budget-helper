@@ -23,6 +23,7 @@ const now = () => new Date('2026-11-22T10:00:00.000Z');
 describe('parsePermissions', () => {
   it('normalizes order, case, spaces and repeats', () => {
     expect(parsePermissions('admin, READ,write,read')).toEqual(['read', 'write', 'admin']);
+    expect(parsePermissions('name,read,write')).toEqual(['read', 'write', 'name']);
   });
 
   it('rejects missing or unknown permissions', () => {
@@ -64,6 +65,18 @@ describe('users CLI', () => {
     expect(users.map.get('you@example.com')?.lastLoginAt).toBe('2026-11-01T00:00:00.000Z');
   });
 
+  it('grants the private site name to an existing user (issue #46)', async () => {
+    const users = memoryUsers();
+    await runUsersCommand('add', { positionals: ['you@example.com'], perms: 'read,write' }, { users, now });
+    const r = await runUsersCommand(
+      'add',
+      { positionals: ['you@example.com'], perms: 'read,write,name' },
+      { users, now },
+    );
+    expect(r.lines).toEqual(['Updated you@example.com: read,write → read,write,name']);
+    expect(users.map.get('you@example.com')?.permissions).toEqual(['read', 'write', 'name']);
+  });
+
   it.each([
     [[], 'read'],
     [['a@example.com', 'b@example.com'], 'read'],
@@ -71,6 +84,8 @@ describe('users CLI', () => {
     [['a@example.com'], undefined],
     [['a@example.com'], 'write'],
     [['a@example.com'], 'admin'],
+    [['a@example.com'], 'name'],
+    [['a@example.com'], 'write,name'],
   ])('refuses add %j --perms %s', async (positionals, perms) => {
     const users = memoryUsers();
     const r = await runUsersCommand('add', { positionals, perms }, { users, now });

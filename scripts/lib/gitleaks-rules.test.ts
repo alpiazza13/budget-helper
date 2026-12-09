@@ -120,6 +120,8 @@ describe('termGroupsFromEnv', () => {
         // The default label is in the code and docs, so setting it explicitly must not block them.
         PARTNER_REVIEW_LABEL: 'Ask Partner',
         PARTNER_TAB_LABEL: 'Partner Spending',
+        // The public site name is everywhere in the repo: setting APP_NAME to it must not block anything.
+        APP_NAME: 'Budget Helper',
       }),
     );
     expect(result.ruleCount).toBe(0);

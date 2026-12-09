@@ -403,7 +403,7 @@ describe('loadGmailConfig / loadSheetsConfig', () => {
   });
 });
 
-describe.each(['PARTNER_REVIEW_LABEL', 'PARTNER_TAB_LABEL'] as const)('%s', (key) => {
+describe.each(['PARTNER_REVIEW_LABEL', 'PARTNER_TAB_LABEL', 'APP_NAME'] as const)('%s', (key) => {
   const api = (label: string | undefined) => loadApiConfig({ ...validEnv(), [key]: label });
   const refusal = (label: string) => {
     try {
