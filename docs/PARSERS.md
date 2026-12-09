@@ -66,4 +66,5 @@ Fixtures are excluded from Prettier (`.prettierignore`): they must stay byte-for
 - Call the LLM or the network, or read config.
 - Guess an amount: if the amount pattern doesn't match exactly, return `unparsed`. Convert amounts with `parseMoneyToCents` (via `amountCents` in `parsers/helpers.ts`); never use `parseFloat` × 100.
 - Take a date from the UTC send time: use `sentDate(view)` / `localDateOf(internalDate)` for the New York date.
+- Build a `YYYY-MM-DD` by hand: a date written in the email goes through `slashDate` / `longDate` (`parsers/helpers.ts`) or `localDateFrom(year, month, day)` (`dates.ts`), which reject dates that don't exist.
 - Log message content, or put it in an `unparsed` reason.
