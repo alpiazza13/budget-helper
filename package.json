@@ -49,7 +49,12 @@
     "lambdas:stop": "tsx scripts/lambdas.ts stop",
     "lambdas:start": "tsx scripts/lambdas.ts start",
     "lambdas:status": "tsx scripts/lambdas.ts status",
-    "deploy:check-migrations": "tsx scripts/deploy-check-migrations.ts"
+    "deploy:check-migrations": "tsx scripts/deploy-check-migrations.ts",
+    "worktree:new": "tsx scripts/worktree.ts new",
+    "worktree:list": "tsx scripts/worktree.ts list",
+    "worktree:env": "tsx scripts/worktree.ts env",
+    "worktree:remove": "tsx scripts/worktree.ts remove",
+    "devsheet:lock": "tsx scripts/devsheet-lock.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

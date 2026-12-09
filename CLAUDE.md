@@ -23,6 +23,7 @@ Read [docs/DESIGN.md](docs/DESIGN.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTU
 
 ## Git workflow
 - One branch per stage, feature or bug fix, created from an up-to-date `main`: `stage-<n>-<short-name>` (e.g. `stage-0-scaffold`), `feature-<short-name>` (no number; e.g. `feature-sheet-dropdowns`), or `fix-<short-name>`.
+- Each branch is worked on in its own git worktree (`pnpm worktree:new <branch>`, then the `EnterWorktree` tool), never by switching branches in the main folder, which stays on `main`: several sessions may run at once ([ADR-0033](docs/adr/0033-parallel-sessions-in-worktrees.md)). Writes to the dev sheet need `pnpm devsheet:lock take` first.
 - Use the `/implement` skill (`.claude/skills/implement/SKILL.md`) for stages, features and bug fixes: it encodes this workflow, including plan approval and the reviewer agent.
 - Small commits with conventional messages; never commit directly to `main`.
 - At the end of a stage: all checks green, docs + CHANGELOG updated, then open a PR (`gh pr create`) summarizing what was built and any deviations from the docs.
