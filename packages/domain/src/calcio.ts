@@ -10,7 +10,7 @@
  */
 import type { CalcioExtraction, LocalDate, MemoryEntry, SheetCalcioRow, Warning } from '@budget-helper/contracts';
 import { MAX_CALCIO_NOTES } from '@budget-helper/contracts';
-import { addDays, isLocalDate } from './dates.js';
+import { addDays, localDateFrom } from './dates.js';
 import { MASK } from './redact.js';
 
 /** The AI's date must be within this many days before the email's New York send date (and not after it). */
@@ -86,8 +86,8 @@ function writtenDate(head: string, sentDate: LocalDate): LocalDate | undefined {
   if (month < 1 || month > 12 || day < 1 || day > 31) return undefined;
   const year = Number(sentDate.slice(0, 4));
   for (const y of [year, year - 1]) {
-    const date = `${String(y)}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-    if (!isLocalDate(date)) continue; // Feb 29 in a non-leap year, Apr 31…
+    const date = localDateFrom(y, month, day);
+    if (date === undefined) continue; // Feb 29 in a non-leap year, Apr 31…
     if (date <= sentDate) return date;
   }
   return undefined;

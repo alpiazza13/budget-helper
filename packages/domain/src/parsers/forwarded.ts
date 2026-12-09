@@ -6,9 +6,9 @@
  * Recognized forward markers: Gmail (`---------- Forwarded message ---------`) and Apple Mail
  * (`Begin forwarded message:`). The header block after the marker is read as `Key: value` lines.
  */
-import type { DecodedMessage, LocalDate } from '@budget-helper/contracts';
-import { isLocalDate } from '../dates.js';
-import { bodyText, monthNameDate, parseAddressList, parseMailbox } from './text.js';
+import type { DecodedMessage } from '@budget-helper/contracts';
+import { longDate } from './helpers.js';
+import { bodyText, parseAddressList, parseMailbox } from './text.js';
 import type { MessageView } from './types.js';
 
 const FORWARD_MARKER = /^(?:-{3,}\s*Forwarded message\s*-{3,}|Begin forwarded message:)\s*$/im;
@@ -67,12 +67,6 @@ export function hasNonEasternZone(dateLine: string): boolean {
   return zones.some((z) => !/^(?:E[SD]?T|-0[45]:?00)$/.test(z));
 }
 
-function toLocalDate(d: { year: number; month: number; day: number } | undefined): LocalDate | undefined {
-  if (!d) return undefined;
-  const s = `${String(d.year).padStart(4, '0')}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`;
-  return isLocalDate(s) ? s : undefined;
-}
-
 export function unwrapForwarded(msg: DecodedMessage): MessageView {
   const envelope = parseMailbox(msg.from);
   const envelopeFrom = envelope?.address ?? '';
@@ -95,8 +89,7 @@ export function unwrapForwarded(msg: DecodedMessage): MessageView {
   const inner = block?.from ? parseMailbox(block.from) : undefined;
   if (!block || !inner) return base;
 
-  const originalDate =
-    block.date && !hasNonEasternZone(block.date) ? toLocalDate(monthNameDate(block.date)) : undefined;
+  const originalDate = block.date && !hasNonEasternZone(block.date) ? longDate(block.date) : undefined;
   return {
     id: msg.id,
     internalDate: msg.internalDate,
