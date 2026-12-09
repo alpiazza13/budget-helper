@@ -6,6 +6,36 @@ Reads purchase and payment notification emails from a dedicated Gmail inbox, tur
 - Runs locally first; hosts on AWS serverless for roughly $0–2/month.
 - Sign-in with Google; only allowlisted users can see anything.
 
+## Screenshots
+
+Made-up demo data (`pnpm screenshots`, see [LOCAL_DEV](docs/LOCAL_DEV.md#screenshots)).
+
+**Inbox:** each suggested row next to the email it came from.
+![The inbox with a card purchase open next to its bank alert](docs/screenshots/02-inbox.png)
+
+<details>
+<summary>More screens: editing, splitting, reimbursements, Needs attention, History, sign-in</summary>
+
+**Editing:** change any field; Approve becomes "Approve with changes".
+![Editing a suggestion's description and price](docs/screenshots/03-edit.png)
+
+**Splitting:** one purchase as rows on several tabs, with the total checked against the email.
+![A purchase split across the Spending and Partner spending tabs](docs/screenshots/04-split.png)
+
+**Reimbursements:** a Venmo payment back lowers the price of the row it pays for; the likeliest rows are offered.
+![Picking the original row for a Venmo reimbursement](docs/screenshots/05-reimbursement.png)
+
+**Needs attention:** emails no parser recognized, shown in a sandboxed viewer, to add to the budget or dismiss.
+![An unrecognized receipt in Needs attention](docs/screenshots/06-needs-attention.png)
+
+**History:** what was published or rejected, by whom, and what was changed before approving.
+![A published suggestion with its change log](docs/screenshots/07-history.png)
+
+**Sign-in:** Google, allowlisted accounts only.
+![The sign-in page](docs/screenshots/01-sign-in.png)
+
+</details>
+
 ## Quickstart (local)
 
 Prerequisites: Node 24 (see `.nvmrc`; e.g. `brew install fnm && fnm install`), pnpm via corepack (`corepack enable`), gitleaks (`brew install gitleaks`), Docker, a Google Cloud project, an Anthropic API key (or `SUGGESTER=off` to run without AI), and an AWS account (for Stage 9). One-time setup is in [docs/SETUP.md](docs/SETUP.md); toolchain details in [docs/LOCAL_DEV.md](docs/LOCAL_DEV.md).

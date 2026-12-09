@@ -12,6 +12,7 @@
     "typecheck": "tsc -b && tsc -p scripts && tsc -p apps/web/e2e",
     "e2e": "pnpm --filter @budget-helper/web exec playwright test -c e2e/playwright.config.ts",
     "e2e:install": "pnpm --filter @budget-helper/web exec playwright install chromium",
+    "screenshots": "pnpm --filter @budget-helper/web exec playwright test -c e2e/screenshots.config.ts",
     "build": "tsc -b && pnpm build:web",
     "build:web": "pnpm --filter @budget-helper/web build",
     "lint": "eslint . && prettier --check .",
