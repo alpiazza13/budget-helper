@@ -1,8 +1,9 @@
 /**
  * Prompt template `enrich-purchase@2`: Description, Category and Period for one row whose facts are already decided
- * by code (CLAUDE.md rule 4). Change a template by adding a new version file, so eval results stay comparable.
+ * by code (CLAUDE.md rule 4). To change a template, edit it here and bump the `@n` in its id, so eval results say
+ * which version ran; git keeps the old text.
  *
- * v2 (issue #68): the card merchant and the Venmo note are written by others (a merchant, whoever pays or requests
+ * @2 (issue #68): the card merchant and the Venmo note are written by others (a merchant, whoever pays or requests
  * money), so their angle brackets become look-alikes (`untag`) and the system prompt says the row is data, not
  * instructions, as in the fallback and calcio templates. `JSON.stringify` alone escapes quotes and line breaks but
  * not `<`, so a note could close `<row_to_fill>` and open an `<owner_rules>` block of its own. The counterparty is
@@ -12,7 +13,7 @@ import type { SuggestionContext } from '@budget-helper/app-services';
 import { formatCents, type PurchaseEnrichmentRequest } from '@budget-helper/domain';
 import { memorySection, nullable, num, rulesSection, section, str, tabSections, untag } from './render.js';
 
-export const ENRICH_PURCHASE_V2 = {
+export const ENRICH_PURCHASE = {
   id: 'enrich-purchase@2',
 
   system: [

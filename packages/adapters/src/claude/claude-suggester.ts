@@ -18,9 +18,9 @@ import {
 } from '@budget-helper/app-services';
 import { CalcioExtraction, FallbackExtraction, LocalDate, PurchaseEnrichment } from '@budget-helper/contracts';
 import type { CalcioExtractionRequest, FallbackRequest, PurchaseEnrichmentRequest } from '@budget-helper/domain';
-import { CALCIO_EXTRACT_V1 } from './prompts/calcio-extract.v1.js';
-import { ENRICH_PURCHASE_V2 } from './prompts/enrich-purchase.v2.js';
-import { FALLBACK_EXTRACT_V1 } from './prompts/fallback-extract.v1.js';
+import { CALCIO_EXTRACT } from './prompts/calcio-extract.js';
+import { ENRICH_PURCHASE } from './prompts/enrich-purchase.js';
+import { FALLBACK_EXTRACT } from './prompts/fallback-extract.js';
 
 /** The part of the SDK client the suggester uses (a fake in tests). */
 export interface MessagesClient {
@@ -36,7 +36,7 @@ const EFFORT = 'low' as const;
 /** Email text is processed in the US only (owner decision D4; billed at 1.1x). */
 export const INFERENCE_GEO = 'us';
 /** The prompt versions in use, for eval reports. */
-export const PROMPT_VERSIONS = [ENRICH_PURCHASE_V2.id, FALLBACK_EXTRACT_V1.id, CALCIO_EXTRACT_V1.id] as const;
+export const PROMPT_VERSIONS = [ENRICH_PURCHASE.id, FALLBACK_EXTRACT.id, CALCIO_EXTRACT.id] as const;
 
 /**
  * A value-free failure: `code` is e.g. `invalid_output`, `refusal`, `http_429`, `timeout`. A `SuggesterError`, so the
@@ -128,8 +128,8 @@ export class ClaudeSuggester implements SuggesterPort {
   }
 
   async enrichPurchase(input: PurchaseEnrichmentRequest, context: SuggestionContext): Promise<PurchaseEnrichment> {
-    const json = await this.call('enrich', ENRICH_PURCHASE_V2.system, ENRICH_PURCHASE_V2.render(input, context), {
-      schema: ENRICH_PURCHASE_V2.schema,
+    const json = await this.call('enrich', ENRICH_PURCHASE.system, ENRICH_PURCHASE.render(input, context), {
+      schema: ENRICH_PURCHASE.schema,
       parse: (j) => {
         if (!isObject(j)) return undefined;
         const period = optString(j.period);
@@ -150,8 +150,8 @@ export class ClaudeSuggester implements SuggesterPort {
    * rules define one. A malformed date fails the answer (the sync then uses placeholders); the domain checks the rest.
    */
   async extractCalcio(input: CalcioExtractionRequest, context: CalcioContext): Promise<CalcioExtraction> {
-    return this.call('calcio', CALCIO_EXTRACT_V1.system, CALCIO_EXTRACT_V1.render(input, context), {
-      schema: CALCIO_EXTRACT_V1.schema,
+    return this.call('calcio', CALCIO_EXTRACT.system, CALCIO_EXTRACT.render(input, context), {
+      schema: CALCIO_EXTRACT.schema,
       parse: (j) => {
         if (!isObject(j)) return undefined;
         const venueGuess = optString(j.venue_guess);
@@ -172,8 +172,8 @@ export class ClaudeSuggester implements SuggesterPort {
   }
 
   async fallbackExtract(input: FallbackRequest, context: SuggestionContext): Promise<FallbackExtraction> {
-    return this.call('fallback', FALLBACK_EXTRACT_V1.system, FALLBACK_EXTRACT_V1.render(input, context), {
-      schema: FALLBACK_EXTRACT_V1.schema,
+    return this.call('fallback', FALLBACK_EXTRACT.system, FALLBACK_EXTRACT.render(input, context), {
+      schema: FALLBACK_EXTRACT.schema,
       parse: (j) => {
         if (!isObject(j) || typeof j.relevant !== 'boolean') return undefined;
         const confidence = clamp01(Number(j.confidence));

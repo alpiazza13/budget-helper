@@ -2,8 +2,8 @@
  * Prompt template `calcio-extract@1` (DESIGN §9, Stage 5c): the date, duration, team and venue guess of one calcio
  * log the owner sent to the inbox, plus a quote of its lead-in. The notes are never written by the model: code cuts
  * the quoted lead-in off the owner's own text (`calcioNotes`, owner decision D1), and checks the date and duration.
- * The log is redacted like the fallback's email (names → [owner]/[partner]). Change a template by adding a new
- * version file, so eval results stay comparable.
+ * The log is redacted like the fallback's email (names → [owner]/[partner]). To change a template, edit it here and
+ * bump the `@n` in its id, so eval results say which version ran; git keeps the old text.
  */
 import type { CalcioContext } from '@budget-helper/app-services';
 import { LOCAL_TIME_ZONE, type CalcioExtractionRequest } from '@budget-helper/domain';
@@ -19,7 +19,7 @@ function newYorkTime(iso: string): string {
   }).format(new Date(iso));
 }
 
-export const CALCIO_EXTRACT_V1 = {
+export const CALCIO_EXTRACT = {
   id: 'calcio-extract@1',
 
   system: [
