@@ -36,7 +36,7 @@ export const FALLBACK_EXTRACT_V1 = {
 
   render(input: FallbackRequest, ctx: SuggestionContext): string {
     const sender =
-      input.sender.kind === 'owner' ? 'the owner (a note to themself)' : `someone at ${input.sender.domain}`;
+      input.sender.kind === 'owner' ? 'the owner (a note to themself)' : `someone at ${untag(input.sender.domain)}`;
     const facts = [
       `From: ${sender}`,
       input.forwardedBy === undefined

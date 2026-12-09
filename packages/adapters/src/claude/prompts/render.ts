@@ -15,8 +15,10 @@ export const TAB_LABEL: Readonly<Record<SpendingTabKey, string>> = {
  * Angle brackets in untrusted text (an email, a calcio log) become look-alikes, so it can't close its `<email>` or
  * `<log>` block and open sections of its own. Amounts never contain them, so the fallback's amount check (run on the
  * unescaped text) is unaffected. Used on every text written by someone else: the calcio log and venues, the fallback's
- * email text and subject, and (since `enrich-purchase@2`, issue #68) the card merchant and the Venmo note, where
- * `JSON.stringify` alone would leave `<` and `>` as they are.
+ * email text, subject and sender domain, and (since `enrich-purchase@2`, issue #68) the card merchant and the Venmo
+ * note, where `JSON.stringify` alone would leave `<` and `>` as they are. Also on every sheet value (rows, categories,
+ * methods), because a row the owner approved may carry a note or merchant word for word (the placeholder
+ * description when the AI is off or fails), and the sheet would then feed it into every later prompt.
  */
 export const untag = (s: string): string => s.replace(/</g, '‹').replace(/>/g, '›');
 
@@ -41,7 +43,7 @@ export function rowLine(
     formatCents(r.priceCents),
     r.period ?? '',
   ]
-    .map((c) => c.replace(/\s+/g, ' ').trim())
+    .map((c) => untag(c.replace(/\s+/g, ' ').trim()))
     .join(' | ');
 }
 
@@ -60,8 +62,8 @@ export function tabSections(ctx: SuggestionContext, tabs: readonly SpendingTabKe
       [
         `<tab name="${tab}">`,
         `Who: ${TAB_LABEL[tab]}. Columns: Date | Description | Category | Method | Price | Period`,
-        section('categories_in_use', (ctx.vocab[tab] ?? []).join('\n')),
-        section('methods_in_use', (ctx.methods[tab] ?? []).join('\n')),
+        section('categories_in_use', (ctx.vocab[tab] ?? []).map(untag).join('\n')),
+        section('methods_in_use', (ctx.methods[tab] ?? []).map(untag).join('\n')),
         section('recent_rows_oldest_first', (ctx.recentRows[tab] ?? []).map(rowLine).join('\n')),
         '</tab>',
       ].join('\n'),
