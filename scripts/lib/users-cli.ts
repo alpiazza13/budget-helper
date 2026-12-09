@@ -78,11 +78,13 @@ export async function runUsersCommand(
       const users = await deps.users.list();
       if (users.length === 0) return { code: 0, lines: ['No users. Add one with `pnpm users:add`.'] };
       const width = Math.max(...users.map((u) => u.email.length));
+      // Wide enough for every permission at once, so the last-login column lines up.
+      const permsWidth = Permission.options.join(',').length;
       return {
         code: 0,
         lines: users.map(
           (u) =>
-            `${u.email.padEnd(width)}  ${u.permissions.join(',').padEnd(16)}  last login ${u.lastLoginAt ?? 'never'}`,
+            `${u.email.padEnd(width)}  ${u.permissions.join(',').padEnd(permsWidth)}  last login ${u.lastLoginAt ?? 'never'}`,
         ),
       };
     }
