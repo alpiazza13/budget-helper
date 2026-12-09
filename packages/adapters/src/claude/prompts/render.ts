@@ -11,6 +11,13 @@ export const TAB_LABEL: Readonly<Record<SpendingTabKey, string>> = {
   partner_spending: "partner_spending (the partner's spending)",
 };
 
+/**
+ * Angle brackets in untrusted text (an email, a calcio log) become look-alikes, so it can't close its `<email>` or
+ * `<log>` block and open sections of its own. Amounts never contain them, so the fallback's amount check (run on the
+ * unescaped text) is unaffected. Every template that puts untrusted text in a tagged block uses this.
+ */
+export const untag = (s: string): string => s.replace(/</g, '‹').replace(/>/g, '›');
+
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 /** "2026-11-20 (Friday)": models are unreliable at working out weekdays themselves. */

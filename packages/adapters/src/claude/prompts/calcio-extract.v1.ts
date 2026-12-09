@@ -6,16 +6,13 @@
  * version file, so eval results stay comparable.
  */
 import type { CalcioContext } from '@budget-helper/app-services';
-import type { CalcioExtractionRequest } from '@budget-helper/domain';
-import { dateWithWeekday, nullable, num, rulesSection, section, str } from './render.js';
-
-/** Angle brackets become look-alikes, so the log can't close `<log>` and open sections of its own. */
-const untag = (s: string) => s.replace(/</g, '‹').replace(/>/g, '›');
+import { LOCAL_TIME_ZONE, type CalcioExtractionRequest } from '@budget-helper/domain';
+import { dateWithWeekday, nullable, num, rulesSection, section, str, untag } from './render.js';
 
 /** `00:45`: the send time in New York, which "last night" or "yesterday" after midnight depends on. */
 function newYorkTime(iso: string): string {
   return new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York',
+    timeZone: LOCAL_TIME_ZONE,
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
