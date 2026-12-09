@@ -2,13 +2,14 @@
  * Prompt template `fallback-extract@1`: is an email no parser handles budget-related, and which row does it suggest
  * (ADR-0018)? The text is redacted before it gets here. The model **quotes** the amount; code checks the quote
  * (`fallbackDraft`). The email is untrusted input: the prompt says so, the output is schema-constrained, and every
- * fallback suggestion is reviewed by a person before anything is written.
+ * fallback suggestion is reviewed by a person before anything is written. To change a template, edit it here and bump
+ * the `@n` in its id, so eval results say which version ran; git keeps the old text.
  */
 import type { SuggestionContext } from '@budget-helper/app-services';
 import type { FallbackRequest } from '@budget-helper/domain';
 import { dateWithWeekday, nullable, num, rulesSection, section, str, tabSections, untag } from './render.js';
 
-export const FALLBACK_EXTRACT_V1 = {
+export const FALLBACK_EXTRACT = {
   id: 'fallback-extract@1',
 
   system: [
@@ -36,7 +37,7 @@ export const FALLBACK_EXTRACT_V1 = {
 
   render(input: FallbackRequest, ctx: SuggestionContext): string {
     const sender =
-      input.sender.kind === 'owner' ? 'the owner (a note to themself)' : `someone at ${input.sender.domain}`;
+      input.sender.kind === 'owner' ? 'the owner (a note to themself)' : `someone at ${untag(input.sender.domain)}`;
     const facts = [
       `From: ${sender}`,
       input.forwardedBy === undefined
