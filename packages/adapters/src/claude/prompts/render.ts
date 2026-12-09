@@ -14,7 +14,8 @@ export const TAB_LABEL: Readonly<Record<SpendingTabKey, string>> = {
 /**
  * Angle brackets in untrusted text (an email, a calcio log) become look-alikes, so it can't close its `<email>` or
  * `<log>` block and open sections of its own. Amounts never contain them, so the fallback's amount check (run on the
- * unescaped text) is unaffected. Every template that puts untrusted text in a tagged block uses this.
+ * unescaped text) is unaffected. Used by the calcio and fallback templates on the log and email text;
+ * `enrich-purchase@1` doesn't use it yet (its Venmo note and merchant go in as JSON).
  */
 export const untag = (s: string): string => s.replace(/</g, '‹').replace(/>/g, '›');
 
