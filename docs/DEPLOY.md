@@ -36,7 +36,7 @@ Keep `GOOGLE_SERVICE_ACCOUNT_KEY_FILE`: `ssm:put` stores the file's JSON as `GOO
 | Scope | Read by | Keys |
 |---|---|---|
 | `shared` | both Lambdas | identity and routing (`SELF_*`, `PARTNER_NAMES`, `VENMO_DIRECT_OWNER`, `CARD_ROUTES`, `CALCIO_SUBJECT_REGEX`), Gmail (`GMAIL_*`), Sheets (`GOOGLE_SERVICE_ACCOUNT_KEY_JSON`, `BUDGET_SPREADSHEET_ID`, `TAB_*`, `MFA_MONEY_OWES_HEADERS`) |
-| `api` | API Lambda | `APP_BASE_URL`, `LOGIN_OAUTH_CLIENT_ID`, `LOGIN_OAUTH_CLIENT_SECRET`, `SESSION_JWT_SECRET`, `PARTNER_REVIEW_LABEL`, `PARTNER_TAB_LABEL` |
+| `api` | API Lambda | `APP_BASE_URL`, `LOGIN_OAUTH_CLIENT_ID`, `LOGIN_OAUTH_CLIENT_SECRET`, `SESSION_JWT_SECRET`, `PARTNER_REVIEW_LABEL`, `PARTNER_TAB_LABEL`, `APP_NAME` |
 | `sync` | sync Lambda | `SUGGESTER`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL_ID` |
 
 The full placement of every key (including the ones CDK sets and the local-only ones) is `AWS_PLACEMENT` in `packages/adapters/src/aws-env.ts`. `pnpm ssm:put --dry-run` lists what would change (`create`, `update`, `unchanged`, `delete`; names only); without `--dry-run` it writes. It refuses a file with the wrong `TABLE_PREFIX`, a `DYNAMODB_ENDPOINT`, or a non-https `APP_BASE_URL`, and loads each Lambda's view of its config first, exactly as the Lambda will, so a missing key is reported before anything is written.
@@ -66,8 +66,8 @@ Before you start: the AWS session is valid (`aws sso login --profile budget-help
 10. **Data on AWS** (each prints `tables bh-prod-* on AWS us-east-1` first):
     ```
     pnpm migrate --env .env.aws
-    pnpm users:add you@example.com --perms read,write,admin --env .env.aws
-    pnpm users:add partner@example.com --perms read,write --env .env.aws
+    pnpm users:add you@example.com --perms read,write,admin,name --env .env.aws
+    pnpm users:add partner@example.com --perms read,write,name --env .env.aws   # name: sees APP_NAME (issue #46)
     pnpm rules:set ./my-rules.md --env .env.aws          # same text as the local active version (pnpm rules:show --text --env .env.prod-local, before step 9's rename, prints it)
     pnpm blobs:check --env .env.aws                      # putWorked, readBackMatches, missingKeyIsUndefined: all true
     pnpm sync:init --since <YYYY-MM-DD of the oldest unfinished email> --env .env.aws
@@ -91,6 +91,8 @@ Starting the run is the approval (the repository is private on GitHub Free: no r
 **A release that adds a required config key** (e.g. `TAB_MFA_MONEY_TITLE` and `MFA_MONEY_OWES_HEADERS`, issue #40): add the keys to `.env.aws` and `pnpm secrets:gitleaks`, check the Actions `diff`, then run `pnpm ssm:put` **from the merged `main`** (`git switch main && git pull` first: an older checkout doesn't know the new keys and skips them without a word; its output must list both keys, as `create` the first time) and start the `deploy` **right after**. Neither order is gap-free: the old code refuses SSM parameters it doesn't know (`unexpected SSM parameter`), and the new code refuses to start without its required keys. Putting the keys first keeps the gap small: warm Lambdas read SSM only at their cold start, so they keep working, and only a cold start of the old code fails until the deploy (5–10 minutes) has replaced it. A failed cold start can raise `ApiErrors` or `SyncErrors` once; they clear by themselves. After the deploy, **reload any open app tab**: the old web app can't read the new sync status, tab list or MFA rows (the contracts are strict), so it shows errors until reloaded. Nothing is written wrongly meanwhile.
 
 **A release that adds an optional config key** (e.g. `TAB_GROCERY_STORES_TITLE`, issue #43): the other way round, with no gap. Deploy first: the new code runs without the key (here: no store list; a `groceries` row still needs a store). Then add the key to `.env.aws`, `pnpm ssm:put` from the merged `main` (the output lists the key as `create`) and restart the Lambdas ("Changing config" above). Putting it first would make the old code's cold starts refuse it (`unexpected SSM parameter`) until the deploy.
+
+**A release that adds a permission** (e.g. `name`, issue #46): deploy first, then grant it with `pnpm users:add <email> --perms … --env .env.aws`. Every request re-reads the user record, and older code refuses a permission it doesn't know, so granting it first would lock that user out until the deploy.
 
 **A deploy that bumps a `*_SCHEMA_VERSION`**: stop the writers, migrate, deploy, start them again ([ADR-0015](adr/0015-schema-versions-and-migrations.md)). Old code still running after the migration can write items in the old shape that the recorded migration won't revisit, and a write during the migration makes it stop (re-run it; RUNBOOK). The pipeline's migration guard refuses to deploy until the migration is recorded, but it can't tell whether the Lambdas were stopped first:
 ```
