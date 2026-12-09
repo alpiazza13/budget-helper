@@ -3,10 +3,13 @@ import { ConfigError, isLocalEndpoint, loadDataConfig, type DataConfig } from '@
 import { REPO_ROOT, readEnvFile } from './env-file.js';
 
 /**
- * Load the data config (AWS/DynamoDB/blob keys only) for the data CLIs from `--env <file>` (default `.env`).
- * Prints a value-free error and exits on failure.
+ * Read `--env <file>` (default `.env`) and validate it with `load` (one of the adapters' config loaders). Prints a
+ * value-free error and exits on failure. Returns the env file's path too, for resolving relative paths in it.
  */
-export function loadDataEnvOrExit(envFlag: string | undefined): DataConfig {
+export function loadEnvConfigOrExit<T>(
+  envFlag: string | undefined,
+  load: (env: Record<string, string>) => T,
+): { config: T; envPath: string } {
   const envPath = resolve(envFlag ?? resolve(REPO_ROOT, '.env'));
   const env = readEnvFile(envPath);
   if (!env) {
@@ -14,7 +17,7 @@ export function loadDataEnvOrExit(envFlag: string | undefined): DataConfig {
     process.exit(1);
   }
   try {
-    return loadDataConfig(env);
+    return { config: load(env), envPath };
   } catch (e) {
     if (e instanceof ConfigError) {
       console.error(e.message);
@@ -22,6 +25,11 @@ export function loadDataEnvOrExit(envFlag: string | undefined): DataConfig {
     }
     throw e;
   }
+}
+
+/** The data config (AWS/DynamoDB/blob keys only) for the data CLIs; exits on failure (`loadEnvConfigOrExit`). */
+export function loadDataEnvOrExit(envFlag: string | undefined): DataConfig {
+  return loadEnvConfigOrExit(envFlag, loadDataConfig).config;
 }
 
 /** One line saying which tables a command is about to use. Table prefix and endpoint aren't private. */

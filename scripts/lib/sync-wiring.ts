@@ -3,9 +3,8 @@
  * service-account key, the blob directory) are resolved against the env file's directory, so the commands work from
  * any working directory. The wiring itself lives in `@budget-helper/adapters` (`wiring/sync.ts`), shared with the API.
  */
-import { dirname, resolve } from 'node:path';
+import { dirname } from 'node:path';
 import {
-  ConfigError,
   createPersistence,
   createSheetsFor,
   createSyncService as wireSyncService,
@@ -14,7 +13,7 @@ import {
   type SyncConfig,
 } from '@budget-helper/adapters';
 import type { LogFields, Logger, SyncService } from '@budget-helper/app-services';
-import { REPO_ROOT, readEnvFile } from './env-file.js';
+import { loadEnvConfigOrExit } from './data-env.js';
 
 export { createSuggester } from '@budget-helper/adapters';
 
@@ -26,22 +25,7 @@ export interface SyncEnv {
 
 /** Load and validate the sync config; prints a value-free error and exits on failure. */
 export function loadSyncEnvOrExit(envFlag: string | undefined): SyncEnv {
-  const envPath = resolve(envFlag ?? resolve(REPO_ROOT, '.env'));
-  const env = readEnvFile(envPath);
-  if (!env) {
-    console.error(`No env file at ${envPath}. Copy .env.example to .env and fill it in (docs/SETUP.md).`);
-    process.exit(1);
-  }
-  let config: SyncConfig;
-  try {
-    config = loadSyncConfig(env);
-  } catch (e) {
-    if (e instanceof ConfigError) {
-      console.error(e.message);
-      process.exit(1);
-    }
-    throw e;
-  }
+  const { config, envPath } = loadEnvConfigOrExit(envFlag, loadSyncConfig);
   return { config, baseDir: dirname(envPath) };
 }
 
