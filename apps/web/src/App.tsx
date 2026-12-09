@@ -1,4 +1,5 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { PUBLIC_APP_NAME } from '@budget-helper/contracts';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { toast } from 'sonner';
 import { describeError } from './api/messages';
@@ -26,6 +27,11 @@ import { SyncChip } from './features/sync/SyncChip';
 /** Signed-in check first: no session → the sign-in page; otherwise the app (ARCHITECTURE §7). */
 export function App() {
   const me = useMe();
+  // The private site name only for a signed-in user with `name`; the public one otherwise, and after sign-out.
+  const siteName = me.data?.appName ?? PUBLIC_APP_NAME;
+  useEffect(() => {
+    document.title = siteName;
+  }, [siteName]);
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
   const unsaved = useMemo(() => ({ hasUnsavedEdits, setHasUnsavedEdits }), [hasUnsavedEdits]);
   if (me.isPending) return <p className="text-muted-foreground p-6 text-sm">Loading…</p>;
@@ -108,7 +114,7 @@ function Shell({ me, children }: { me: Me; children: ReactNode }) {
   return (
     <div className="flex h-screen flex-col">
       <header className="flex items-center gap-3 border-b px-4 py-2">
-        <h1 className="font-semibold">Budget Helper</h1>
+        <h1 className="font-semibold">{me.appName ?? PUBLIC_APP_NAME}</h1>
         <Nav />
         <div className="ml-auto flex items-center gap-3">
           <SyncChip />

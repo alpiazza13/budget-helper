@@ -1,3 +1,4 @@
+import { PUBLIC_APP_NAME } from '@budget-helper/contracts';
 import { SIGN_IN_PATH } from '../../api/client';
 import { Button } from '../../components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
@@ -8,7 +9,8 @@ export function LoginPage() {
     <main className="flex min-h-screen items-center justify-center p-4">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle>Budget Helper</CardTitle>
+          {/* Always the public name: nobody is signed in here (issue #46). */}
+          <CardTitle>{PUBLIC_APP_NAME}</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <p className="text-muted-foreground text-sm">

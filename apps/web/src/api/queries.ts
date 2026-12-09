@@ -10,6 +10,7 @@ import {
   EmailDetail,
   EmailPage,
   ParsingRules,
+  MAX_APP_NAME,
   Permission,
   RawEmail,
   RulesResponse,
@@ -49,7 +50,12 @@ import { api, isApiError, unwrap } from './client';
 import { describeAddError, describeEmailError, describeError } from './messages';
 import { toWire } from './wire';
 
-export const Me = z.strictObject({ email: UserEmail, permissions: z.array(Permission) });
+/** `appName`: the private site name, only for a user with `name` (issue #46); never a constant in the bundle. */
+export const Me = z.strictObject({
+  email: UserEmail,
+  permissions: z.array(Permission),
+  appName: z.string().min(1).max(MAX_APP_NAME).optional(),
+});
 export type Me = z.infer<typeof Me>;
 
 export const keys = {
