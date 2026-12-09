@@ -51,8 +51,6 @@ import {
 } from './ports/google.js';
 import type { Logger } from './ports/logger.js';
 import {
-  NotFoundError,
-  VersionConflictError,
   type Clock,
   type EmailsRepo,
   type InteractionsRepo,
@@ -61,7 +59,8 @@ import {
   type MemoryRepo,
   type SuggestionsRepo,
 } from './ports/persistence.js';
-import { ServiceError, notFound, versionConflict } from './service-error.js';
+import { ServiceError, invalidState, versionConflict } from './service-error.js';
+import { loadSuggestion, updateSuggestion } from './suggestion-access.js';
 import { describeError } from './sync-service.js';
 
 export const PUBLISH_LOCK_TTL_MS = 2 * 60_000;
@@ -380,21 +379,12 @@ export class PublishService {
     return this.deps.clock.now().toISOString();
   }
 
-  private async load(id: string, version: number): Promise<Suggestion> {
-    const s = await this.deps.suggestions.get(id);
-    if (s === undefined) throw notFound('suggestion');
-    if (s.version !== version) throw versionConflict();
-    return s;
+  private load(id: string, version: number): Promise<Suggestion> {
+    return loadSuggestion(this.deps.suggestions, id, version);
   }
 
-  private async update(next: Suggestion, expectedVersion: number): Promise<Suggestion> {
-    try {
-      return await this.deps.suggestions.update(next, expectedVersion);
-    } catch (e) {
-      if (e instanceof VersionConflictError) throw versionConflict();
-      if (e instanceof NotFoundError) throw notFound('suggestion');
-      throw e;
-    }
+  private update(next: Suggestion, expectedVersion: number): Promise<Suggestion> {
+    return updateSuggestion(this.deps.suggestions, next, expectedVersion);
   }
 
   /** Persist one op's state before the Sheets call it guards (or after the one it records). */
@@ -511,10 +501,6 @@ function assertPublishable(operations: readonly Operation[], opts: { approve?: b
   if (problems.length > 0) {
     throw new ServiceError('validation_failed', 'These operations can’t be published yet.', { problems });
   }
-}
-
-function invalidState(status: Suggestion['status'], verb: string): ServiceError {
-  return new ServiceError('invalid_state', `A ${status} suggestion can’t be ${verb}.`, { status });
 }
 
 /** Spending and calcio tabs touched, in a fixed order (lock order). */
