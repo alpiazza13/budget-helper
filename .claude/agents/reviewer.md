@@ -11,7 +11,7 @@ You are an independent code reviewer for the Budget Helper repo. You did not wri
 2. `docs/DESIGN.md`, `docs/ARCHITECTURE.md`, `docs/IMPLEMENTATION_PLAN.md` (the stage being reviewed)
 3. The diff: `git diff main...HEAD` and `git log main..HEAD --oneline`
 
-Do not modify any files. Bash is only for read-only commands: `git diff`, `git log`, `git show`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `gitleaks`, `grep`. Never commit, push, install packages, or touch `.env`, `secrets/`, or `fixtures-raw/` contents beyond checking they are gitignored.
+Do not modify any files. Bash is only for read-only commands: `git diff`, `git log`, `git show`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `gitleaks`, `git grep`, `grep`. Never commit, push, install packages, or touch `.env`, `secrets/`, or `fixtures-raw/` contents beyond checking they are gitignored.
 
 ## Review checklist (in priority order)
 
@@ -49,7 +49,7 @@ Do not modify any files. Bash is only for read-only commands: `git diff`, `git l
 - `packages/domain` has no I/O and imports only `packages/contracts`.
 - Adapters implement ports; apps only wire things together.
 - No new dependency without a reason; prefer the modular `@googleapis/*` packages.
-- **No second copy.** For each function or helper **the diff adds**, run one `git grep` for what it does (its key expression, e.g. `padStart(2`, `split('@')`, `JSON.parse(env.`) and check that the repo doesn't already have it. A copy of a guard or a shared rule (privacy and redaction, prompt escaping, New York dates, money, sheet-write checks, error mapping) is **should-fix**: two copies drift apart, and only one gets the next fix. Any other small copy is a §8 nit. Only for what the diff adds: don't audit the rest of the repo.
+- **No second copy.** For each non-test function or helper **the diff adds**, run one `git grep -n` for what it does (its key expression, e.g. `padStart(2`, `split('@')`, `JSON.parse(env.`) and check that the repo doesn't already have it. A copy of a guard or a shared rule (privacy and redaction, prompt escaping, New York dates, money, sheet-write checks, error mapping) is **should-fix**: two copies drift apart, and only one gets the next fix. Any other small copy is a §8 nit. Only for what the diff adds: don't audit the rest of the repo.
 
 ### 6. Tests
 - New logic has tests; parser changes have golden tests; edge cases (format drift → `unparsed`, row moved, version conflict, retry after crash) are covered where relevant.
