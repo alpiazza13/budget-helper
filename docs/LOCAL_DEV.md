@@ -267,6 +267,12 @@ curl -s "${H[@]}" -X POST localhost:8787/api/sync; curl -s -b "$S" localhost:878
 - Approve answers with the suggestion `published` (look at the dev sheet) or `publish_failed` with `publishError` (RUNBOOK). Under `GMAIL_RESOLVE_ACTION=none` the log shows `email.would_resolve` instead.
 - "Sync now" runs in the API process (one JSON line `sync.run.finished` when done) and is refused within 5 minutes of the last run or request (`429`, `Retry-After`).
 
+## Changing the logo
+The logo (issue #52) is one file, `apps/web/src/assets/logo.png`. It's the icon in the browser tab, bookmarks and an iPhone's "Add to Home Screen" (`apps/web/index.html`), the small picture before "Budget Helper" in the header, and the larger one on the sign-in page (`src/components/logo.tsx`).
+- **To replace it**: overwrite that file with a square PNG; 256×256 is plenty, keeping it near 100 kB. Bold, simple shapes read best at the tab's 16 px. To convert another format or shrink it on a Mac: `sips -s format png -z 256 256 <in> --out apps/web/src/assets/logo.png`. That forces 256×256, so a picture that isn't square comes out stretched: crop it to a square first (`sips -c <n> <n> <in> --out /tmp/square.png`, `<n>` its shorter side, keeps the centre), then shrink that.
+- **A different file name or format** (e.g. `logo.svg`): change the two `<link>` lines in `index.html` (and `type`), the import in `logo.tsx` and the expected path in `logo.test.tsx`; `pnpm test` fails if `index.html` names a file that doesn't exist.
+- The build names it `assets/logo-<hash>.png`, so a new picture gets a new address and browsers fetch it instead of a cached copy. Chrome can still keep an old tab icon for a while: reload the page, or reopen the bookmark. On AWS it appears after a release (DEPLOY "Releasing").
+
 ## Running against the real sheet (after cut-over)
 **Retired at the AWS cut-over (Stage 9a, 2026-12-02).** The real sheet and inbox are now handled by AWS only; the file was renamed `.env.prod-local.retired`, so any `--env .env.prod-local` stops with "No env file" (its values stay on disk, and `pnpm secrets:gitleaks` still reads it). Don't restore it while AWS runs: two setups would sync and publish from the same inbox. For the real data from the laptop, use `--env .env.aws` ([DEPLOY](DEPLOY.md)). The rest of this section is kept as the record of Stage 8.
 

@@ -1,5 +1,6 @@
 import { PUBLIC_APP_NAME } from '@budget-helper/contracts';
 import { SIGN_IN_PATH } from '../../api/client';
+import { Logo } from '../../components/logo';
 import { Button } from '../../components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
 
@@ -8,7 +9,8 @@ export function LoginPage() {
   return (
     <main className="flex min-h-screen items-center justify-center p-4">
       <Card className="w-full max-w-sm">
-        <CardHeader>
+        <CardHeader className="items-center text-center">
+          <Logo className="size-20 rounded-lg" />
           {/* Always the public name: nobody is signed in here (issue #46). */}
           <CardTitle>{PUBLIC_APP_NAME}</CardTitle>
         </CardHeader>

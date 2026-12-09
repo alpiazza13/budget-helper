@@ -4,6 +4,7 @@ import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { toast } from 'sonner';
 import { describeError } from './api/messages';
 import { useMe, useSignOut, type Me } from './api/queries';
+import { Logo } from './components/logo';
 import { Button } from './components/ui/button';
 import {
   Dialog,
@@ -114,7 +115,10 @@ function Shell({ me, children }: { me: Me; children: ReactNode }) {
   return (
     <div className="flex h-screen flex-col">
       <header className="flex items-center gap-3 border-b px-4 py-2">
-        <h1 className="font-semibold">{me.appName ?? PUBLIC_APP_NAME}</h1>
+        <h1 className="flex items-center gap-2 font-semibold">
+          <Logo className="size-6 rounded" />
+          {me.appName ?? PUBLIC_APP_NAME}
+        </h1>
         <Nav />
         <div className="ml-auto flex items-center gap-3">
           <SyncChip />
