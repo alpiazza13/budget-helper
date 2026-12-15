@@ -1,0 +1,4 @@
+# Findings of `pnpm public:preflight` that were reviewed and are not private (RUNBOOK "Before making the repo public").
+# One per line, exactly as the script prints it, then `#` and why. Never put a matched value here.
+
+private-card-last4 run-46807283495.log:809  # apt's "Fetched N kB in 1s (N kB/s)" in a CI e2e setup step (issue #67)
