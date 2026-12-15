@@ -58,7 +58,10 @@ describe('accepted findings', () => {
 
   it('the committed list parses and holds only rule IDs and places', () => {
     const accepted = parseAccepted(readFileSync(`${REPO_ROOT}/${ACCEPTED_FILE}`, 'utf8'));
-    for (const line of accepted) expect(line).toMatch(/^[a-z0-9-]+ \S+$/);
+    // `<rule> <file>:<line>`, or `<rule> <commit> <file>` for history.
+    for (const line of accepted) expect(line).toMatch(/^[a-z0-9-]+ (?:[0-9a-f]{8} )?\S+$/);
+    // A card last-4 entry would point readers at the digits once the repo is public.
+    for (const line of accepted) expect(line).not.toMatch(/last4/);
   });
 });
 

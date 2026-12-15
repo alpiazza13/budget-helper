@@ -1,4 +1,10 @@
 # Findings of `pnpm public:preflight` that were reviewed and are not private (RUNBOOK "Before making the repo public").
-# One per line, exactly as the script prints it, then `#` and why. Never put a matched value here.
+# One per line, exactly as the script prints it, then `#` and why. Never put a matched value here, and never accept a
+# card last-4 match: once public, the entry would point at the digits (delete the run or edit the text instead).
 
-private-card-last4 run-46807283495.log:809  # apt's "Fetched N kB in 1s (N kB/s)" in a CI e2e setup step (issue #67)
+# Commits a force-push replaced in PR #10 (CI terms, issue #67): the owner's own name, already public as commit author.
+private-term-name d0a6871e packages/domain/src/redact.test.ts  # owner's name in test data
+private-term-name c7f0fd5c packages/domain/src/redact.test.ts  # owner's name in test data
+private-term-name c7f0fd5c packages/domain/src/fallback.test.ts  # owner's name in test data
+# Commit a force-push replaced in PR #71 (CI terms, issue #67): reviewed by the owner, fine to publish.
+private-term-name b9e3cb05 CHANGELOG.md  # describes the logo photo
