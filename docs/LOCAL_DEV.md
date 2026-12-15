@@ -118,6 +118,7 @@ pnpm sync:watch                     # a run every 15 minutes until Ctrl-C
 | `pnpm gen:openapi`                                        | regenerate `packages/api-client/src/generated/` (`openapi.json` + `schema.ts`); commit them. Run after any route change: `pnpm test` fails while they're stale |
 | `pnpm eval [--fake] [--show] [--only enrich\|fallback\|calcio]` | run the Claude suggester over the eval cases and report agreement per field (about $0.10; `--fake` is free)       |
 | `pnpm secrets:gitleaks`                                   | regenerate private gitleaks rules after changing `.env`                                                                 |
+| `pnpm public:preflight [--terms-file <f>] [--skip-aws] [--keep-images <dir>]` | read-only checks before making the repo public: all GitHub-held history, issue/PR text and Actions logs against every rule set, images, settings, the deploy role's trust (RUNBOOK "Before making the repo public") |
 | `pnpm cdk <synth\|diff\|deploy …> --profile budget-helper` | the AWS CDK app in `infra/` (Stage 9a; needs `pnpm build:web` and `.env.aws` first; see [DEPLOY](DEPLOY.md)) |
 | `pnpm ssm:put [--env .env.aws] [--dry-run]`               | write the Lambdas' config from `.env.aws` to SSM (names and create/update/unchanged/delete only, never values; DEPLOY) |
 | `pnpm blobs:check [--env .env.aws]`                       | put, read back and miss a test object under `checks/` in the AWS raw-email bucket; prints three booleans (DEPLOY)       |
