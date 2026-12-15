@@ -27,6 +27,7 @@ import {
   activityBefores,
   describeFindings,
   editDiffs,
+  truncatedConnections,
   forcePushedBefores,
   imageObjects,
   mainSubjects,
@@ -244,9 +245,14 @@ writeFileSync(
 );
 writeFileSync(
   join(historyDir, 'paths.txt'),
-  [...new Set((run('git', ['log', ...SCOPE, '--name-only', '--format=']) ?? '').split('\n').filter(Boolean))].join(
-    '\n',
-  ),
+  // core.quotePath=false: paths as written (accents included), not escaped as octal, so name rules can match them.
+  [
+    ...new Set(
+      (run('git', ['-c', 'core.quotePath=false', 'log', ...SCOPE, '--name-only', '--format=']) ?? '')
+        .split('\n')
+        .filter(Boolean),
+    ),
+  ].join('\n'),
 );
 scan('History messages and paths', { dir: historyDir });
 
@@ -335,12 +341,16 @@ dump('commit-comments.txt', [
   '.[] | "\\(.html_url)\\n\\(.body // "")\\n"',
 ]);
 // Earlier versions of edited text stay readable in the "edited" menu once public. Limits per item (50 edits, 50
-// comments or reviews, 50 comments per review) keep the query under GitHub's node limit.
+// comments or reviews, 50 comments per review) keep the query under GitHub's node limit; `totalCount` says when an
+// item has more, so the run reports what it couldn't read.
+const EDITS_LIMIT = 50;
+const edits = `userContentEdits(first:${String(EDITS_LIMIT)}){totalCount nodes{diff}}`;
+const many = (field: string, inner: string) => `${field}(first:${String(EDITS_LIMIT)}){totalCount nodes{${inner}}}`;
 const editsQuery = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issueOrPullRequest(number:$n){
-  ... on Issue { userContentEdits(first:50){nodes{diff}} comments(first:50){nodes{userContentEdits(first:50){nodes{diff}}}} }
-  ... on PullRequest { userContentEdits(first:50){nodes{diff}} comments(first:50){nodes{userContentEdits(first:50){nodes{diff}}}}
-    reviews(first:50){nodes{userContentEdits(first:50){nodes{diff}} comments(first:50){nodes{userContentEdits(first:50){nodes{diff}}}}}} }
+  ... on Issue { ${edits} ${many('comments', edits)} }
+  ... on PullRequest { ${edits} ${many('comments', edits)} ${many('reviews', `${edits} ${many('comments', edits)}`)} }
 }}}`;
+let truncated = 0;
 const allNumbers = (
   gh(['api', '--paginate', 'repos/{owner}/{repo}/issues?state=all&per_page=100', '--jq', '.[].number']) ?? ''
 )
@@ -363,7 +373,9 @@ writeFileSync(
         '-F',
         `n=${n}`,
       ]);
-      const diffs = editDiffs(JSON.parse(answer ?? '{}'));
+      const parsed: unknown = JSON.parse(answer ?? '{}');
+      truncated += truncatedConnections(parsed, EDITS_LIMIT);
+      const diffs = editDiffs(parsed);
       editCount += diffs.length;
       return diffs.map((d) => `#${n} edit\n${d}\n`).join('');
     })
@@ -379,6 +391,13 @@ writeFileSync(
     '.[] | "\\(.name // "")\\n\\(.body // "")\\n"',
   ]) ?? '',
 );
+if (truncated > 0) {
+  report(
+    'Edit history',
+    'check',
+    `${String(truncated)} list(s) hold more than ${String(EDITS_LIMIT)} items: earlier versions beyond that were not read; check those issues/PRs by hand`,
+  );
+}
 scan(`Issue/PR text (${String(allNumbers.length)} issues and PRs, ${String(editCount)} earlier versions)`, {
   dir: textDir,
 });

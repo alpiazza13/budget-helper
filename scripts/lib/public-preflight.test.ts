@@ -16,6 +16,7 @@ import {
   pngMetadata,
   riskyTriggers,
   splitAccepted,
+  truncatedConnections,
   trustPolicyProblems,
 } from './public-preflight.js';
 
@@ -95,6 +96,15 @@ describe('edit history', () => {
       },
     };
     expect(editDiffs(answer)).toEqual(['body v1', 'review c v1']);
+  });
+
+  it('counts lists that hold more than the query read', () => {
+    const answer = {
+      userContentEdits: { totalCount: 3, nodes: [] },
+      comments: { totalCount: 51, nodes: [{ userContentEdits: { totalCount: 60, nodes: [] } }] },
+    };
+    expect(truncatedConnections(answer, 50)).toBe(2);
+    expect(truncatedConnections(answer, 100)).toBe(0);
   });
 });
 
@@ -198,6 +208,8 @@ describe('PNG metadata', () => {
     expect(camera?.sensitiveText).toBe(true);
     const ztxt = Buffer.concat([Buffer.from('Comment\0\0', 'latin1'), deflateSync('DateTimeOriginal 2020')]);
     expect(pngMetadata(png([['zTXt', ztxt]]))?.sensitiveText).toBe(true);
+    const created = pngMetadata(png([['iTXt', itxt('XML:com.adobe.xmp', '<xmp:CreateDate>2020</xmp:CreateDate>')]]));
+    expect(created?.sensitiveText).toBe(true);
     expect(pngMetadata(png([['tEXt', Buffer.from('Software\0Preview', 'latin1')]]))?.sensitiveText).toBe(false);
   });
 

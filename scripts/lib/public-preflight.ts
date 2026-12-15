@@ -56,6 +56,17 @@ export function imageObjects(revListObjects: string): { sha: string; path: strin
   });
 }
 
+/** How many connections in a GraphQL answer hold more items (`totalCount`) than the query asked for (`limit`). */
+export function truncatedConnections(value: unknown, limit: number): number {
+  if (Array.isArray(value)) return value.reduce((n: number, v) => n + truncatedConnections(v, limit), 0);
+  if (value === null || typeof value !== 'object') return 0;
+  return Object.entries(value).reduce(
+    (n, [k, v]) =>
+      n + (k === 'totalCount' && typeof v === 'number' ? (v > limit ? 1 : 0) : truncatedConnections(v, limit)),
+    0,
+  );
+}
+
 /** The "before" commits of force-pushes and deleted branches in a page of the repository activity API. */
 const ActivityPage = z.array(z.object({ before: z.string(), activity_type: z.string() }));
 
@@ -109,7 +120,7 @@ export interface PngMetadata {
 
 /** XMP/text keys for a location, a camera or the capture time. */
 const SENSITIVE_TEXT =
-  /GPS|tiff:Make|tiff:Model|exif:Make|exif:Model|DateTimeOriginal|photoshop:City|Iptc4xmpCore:Location/i;
+  /GPS|tiff:Make|tiff:Model|exif:Make|exif:Model|DateTimeOriginal|DateTimeDigitized|xmp:CreateDate|photoshop:DateCreated|photoshop:City|Iptc4xmpCore:Location/i;
 
 /** The text of a tEXt/zTXt/iTXt chunk (keyword included), decompressed where the chunk says so. */
 function chunkText(type: string, data: Buffer): string {
