@@ -239,7 +239,7 @@ if (forcePushTruncated > 0) {
   report(
     'Force-pushes',
     'check',
-    `${String(forcePushTruncated)} PR(s) have more than ${String(FORCE_PUSH_LIMIT)} force-pushes: commits replaced by the earlier ones were not scanned; check those PRs by hand`,
+    `${String(forcePushTruncated)} PR(s) have more than ${String(FORCE_PUSH_LIMIT)} force-pushes: commits replaced by the ones after the first ${String(FORCE_PUSH_LIMIT)} were not scanned; check those PRs by hand`,
   );
 }
 scan('History changes', { git: SCOPE });
