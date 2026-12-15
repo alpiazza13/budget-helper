@@ -129,3 +129,27 @@ Releases are a manual run of Actions → Deploy (DEPLOY "Releasing", [ADR-0030](
 | the domain doesn't load; the old address loops or lands on an error | the `budget` CNAME is missing or points elsewhere | `dig +short budget.<your-domain>` must name the `DistributionDomainName`; fix it at Porkbun (DNS changes take minutes). |
 | sign-in on the domain ends on "sign-in expired" / Google says `redirect_uri_mismatch` | `APP_BASE_URL` still names the old address, or the Google client lacks the domain's redirect URI | DEPLOY "Custom domain" steps 6–7 (and restart the Lambdas). |
 | a renewed certificate's email from AWS ("action needed") | ACM can't renew because the validation CNAME was deleted | Add it back at Porkbun (ACM → the certificate → *Domains*). |
+
+## Before making the repo public (issue #67)
+The repo is private. Making it public shows everything GitHub holds, not only today's files, and can't be undone once someone has cloned it. Run the checks right before deciding, because every merged PR adds to what would be shown:
+
+```bash
+aws sso login --profile budget-helper   # only for the deploy-role check; or pass --skip-aws
+pnpm public:preflight --keep-images ~/bh-preflight-images   # delete that folder when you're done
+```
+
+It changes nothing: it fetches what GitHub holds into `refs/preflight/<pid>/*` and a private temp folder and removes both at the end (local branches, tags and remotes are left alone), and prints rule IDs, counts and places, never a matched value. About two minutes (it downloads every Actions log). Exit code 1 if any check fails (`✗`); `•` lines are for you to look at.
+
+| Check | What it covers |
+|---|---|
+| History | every commit on GitHub's branches and tags (fetched fresh, not your local view), every PR head (`refs/pull/*/head`), and the heads force-pushes and branch deletions left behind (from the PR timelines and the repository activity API; up to 100 per PR, and the run says if any PR has more): GitHub still serves those by SHA, so a rewrite doesn't remove them (only a GitHub Support request purges them). Scanned: the changes, and as text the commit and tag messages (GitHub's merge and squash messages carry PR titles) and every file path. Not scanned: changes made only while resolving a merge conflict (gitleaks shows no diff for merges) |
+| Rule sets | the private rules from every env file (`pnpm secrets:gitleaks`, which include gitleaks' default rules); extra terms from `fixtures-raw/scrub-terms.txt` and `--terms-file` (one term per line, PRIVATE_TERMS format: give your copy of CI's PRIVATE_TERMS, which may hold terms no env file has) |
+| Issue/PR text, Actions logs | titles, bodies, comments, review comments, reviews, the earlier versions of edited ones (anyone can read those once public; up to 50 per list, and the run says if any list holds more), commit comments, release notes, and every run log still downloadable, with the same rule sets |
+| Images | every version of every image ever committed: PNG metadata (a GPS location, camera tags, or a location, camera or capture time in XMP/text fail the check), and whether it is only in a commit no branch or tag holds. Gitleaks can't read images: open each one in the `--keep-images` folder |
+| Commit author emails | how many commits carry an address that isn't GitHub's noreply one (owner decision 2026-12-15: accepted) |
+| Settings | no workflow trigger that runs with secrets on fork input (`pull_request_target`, `workflow_run`, `issue_comment`); `GITHUB_TOKEN` read-only by default; tags, releases, wiki, Projects (whether any is linked is checked by hand: the run can't see them without the read-only `read:project` scope, which `gh auth refresh -s read:project` adds) |
+| Deploy role trust | `budget-helper-github-deploy` (AWS, read-only): one statement, `StringEquals` only, the exact subject of this repo's `main` (by name or immutable IDs), audience `sts.amazonaws.com`. A fork has another repo ID, so it never matches |
+
+**A finding** is a rule ID and a place: `<commit> <file>` in history, `<file>:<line>` in issue text or a run log (`run-<id>.log`; `gh run view <id> --log` shows it). Look at it yourself. If it isn't private (your own name, already public as commit author, say), add the line exactly as printed to `scripts/public-preflight-accepted.txt` with `#` and the reason. Never accept a card last-4 match, even a coincidence (a download speed in a log): once public, the entry points readers at the digits, so delete the run or edit the text instead. If it is private, don't go public until it's dealt with: delete the run (`gh run delete <id>`), edit the comment, or, for history, decide between rewriting it (force-push, a GitHub Support request to purge the old PR refs and SHAs) and publishing a fresh copy without history.
+
+**Right after going public** (not settable while private on GitHub Free): turn on branch protection or a ruleset for `main`; under Settings → Actions → General, set "Require approval for all external contributors"; then open the README signed out.

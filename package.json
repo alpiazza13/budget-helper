@@ -26,6 +26,7 @@
     "dev:web": "pnpm --filter @budget-helper/web dev",
     "gen:openapi": "tsx apps/api/src/gen-openapi.ts",
     "secrets:gitleaks": "tsx scripts/gen-private-gitleaks.ts",
+    "public:preflight": "tsx scripts/public-preflight.ts",
     "hooks:install": "lefthook install",
     "gmail:authorize": "tsx scripts/gmail-authorize.ts",
     "fixtures:capture": "tsx scripts/fixtures-capture.ts",
