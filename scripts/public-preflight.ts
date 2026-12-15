@@ -193,8 +193,10 @@ const prNumbers = (
   .split('\n')
   .filter(Boolean);
 const replaced: string[] = [];
+const FORCE_PUSH_LIMIT = 100;
+let forcePushTruncated = 0;
 for (const n of prNumbers) {
-  const query = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){timelineItems(itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT],first:100){nodes{... on HeadRefForcePushedEvent{beforeCommit{oid}}}}}}}`;
+  const query = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){timelineItems(itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT],first:${String(FORCE_PUSH_LIMIT)}){totalCount nodes{... on HeadRefForcePushedEvent{beforeCommit{oid}}}}}}}`;
   const page = gh([
     'api',
     'graphql',
@@ -208,6 +210,7 @@ for (const n of prNumbers) {
     `n=${n}`,
   ]);
   replaced.push(...forcePushedBefores(page ?? '{}'));
+  forcePushTruncated += truncatedConnections(JSON.parse(page ?? '{}'), FORCE_PUSH_LIMIT);
 }
 // Force-pushes and branch deletions outside any PR (the activity API; one JSON array per page).
 for (const page of (
@@ -232,6 +235,13 @@ report(
   'check',
   `${commitCount} commits: branches, tags, ${String(prNumbers.length)} PR heads, ${String(replacedFetched)}/${String(replacedUnique.length)} heads left by force-pushes or branch deletions that GitHub still serves`,
 );
+if (forcePushTruncated > 0) {
+  report(
+    'Force-pushes',
+    'check',
+    `${String(forcePushTruncated)} PR(s) have more than ${String(FORCE_PUSH_LIMIT)} force-pushes: commits replaced by the earlier ones were not scanned; check those PRs by hand`,
+  );
+}
 scan('History changes', { git: SCOPE });
 
 // `gitleaks git` reads only the changes: commit and tag messages (GitHub's merge and squash messages carry PR titles
@@ -449,7 +459,7 @@ const releases = (gh(['api', 'repos/{owner}/{repo}/releases', '--jq', 'length'])
 report(
   'Tags, releases, wiki',
   'check',
-  `${String(tags)} tag(s), ${releases} release(s), wiki ${repoInfo.has_wiki ? 'ON: check its pages' : 'off'}; Projects ${repoInfo.has_projects ? 'enabled: check none is linked (needs read:project, so not checked here)' : 'off'}`,
+  `${String(tags)} tag(s), ${releases} release(s), wiki ${repoInfo.has_wiki ? 'ON: check its pages' : 'off'}; Projects ${repoInfo.has_projects ? 'enabled: check none is linked (not checked here: needs the read-only read:project scope, `gh auth refresh -s read:project`)' : 'off'}`,
 );
 
 const protection = gh(['api', `repos/${slug}/branches/main/protection`], { allowFail: true });
