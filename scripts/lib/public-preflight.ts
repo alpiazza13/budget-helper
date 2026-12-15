@@ -2,6 +2,7 @@
  * Pure helpers for `pnpm public:preflight` (issue #67): read gitleaks reports, PNG metadata, workflow triggers and the
  * deploy role's trust policy. No I/O. Nothing here returns a matched value: findings carry rule IDs and locations only.
  */
+import { inflateSync } from 'node:zlib';
 import { z } from 'zod';
 
 /** The AWS deploy role (`infra/src/deploy-stack.ts` DEPLOY_ROLE_NAME; a test keeps them equal). */
@@ -45,16 +46,32 @@ export function splitAccepted(lines: readonly string[], accepted: ReadonlySet<st
   return { open: lines.filter((l) => !accepted.has(l)), accepted: lines.filter((l) => accepted.has(l)) };
 }
 
-/**
- * `fixtures-raw/scrub-terms.txt` (`term` or `term => replacement`, `#` comments) as a PRIVATE_TERMS-style list, one
- * term per line. Every term becomes an exact (case-insensitive) value, the strictest match.
- */
-export function scrubTermsAsList(text: string): string {
-  return text
-    .split(/\r?\n/)
-    .map((l) => l.replace(/\s*=>.*$/, '').trim())
-    .filter((l) => l.length > 0 && !l.startsWith('#'))
-    .join('\n');
+/** `git rev-list --objects` lines (`<sha> <path>`; the path may contain spaces) with an image extension. */
+export function imageObjects(revListObjects: string): { sha: string; path: string }[] {
+  return revListObjects.split('\n').flatMap((line) => {
+    const space = line.indexOf(' ');
+    if (space < 0) return [];
+    const path = line.slice(space + 1);
+    return IMAGE_EXTENSIONS.test(path) ? [{ sha: line.slice(0, space), path }] : [];
+  });
+}
+
+/** The "before" commits of force-pushes and deleted branches in a page of the repository activity API. */
+const ActivityPage = z.array(z.object({ before: z.string(), activity_type: z.string() }));
+
+export function activityBefores(json: string): string[] {
+  return ActivityPage.parse(JSON.parse(json))
+    .filter(
+      (a) => (a.activity_type === 'force_push' || a.activity_type === 'branch_deletion') && !/^0+$/.test(a.before),
+    )
+    .map((a) => a.before);
+}
+
+/** Every `diff` string anywhere in a GraphQL answer: the earlier versions of edited issue/PR text (`userContentEdits`). */
+export function editDiffs(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(editDiffs);
+  if (value === null || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([k, v]) => (k === 'diff' && typeof v === 'string' ? [v] : editDiffs(v)));
 }
 
 /** The "before" commits of every force-push in a GraphQL `HeadRefForcePushedEvent` page. */
@@ -86,6 +103,34 @@ export interface PngMetadata {
   gps: boolean;
   /** EXIF tags other than colour space and pixel size (camera, dates, owner, software...). */
   exifExtraTags: number;
+  /** Text or XMP metadata names a location, a camera or when the photo was taken. */
+  sensitiveText: boolean;
+}
+
+/** XMP/text keys for a location, a camera or the capture time. */
+const SENSITIVE_TEXT =
+  /GPS|tiff:Make|tiff:Model|exif:Make|exif:Model|DateTimeOriginal|photoshop:City|Iptc4xmpCore:Location/i;
+
+/** The text of a tEXt/zTXt/iTXt chunk (keyword included), decompressed where the chunk says so. */
+function chunkText(type: string, data: Buffer): string {
+  try {
+    if (type === 'zTXt') {
+      const nul = data.indexOf(0);
+      return data.toString('latin1', 0, nul) + inflateSync(data.subarray(nul + 2)).toString('utf8');
+    }
+    if (type === 'iTXt') {
+      const nul = data.indexOf(0);
+      const compressed = data[nul + 1] === 1;
+      // keyword \0 flag method language \0 translated \0 text
+      let rest = nul + 3;
+      for (let n = 0; n < 2; n++) rest = data.indexOf(0, rest) + 1;
+      const text = data.subarray(rest);
+      return data.toString('latin1', 0, nul) + (compressed ? inflateSync(text) : text).toString('utf8');
+    }
+    return data.toString('latin1');
+  } catch {
+    return 'unreadable text chunk: GPS?'; // fail closed: an unreadable chunk counts as sensitive
+  }
 }
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -100,6 +145,7 @@ export function pngMetadata(png: Buffer): PngMetadata | undefined {
   const chunks: string[] = [];
   let gps = false;
   let exifExtraTags = 0;
+  let sensitiveText = false;
   let offset = 8;
   while (offset + 8 <= png.length) {
     const length = png.readUInt32BE(offset);
@@ -111,13 +157,17 @@ export function pngMetadata(png: Buffer): PngMetadata | undefined {
       gps ||= tags.includes(GPS_IFD_TAG);
       exifExtraTags += tags.filter((t) => !HARMLESS_EXIF_TAGS.has(t)).length;
     }
+    if (type === 'tEXt' || type === 'zTXt' || type === 'iTXt')
+      sensitiveText ||= SENSITIVE_TEXT.test(chunkText(type, data));
     offset += 12 + length;
   }
-  return { chunks, gps, exifExtraTags };
+  return { chunks, gps, exifExtraTags, sensitiveText };
 }
 
 /** Tag numbers in a TIFF-structured EXIF block (IFD0 and the Exif and GPS directories it points to). */
-function exifTags(exif: Buffer): number[] {
+function exifTags(block: Buffer): number[] {
+  // Some writers keep JPEG's `Exif\0\0` prefix in front of the TIFF header.
+  const exif = block.toString('latin1', 0, 6) === 'Exif\0\0' ? block.subarray(6) : block;
   if (exif.length < 8) return [];
   const le = exif.toString('latin1', 0, 2) === 'II';
   const u16 = (i: number) => (le ? exif.readUInt16LE(i) : exif.readUInt16BE(i));

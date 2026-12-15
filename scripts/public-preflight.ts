@@ -3,47 +3,41 @@
  *
  * Read-only checks of everything GitHub would show if this repo were made public, run before deciding (RUNBOOK
  * "Before making the repo public"):
- * - history: every commit GitHub holds (branches, tags, every PR head, and commits a force-push replaced, which GitHub
- *   still serves by SHA), scanned by gitleaks with the default rules, the private rules from the env files, and the
- *   extra terms (`fixtures-raw/scrub-terms.txt` and `--terms-file`, e.g. your copy of CI's PRIVATE_TERMS);
- * - issue and PR text (bodies, comments, review comments, reviews) and every Actions run log, with the same rules;
- * - every image ever committed: listed, metadata checked (GPS, camera tags), and copied out with `--keep-images`;
+ * - history: every commit GitHub holds (branches, tags, every PR head, and commits a force-push or a branch deletion
+ *   left behind, which GitHub still serves by SHA): changes, commit and tag messages, and file paths, scanned by
+ *   gitleaks with the private rules from the env files (which include the default rules) and the extra terms
+ *   (`fixtures-raw/scrub-terms.txt` and `--terms-file`, e.g. your copy of CI's PRIVATE_TERMS);
+ * - issue and PR text (bodies, comments, review comments, reviews, the earlier versions of edited ones, commit comments,
+ *   releases) and every Actions run log, with the same rules;
+ * - every image ever committed: listed, metadata checked (GPS, camera, capture time), copied out with `--keep-images`;
  * - workflow triggers, Actions and repo settings, commit author emails, and the deploy role's trust policy (AWS,
  *   read-only).
- * Prints rule IDs, counts and places only, never a matched value. Fetches into `refs/preflight/*` and a private temp
- * folder, both removed at the end. Exit code 1 if any check fails.
+ * Prints rule IDs, counts and places only, never a matched value. Fetches into `refs/preflight/<pid>/*` and a private
+ * temp folder, both removed at the end; local branches, tags and remotes are left alone. Exit code 1 if a check fails.
  */
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
-import { promisify } from 'node:util';
-import { parseArgs } from 'node:util';
+import { join, resolve } from 'node:path';
+import { parseArgs, promisify } from 'node:util';
 import { REPO_ROOT, mainRepoRoot, readEnvFile } from './lib/env-file.js';
 import {
   ACCEPTED_FILE,
   DEPLOY_ROLE_NAME,
-  IMAGE_EXTENSIONS,
-  parseAccepted,
-  splitAccepted,
+  activityBefores,
   describeFindings,
+  editDiffs,
   forcePushedBefores,
+  imageObjects,
   mainSubjects,
+  parseAccepted,
   parseGitleaksReport,
   pngMetadata,
   riskyTriggers,
-  scrubTermsAsList,
+  splitAccepted,
   trustPolicyProblems,
 } from './lib/public-preflight.js';
+import { parseScrubTerms } from './lib/scrub.js';
 
 const { values } = parseArgs({
   options: {
@@ -54,8 +48,10 @@ const { values } = parseArgs({
   },
 });
 
-const REF_NS = 'refs/preflight';
-const SCOPE = ['--remotes=origin', `--glob=${REF_NS}/*`, '--tags'];
+// Everything GitHub holds is fetched under one per-run namespace (refs are shared by every worktree; two runs can't
+// delete each other's), so the scope never depends on how fresh the local remote-tracking branches are.
+const REF_NS = `refs/preflight/${String(process.pid)}`;
+const SCOPE = [`--glob=${REF_NS}/*`];
 const LOG_CONCURRENCY = 8;
 
 type Status = 'ok' | 'FAIL' | 'check';
@@ -86,15 +82,14 @@ function run(cmd: string, args: string[], opts: { allowFail?: boolean } = {}): s
 const runAsync = promisify(execFile);
 const gh = (args: string[], opts?: { allowFail?: boolean }) => run('gh', args, opts);
 
-const tmp = mkdtempSync(join(tmpdir(), 'bh-preflight-'));
-chmodSync(tmp, 0o700);
+const tmp = mkdtempSync(join(tmpdir(), 'bh-preflight-')); // 0700: it holds private text and the generated rules
 const cleanup = () => {
   rmSync(tmp, { recursive: true, force: true });
   const refs = run('git', ['for-each-ref', '--format=delete %(refname)', REF_NS], { allowFail: true }) ?? '';
   if (refs) execFileSync('git', ['update-ref', '--stdin'], { cwd: REPO_ROOT, input: refs });
 };
 process.on('exit', cleanup);
-process.on('SIGINT', () => process.exit(130));
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => process.exit(130));
 
 for (const tool of ['gh', 'gitleaks', 'git']) {
   if (
@@ -114,14 +109,19 @@ if (values['terms-file'] && !existsSync(resolve(values['terms-file']))) {
 console.log('Rule sets');
 const privateToml = join(tmp, 'private.toml');
 run('pnpm', ['-s', 'secrets:gitleaks', '--out', privateToml]);
+// scrub-terms.txt lines are `term` or `term => replacement`; each term becomes an exact value. The terms file is
+// already one term per line (PRIVATE_TERMS format).
+const scrubTermsFile = join(mainRepoRoot(), 'fixtures-raw', 'scrub-terms.txt');
 const extraTerms = [
-  join(mainRepoRoot(), 'fixtures-raw', 'scrub-terms.txt'),
-  ...(values['terms-file'] ? [resolve(values['terms-file'])] : []),
-]
-  .filter((f) => existsSync(f))
-  .map((f) => (basename(f) === 'scrub-terms.txt' ? scrubTermsAsList(readFileSync(f, 'utf8')) : readFileSync(f, 'utf8')))
-  .join('\n');
-const ruleSets: { name: string; config?: string }[] = [{ name: 'default' }, { name: 'private', config: privateToml }];
+  existsSync(scrubTermsFile)
+    ? parseScrubTerms(readFileSync(scrubTermsFile, 'utf8'))
+        .map((t) => t.term)
+        .join('\n')
+    : '',
+  values['terms-file'] ? readFileSync(resolve(values['terms-file']), 'utf8') : '',
+].join('\n');
+// Both generated configs extend gitleaks' default rules, so the defaults run with each (a default finding shows twice).
+const ruleSets: { name: string; config: string }[] = [{ name: 'private + default', config: privateToml }];
 if (extraTerms.trim()) {
   const extraToml = join(tmp, 'extra.toml');
   execFileSync('pnpm', ['-s', 'secrets:gitleaks', '--terms-stdin', '--out', extraToml], {
@@ -143,8 +143,7 @@ function scan(area: string, target: { git: string[] } | { dir: string }) {
       'git' in target
         ? ['git', '--no-banner', '--redact', `--log-opts=${target.git.join(' ')}`]
         : ['dir', '--no-banner', '--redact'];
-    if (set.config) args.push('-c', set.config);
-    args.push('--report-format', 'json', '--report-path', out, 'git' in target ? '.' : target.dir);
+    args.push('-c', set.config, '--report-format', 'json', '--report-path', out, 'git' in target ? '.' : target.dir);
     const r = spawnSync('gitleaks', args, { cwd: REPO_ROOT, stdio: 'ignore' });
     if (!existsSync(out) || (r.status !== 0 && r.status !== 1)) {
       report(`${area} (${set.name})`, 'FAIL', `gitleaks could not run (exit ${String(r.status)})`);
@@ -178,7 +177,15 @@ const slug = `${repoInfo.owner.login}/${repoInfo.name}`;
 console.log(`Repository is ${repoInfo.visibility}.\n`);
 
 // ---- History --------------------------------------------------------------------------------------------------------
-run('git', ['fetch', '--quiet', '--tags', 'origin', `+refs/pull/*/head:${REF_NS}/pr/*`]);
+run('git', [
+  'fetch',
+  '--quiet',
+  '--no-tags',
+  'origin',
+  `+refs/heads/*:${REF_NS}/heads/*`,
+  `+refs/tags/*:${REF_NS}/tags/*`,
+  `+refs/pull/*/head:${REF_NS}/pr/*`,
+]);
 const prNumbers = (
   gh(['pr', 'list', '--state', 'all', '--limit', '1000', '--json', 'number', '--jq', '.[].number']) ?? ''
 )
@@ -201,8 +208,18 @@ for (const n of prNumbers) {
   ]);
   replaced.push(...forcePushedBefores(page ?? '{}'));
 }
+// Force-pushes and branch deletions outside any PR (the activity API; one JSON array per page).
+for (const page of (
+  gh(['api', '--paginate', 'repos/{owner}/{repo}/activity?per_page=100', '--jq', '[.[] | {before, activity_type}]']) ??
+  ''
+)
+  .split('\n')
+  .filter(Boolean)) {
+  replaced.push(...activityBefores(page));
+}
 let replacedFetched = 0;
-for (const sha of replaced) {
+const replacedUnique = [...new Set(replaced)];
+for (const sha of replacedUnique) {
   if (
     run('git', ['fetch', '--quiet', 'origin', `+${sha}:${REF_NS}/replaced/${sha}`], { allowFail: true }) !== undefined
   )
@@ -212,9 +229,26 @@ const commitCount = (run('git', ['rev-list', '--count', ...SCOPE]) ?? '0').trim(
 report(
   'History in scope',
   'check',
-  `${commitCount} commits: branches, tags, ${String(prNumbers.length)} PR heads, ${String(replacedFetched)}/${String(replaced.length)} force-pushed-away heads GitHub still serves`,
+  `${commitCount} commits: branches, tags, ${String(prNumbers.length)} PR heads, ${String(replacedFetched)}/${String(replacedUnique.length)} heads left by force-pushes or branch deletions that GitHub still serves`,
 );
-scan('History', { git: SCOPE });
+scan('History changes', { git: SCOPE });
+
+// `gitleaks git` reads only the changes: commit and tag messages (GitHub's merge and squash messages carry PR titles
+// and bodies) and file paths are scanned as text.
+const historyDir = join(tmp, 'history');
+mkdirSync(historyDir);
+writeFileSync(join(historyDir, 'commit-messages.txt'), run('git', ['log', ...SCOPE, '--format=%H%n%B']) ?? '');
+writeFileSync(
+  join(historyDir, 'tag-messages.txt'),
+  run('git', ['for-each-ref', '--format=%(refname:short)%0a%(contents)', `${REF_NS}/tags`]) ?? '',
+);
+writeFileSync(
+  join(historyDir, 'paths.txt'),
+  [...new Set((run('git', ['log', ...SCOPE, '--name-only', '--format=']) ?? '').split('\n').filter(Boolean))].join(
+    '\n',
+  ),
+);
+scan('History messages and paths', { dir: historyDir });
 
 const authors = (run('git', ['log', ...SCOPE, '--format=%ae']) ?? '').split('\n').filter(Boolean);
 const notNoreply = authors.filter((a) => !a.endsWith('@users.noreply.github.com'));
@@ -225,32 +259,30 @@ report(
 );
 
 // ---- Images ---------------------------------------------------------------------------------------------------------
-const images = (run('git', ['rev-list', '--objects', ...SCOPE]) ?? '')
-  .split('\n')
-  .map((l) => l.split(' '))
-  .filter(([, p]) => p !== undefined && IMAGE_EXTENSIONS.test(p))
-  .map(([sha, p]) => ({ sha: sha ?? '', path: p ?? '' }));
-// Objects reachable from branches and tags: an image outside this set is only in a force-pushed-away commit, which no
-// longer shows in the repo but which GitHub still serves to anyone with its SHA.
+const images = imageObjects(run('git', ['rev-list', '--objects', ...SCOPE]) ?? '');
+// Objects reachable from branches and tags: an image outside this set is only in a commit a force-push or a branch
+// deletion left behind, which no longer shows in the repo but which GitHub still serves to anyone with its SHA.
 const onBranches = new Set(
-  (run('git', ['rev-list', '--objects', '--remotes=origin', '--tags']) ?? '').split('\n').map((l) => l.split(' ')[0]),
+  (run('git', ['rev-list', '--objects', `--glob=${REF_NS}/heads/*`, `--glob=${REF_NS}/tags/*`]) ?? '')
+    .split('\n')
+    .map((l) => l.split(' ')[0]),
 );
 const imageLines: string[] = [];
 let imageProblems = 0;
 const keepDir = values['keep-images'] ? resolve(values['keep-images']) : undefined;
-if (keepDir) mkdirSync(keepDir, { recursive: true });
+if (keepDir) mkdirSync(keepDir, { recursive: true, mode: 0o700 });
 for (const img of images) {
   const blob = execFileSync('git', ['cat-file', 'blob', img.sha], { cwd: REPO_ROOT, maxBuffer: 1 << 28 });
   const meta = pngMetadata(blob);
-  const risky = meta !== undefined && (meta.gps || meta.exifExtraTags > 0);
+  const risky = meta !== undefined && (meta.gps || meta.exifExtraTags > 0 || meta.sensitiveText);
   if (risky) imageProblems++;
   const metaText =
     meta === undefined
       ? 'not a PNG: check its metadata by hand'
       : meta.chunks.length === 0
         ? 'no metadata'
-        : `${meta.chunks.join(' ')}${meta.gps ? ', GPS LOCATION' : ''}${meta.exifExtraTags ? `, ${String(meta.exifExtraTags)} other EXIF tag(s)` : ''}`;
-  const where = onBranches.has(img.sha) ? '' : ', ONLY in a force-pushed-away commit';
+        : `${meta.chunks.join(' ')}${meta.gps ? ', GPS LOCATION' : ''}${meta.exifExtraTags ? `, ${String(meta.exifExtraTags)} other EXIF tag(s)` : ''}${meta.sensitiveText ? ', LOCATION/CAMERA/TIME in text metadata' : ''}`;
+  const where = onBranches.has(img.sha) ? '' : ', ONLY in a commit no branch or tag holds';
   imageLines.push(`${img.sha.slice(0, 8)} ${img.path} (${metaText}${where})`);
   if (keepDir) writeFileSync(join(keepDir, `${img.sha.slice(0, 8)}_${img.path.replaceAll('/', '_')}`), blob);
 }
@@ -297,6 +329,46 @@ writeFileSync(
     )
     .join(''),
 );
+dump('commit-comments.txt', [
+  'repos/{owner}/{repo}/comments?per_page=100',
+  '--jq',
+  '.[] | "\\(.html_url)\\n\\(.body // "")\\n"',
+]);
+// Earlier versions of edited text stay readable in the "edited" menu once public. Limits per item (50 edits, 50
+// comments or reviews, 50 comments per review) keep the query under GitHub's node limit.
+const editsQuery = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issueOrPullRequest(number:$n){
+  ... on Issue { userContentEdits(first:50){nodes{diff}} comments(first:50){nodes{userContentEdits(first:50){nodes{diff}}}} }
+  ... on PullRequest { userContentEdits(first:50){nodes{diff}} comments(first:50){nodes{userContentEdits(first:50){nodes{diff}}}}
+    reviews(first:50){nodes{userContentEdits(first:50){nodes{diff}} comments(first:50){nodes{userContentEdits(first:50){nodes{diff}}}}}} }
+}}}`;
+const allNumbers = (
+  gh(['api', '--paginate', 'repos/{owner}/{repo}/issues?state=all&per_page=100', '--jq', '.[].number']) ?? ''
+)
+  .split('\n')
+  .filter(Boolean);
+let editCount = 0;
+writeFileSync(
+  join(textDir, 'edit-history.txt'),
+  allNumbers
+    .map((n) => {
+      const answer = gh([
+        'api',
+        'graphql',
+        '-f',
+        `query=${editsQuery}`,
+        '-f',
+        `o=${repoInfo.owner.login}`,
+        '-f',
+        `r=${repoInfo.name}`,
+        '-F',
+        `n=${n}`,
+      ]);
+      const diffs = editDiffs(JSON.parse(answer ?? '{}'));
+      editCount += diffs.length;
+      return diffs.map((d) => `#${n} edit\n${d}\n`).join('');
+    })
+    .join(''),
+);
 writeFileSync(
   join(textDir, 'releases.txt'),
   gh([
@@ -307,7 +379,9 @@ writeFileSync(
     '.[] | "\\(.name // "")\\n\\(.body // "")\\n"',
   ]) ?? '',
 );
-scan(`Issue/PR text (${String(prNumbers.length)} PRs and the issues)`, { dir: textDir });
+scan(`Issue/PR text (${String(allNumbers.length)} issues and PRs, ${String(editCount)} earlier versions)`, {
+  dir: textDir,
+});
 
 // ---- Actions run logs -----------------------------------------------------------------------------------------------
 const logDir = join(tmp, 'logs');
