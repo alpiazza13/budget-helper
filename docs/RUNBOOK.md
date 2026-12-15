@@ -135,17 +135,17 @@ The repo is private. Making it public shows everything GitHub holds, not only to
 
 ```bash
 aws sso login --profile budget-helper   # only for the deploy-role check; or pass --skip-aws
-pnpm public:preflight --keep-images /tmp/bh-images
+pnpm public:preflight --keep-images ~/bh-preflight-images   # delete that folder when you're done
 ```
 
-It changes nothing: it fetches into `refs/preflight/*` and a private temp folder and removes both at the end, and prints rule IDs, counts and places, never a matched value. About two minutes (it downloads every Actions log). Exit code 1 if any check fails (`✗`); `•` lines are for you to look at.
+It changes nothing: it fetches what GitHub holds into `refs/preflight/<pid>/*` and a private temp folder and removes both at the end (local branches, tags and remotes are left alone), and prints rule IDs, counts and places, never a matched value. About two minutes (it downloads every Actions log). Exit code 1 if any check fails (`✗`); `•` lines are for you to look at.
 
 | Check | What it covers |
 |---|---|
-| History | every commit on branches and tags, every PR head (`refs/pull/*/head`), and the commits a force-push replaced: GitHub still serves those by SHA, so a rewrite doesn't remove them (only a GitHub Support request purges them) |
-| Rule sets | the default gitleaks rules; the private rules from every env file (`pnpm secrets:gitleaks`); extra terms from `fixtures-raw/scrub-terms.txt` and `--terms-file` (one term per line, PRIVATE_TERMS format: give your copy of CI's PRIVATE_TERMS, which may hold terms no env file has) |
-| Issue/PR text, Actions logs | titles, bodies, comments, review comments, reviews, release notes, and every run log still downloadable, with the same rule sets |
-| Images | every version of every image ever committed: PNG metadata (a GPS location or camera tags fail the check), and whether it is only in a force-pushed-away commit. Gitleaks can't read images: open each one in the `--keep-images` folder |
+| History | every commit on GitHub's branches and tags (fetched fresh, not your local view), every PR head (`refs/pull/*/head`), and the heads force-pushes and branch deletions left behind (from the PR timelines and the repository activity API): GitHub still serves those by SHA, so a rewrite doesn't remove them (only a GitHub Support request purges them). Scanned: the changes, and as text the commit and tag messages (GitHub's merge and squash messages carry PR titles) and every file path. Not scanned: changes made only while resolving a merge conflict (gitleaks shows no diff for merges) |
+| Rule sets | the private rules from every env file (`pnpm secrets:gitleaks`, which include gitleaks' default rules); extra terms from `fixtures-raw/scrub-terms.txt` and `--terms-file` (one term per line, PRIVATE_TERMS format: give your copy of CI's PRIVATE_TERMS, which may hold terms no env file has) |
+| Issue/PR text, Actions logs | titles, bodies, comments, review comments, reviews, the earlier versions of edited ones (anyone can read those once public; up to 50 per item), commit comments, release notes, and every run log still downloadable, with the same rule sets |
+| Images | every version of every image ever committed: PNG metadata (a GPS location, camera tags, or a location, camera or capture time in XMP/text fail the check), and whether it is only in a commit no branch or tag holds. Gitleaks can't read images: open each one in the `--keep-images` folder |
 | Commit author emails | how many commits carry an address that isn't GitHub's noreply one (owner decision 2026-12-15: accepted) |
 | Settings | no workflow trigger that runs with secrets on fork input (`pull_request_target`, `workflow_run`, `issue_comment`); `GITHUB_TOKEN` read-only by default; tags, releases, wiki, Projects |
 | Deploy role trust | `budget-helper-github-deploy` (AWS, read-only): one statement, `StringEquals` only, the exact subject of this repo's `main` (by name or immutable IDs), audience `sts.amazonaws.com`. A fork has another repo ID, so it never matches |
