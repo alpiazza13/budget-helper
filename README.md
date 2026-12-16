@@ -19,7 +19,7 @@ The whole stack in one place. Versions are in the `package.json` files; how the 
 | Parsing, dates and IDs | postal-mime (MIME parsing), `@date-fns/tz` (New York dates), ulid |
 | AI | Anthropic API (Claude Haiku 5.5, structured outputs) through `@anthropic-ai/sdk` |
 | Google | Gmail API (OAuth refresh token), Sheets API (service account), Google OIDC sign-in (authorization code with PKCE) |
-| Data | DynamoDB (on-demand; conditional writes for optimistic concurrency and atomic counters), S3 (raw emails) |
+| Data | DynamoDB (on-demand; conditional writes for optimistic concurrency, lease locks and atomic counters; transactions), S3 (raw emails) |
 | Hosting (AWS, defined in CDK) | Lambda (API and sync worker), API Gateway HTTP API, CloudFront, S3, DynamoDB, EventBridge Scheduler, SSM Parameter Store, ACM, CloudWatch alarms with SNS, IAM |
 | CI/CD | GitHub Actions: CI on every PR; deploys started by hand, with AWS credentials from GitHub OIDC (no stored keys) |
 | Testing | Vitest, Testing Library, MSW, jsdom, Playwright (end-to-end tests and the screenshots) |
