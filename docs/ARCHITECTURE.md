@@ -1,6 +1,6 @@
 # Budget Helper — Architecture
 
-Companion to [DESIGN.md](DESIGN.md). This file describes *how* the system is built: components, repo layout, data model, API, and the main flows.
+Companion to [DESIGN.md](DESIGN.md). This file describes *how* the system is built: components, repo layout, data model, API, and the main flows. The full list of libraries and services is the README's [Tech stack](../README.md#tech-stack).
 
 ## 1. System overview
 
