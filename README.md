@@ -6,6 +6,27 @@ Reads purchase and payment notification emails from a dedicated Gmail inbox, tur
 - Runs locally first; hosts on AWS serverless for roughly $0–2/month.
 - Sign-in with Google; only allowlisted users can see anything.
 
+## Tech stack
+
+The whole stack in one place. Versions are in the `package.json` files; how the pieces fit together is in [ARCHITECTURE](docs/ARCHITECTURE.md).
+
+| Area | Tools |
+|---|---|
+| Language and repo | TypeScript (strict), Node 24, pnpm workspaces (monorepo), tsx, esbuild |
+| Web app | React, Vite, Tailwind CSS, shadcn/ui on Radix, TanStack Query, React Router, openapi-fetch, sonner, lucide-react |
+| API | Hono with `@hono/zod-openapi` (OpenAPI 3.1, Swagger UI) and a generated TypeScript client (openapi-typescript); jose for the session JWT |
+| Validation | Zod at every boundary: HTTP, DynamoDB, config, AI output, Sheets reads |
+| Parsing, dates and IDs | postal-mime (MIME parsing), `@date-fns/tz` (New York dates), ulid |
+| AI | Anthropic API (Claude Haiku 5.5, structured outputs) through `@anthropic-ai/sdk` |
+| Google | Gmail API (OAuth refresh token), Sheets API (service account), Google OIDC sign-in (authorization code with PKCE) |
+| Data | DynamoDB (on-demand; conditional writes for optimistic concurrency, lease locks and atomic counters; transactions), S3 (raw emails) |
+| Hosting (AWS, defined in CDK) | Lambda (API and sync worker), API Gateway HTTP API, CloudFront, S3, DynamoDB, EventBridge Scheduler, SSM Parameter Store, ACM, CloudWatch alarms with SNS, IAM |
+| CI/CD | GitHub Actions: CI on every PR; deploys started by hand, with AWS credentials from GitHub OIDC (no stored keys) |
+| Testing | Vitest, Testing Library, MSW, jsdom, Playwright (end-to-end tests and the screenshots) |
+| Code quality and secrets | ESLint (typescript-eslint), Prettier, lefthook and lint-staged (git hooks), gitleaks (public and generated private rules) |
+| Local development | Docker Compose (DynamoDB Local), git worktrees for parallel sessions |
+| AI-assisted development | Claude Code with project skills (`/implement`, `/ask`), a reviewer subagent, and architecture decision records ([docs/adr/](docs/adr/)) |
+
 ## Screenshots
 
 Made-up demo data (`pnpm screenshots`, see [LOCAL_DEV](docs/LOCAL_DEV.md#screenshots)).
