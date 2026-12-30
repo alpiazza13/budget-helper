@@ -4843,6 +4843,12 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "periods": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [
@@ -4852,7 +4858,8 @@
                 "categories",
                 "methods",
                 "locations",
-                "groceryStores"
+                "groceryStores",
+                "periods"
               ],
               "additionalProperties": false
             }

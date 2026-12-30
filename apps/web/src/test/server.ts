@@ -30,6 +30,7 @@ export const TABS = {
       methods: ['Card A', 'Card B', 'Venmo'],
       locations: [],
       groceryStores: ['corner grocer', "market & co's"],
+      periods: ['2026', 'Jan'],
     },
     {
       tabKey: 'partner_spending',
@@ -39,6 +40,7 @@ export const TABS = {
       methods: ['Card C', 'Venmo'],
       locations: [],
       groceryStores: ['corner grocer', "market & co's"],
+      periods: ['2026', 'Nov'],
     },
     {
       tabKey: 'calcio',
@@ -48,6 +50,7 @@ export const TABS = {
       methods: [],
       locations: ['Field B', 'Field A'],
       groceryStores: [],
+      periods: [],
     },
     {
       tabKey: 'mfa_money',
@@ -66,6 +69,7 @@ export const TABS = {
       methods: [],
       locations: [],
       groceryStores: [],
+      periods: [],
     },
   ],
 };

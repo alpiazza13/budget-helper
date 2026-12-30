@@ -217,6 +217,11 @@ export const TabMeta = z.strictObject({
    * the sheet's order. Empty for calcio and MFA money, when the tab isn't configured, or when it couldn't be read.
    */
   groceryStores: z.array(z.string()),
+  /**
+   * Period options (spending tabs): distinct values from that tab's rows dated in the past 365 days, most recently
+   * used first. Empty for calcio and MFA money or when no recent values are available.
+   */
+  periods: z.array(z.string()),
 });
 export type TabMeta = z.infer<typeof TabMeta>;
 

@@ -3263,6 +3263,7 @@ export interface components {
                 headers: string[];
                 locations: string[];
                 methods: string[];
+                periods: string[];
                 /** @enum {string} */
                 tabKey: "spending" | "partner_spending" | "calcio" | "mfa_money";
             }[];

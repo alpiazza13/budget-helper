@@ -44,6 +44,7 @@ const TAB_KEYS = TabKey.options;
 
 export function OperationFields({ index, draft, errors, tabs, disabled, onChange, onRemove, priceBefore }: Props) {
   const tab = tabOf(draft);
+  const choices = choicesFor(tabs, draft.type === 'append-spending' ? draft.tabKey : tab);
   const labels = useTabLabels();
   const mfaPeople = useMfaPeople();
   const title =
@@ -110,9 +111,10 @@ export function OperationFields({ index, draft, errors, tabs, disabled, onChange
               fields={draft.fields}
               errors={errors}
               disabled={disabled || draft.tabKey === null}
-              categories={choicesFor(tabs, draft.tabKey).categories}
-              methods={choicesFor(tabs, draft.tabKey).methods}
-              groceryStores={choicesFor(tabs, draft.tabKey).groceryStores ?? []}
+              categories={choices.categories}
+              methods={choices.methods}
+              groceryStores={choices.groceryStores ?? []}
+              periods={choices.periods}
               onChange={(fields) => {
                 onChange({ ...draft, fields });
               }}
@@ -131,6 +133,7 @@ function SpendingInputs({
   categories,
   methods,
   groceryStores,
+  periods,
   onChange,
 }: {
   fields: SpendingFields;
@@ -139,9 +142,11 @@ function SpendingInputs({
   categories: readonly string[];
   methods: readonly string[];
   groceryStores: readonly string[];
+  periods: readonly string[];
   onChange: (f: SpendingFields) => void;
 }) {
-  const storePick = periodIsStorePick(f.description, { categories, methods, groceryStores });
+  const storePick = periodIsStorePick(f.description, { categories, methods, groceryStores, periods });
+  const periodPick = !isGroceries(f.description) && periods.length > 0;
   const untracked = storePick && f.period.trim() !== '' && !groceryStores.includes(f.period.trim());
   const set = (k: keyof SpendingFields) => (v: string) => {
     onChange({ ...f, [k]: v });
@@ -201,6 +206,17 @@ function SpendingInputs({
           allowNew="Store not in list…"
           newMark="not tracked"
           {...(untracked ? { hint: 'Not in Grocery stores tracked' } : {})}
+          error={errors['period']}
+          disabled={disabled}
+          onChange={set('period')}
+        />
+      ) : periodPick ? (
+        <PickField
+          label="Period"
+          value={f.period}
+          options={periods}
+          placeholder="Pick a period"
+          allowNew="New period…"
           error={errors['period']}
           disabled={disabled}
           onChange={set('period')}

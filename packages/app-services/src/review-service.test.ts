@@ -804,6 +804,7 @@ describe('tabs and rules', () => {
       methods: [],
       locations: [],
       groceryStores: [],
+      periods: [],
     });
     // A sheet failure afterwards still serves the cached vocabulary.
     sheets.failReads = new Error('down');
@@ -824,6 +825,16 @@ describe('tabs and rules', () => {
     expect((await service().tabs())[0]?.categories).toEqual(['Groceries', 'Dining Out']);
     clock.advance(VOCAB_TTL_MS + 1);
     expect((await service().tabs())[0]).toMatchObject({ categories: ['Groceries'], methods: ['Cash'] });
+  });
+
+  it('tab metadata: Period values are scoped to each spending tab', async () => {
+    sheets.type('spending', 2, spendingRow({ date: '2026-11-18', period: 'November' }));
+    sheets.type('spending', 3, spendingRow({ date: '2026-11-20', period: '2026' }));
+    sheets.type('partner_spending', 2, spendingRow({ date: '2026-11-19', period: 'October' }));
+
+    const tabs = await service().tabs();
+
+    expect(tabs.map((t) => t.periods)).toEqual([['2026', 'November'], ['October'], [], []]);
   });
 
   it('tab metadata: the grocery store list on both spending tabs only, cached 15 min (issue #43)', async () => {

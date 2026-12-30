@@ -334,8 +334,50 @@ describe('groceries Period (issue #43)', () => {
     expect(screen.queryByText('Not in Grocery stores tracked')).not.toBeInTheDocument();
   });
 
-  it('other descriptions keep the plain Period box', async () => {
+  it('offers recent Period options for the selected tab and allows a new value', async () => {
     serveOne(suggestion());
+    const { user } = renderApp(`/suggestions/${ID1}`);
+    await user.click(await screen.findByRole('combobox', { name: 'Period' }));
+    expect(await screen.findByRole('option', { name: 'Jan' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Nov' })).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+
+    await user.click(await screen.findByRole('combobox', { name: 'Tab' }));
+    await user.click(await screen.findByRole('option', { name: 'Partner spending' }));
+    await user.click(await screen.findByRole('combobox', { name: 'Period' }));
+    expect(await screen.findByRole('option', { name: 'Nov' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Jan' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('option', { name: '+ New period…' }));
+    await user.type(await screen.findByRole('textbox', { name: 'Period' }), 'Feb');
+    await user.click(screen.getByRole('button', { name: 'Back to list' }));
+    expect(await screen.findByRole('combobox', { name: 'Period' })).toHaveTextContent('Feb(new)');
+  });
+
+  it('keeps a current Period value that is not in the list', async () => {
+    serveOne(
+      suggestion({
+        operations: [
+          {
+            type: 'append',
+            tabKey: 'spending',
+            row: { ...purchaseRow, period: 'Legacy' },
+          },
+        ],
+      }),
+    );
+    renderApp(`/suggestions/${ID1}`);
+    expect(await screen.findByRole('combobox', { name: 'Period' })).toHaveTextContent('Legacy(new)');
+  });
+
+  it('keeps groceries as a text field when its store list is off, even when tab Periods exist', async () => {
+    server.use(
+      http.get('*/api/meta/tabs', () =>
+        HttpResponse.json({
+          tabs: TABS.tabs.map((tab) => (tab.tabKey === 'spending' ? { ...tab, groceryStores: [] } : tab)),
+        }),
+      ),
+    );
+    serveOne(groceries());
     renderApp(`/suggestions/${ID1}`);
     expect(await screen.findByRole('textbox', { name: 'Period' })).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Period' })).not.toBeInTheDocument();
