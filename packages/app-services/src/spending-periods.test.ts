@@ -1,9 +1,8 @@
 import type { SpendingTabKey } from '@budget-helper/contracts';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { VOCAB_TTL_MS } from './tab-lists.js';
 import { T0, spendingRow } from './testing/builders.js';
 import { CapturingLogger, FakeClock, FakeMeta, FakeSheetBook } from './testing/fakes.js';
-import { loadSpendingPeriods } from './spending-periods.js';
+import { loadSpendingPeriods, SPENDING_PERIODS_TTL_MS } from './spending-periods.js';
 
 let clock: FakeClock;
 let meta: FakeMeta;
@@ -56,10 +55,22 @@ describe('loadSpendingPeriods', () => {
     expect(await load()).toEqual(['Within scan']);
   });
 
+  it('refreshes the list after 15 minutes', async () => {
+    sheets.type('spending', 2, spendingRow({ period: 'Old' }));
+    expect(await load()).toEqual(['Old']);
+    sheets.type('spending', 3, spendingRow({ period: 'New' }));
+
+    clock.advance(SPENDING_PERIODS_TTL_MS - 1);
+    expect(await load()).toEqual(['Old']);
+
+    clock.advance(1);
+    expect(await load()).toEqual(['New', 'Old']);
+  });
+
   it('uses stale cached periods if reading rows fails', async () => {
     sheets.type('spending', 2, spendingRow({ period: 'November' }));
     const periods = await load();
-    clock.advance(VOCAB_TTL_MS + 1);
+    clock.advance(SPENDING_PERIODS_TTL_MS + 1);
     sheets.failReads = new Error('down');
 
     expect(await load()).toEqual(periods);

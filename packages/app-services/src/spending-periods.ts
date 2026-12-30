@@ -1,6 +1,6 @@
 /**
  * Spending tabs' Period options for the editor (issue #74): distinct values from the past year, most recently used
- * first. Reads at most the last 500 rows per tab and caches the list in that tab's Meta `vocab#<tab>` item for 6 h.
+ * first. Reads at most the last 500 rows per tab and caches the list in that tab's Meta `vocab#<tab>` item for 15 min.
  * A failed read uses the stale cache or an empty list. Never writes to Sheets or throws for an unavailable list.
  */
 import type { SpendingTabKey, VocabCache } from '@budget-helper/contracts';
@@ -11,6 +11,7 @@ import type { Clock, MetaRepo } from './ports/persistence.js';
 import { VOCAB_TTL_MS } from './tab-lists.js';
 
 export const SPENDING_PERIOD_SCAN_ROWS = 500;
+export const SPENDING_PERIODS_TTL_MS = 15 * 60_000;
 
 export interface SpendingPeriodsDeps {
   meta: Pick<MetaRepo, 'getVocab' | 'putVocab'>;
@@ -29,7 +30,7 @@ export async function loadSpendingPeriods(
   if (
     cached?.periods !== undefined &&
     cached.periodsFetchedAt !== undefined &&
-    clock.now().getTime() - Date.parse(cached.periodsFetchedAt) < VOCAB_TTL_MS
+    clock.now().getTime() - Date.parse(cached.periodsFetchedAt) < SPENDING_PERIODS_TTL_MS
   )
     return cached.periods;
 
