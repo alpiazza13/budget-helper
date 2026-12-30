@@ -138,6 +138,8 @@ export async function loadTabLists(deps: TabListsDeps, tab: SpendingTabKey, opts
     categories: [...fresh.categories],
     categorySource: fresh.categorySource,
     ...(fresh.methodSource === 'dropdown' ? { methods: [...fresh.methods] } : {}),
+    ...(cached?.periods === undefined ? {} : { periods: cached.periods }),
+    ...(cached?.periodsFetchedAt === undefined ? {} : { periodsFetchedAt: cached.periodsFetchedAt }),
     fetchedAt: clock.now().toISOString(),
   };
   await meta.putVocab(entry).catch((e: unknown) => {

@@ -280,6 +280,9 @@ export const VocabCache = z.strictObject({
    * `categories` is empty. Additive, no schema bump.
    */
   locations: z.array(z.string()).optional(),
+  /** Spending tabs only (issue #74): Period values from rows dated in the past year, cached independently for 6 h. */
+  periods: z.array(z.string()).optional(),
+  periodsFetchedAt: IsoDateTime.optional(),
   fetchedAt: IsoDateTime,
 });
 export type VocabCache = z.infer<typeof VocabCache>;

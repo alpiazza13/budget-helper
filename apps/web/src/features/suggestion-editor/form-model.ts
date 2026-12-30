@@ -73,9 +73,11 @@ export interface Choices {
   methods: readonly string[];
   /** Period options of a `groceries` row (issue #43); absent or empty when the list is off or couldn't be read. */
   groceryStores?: readonly string[];
+  /** Period options for the selected spending tab (issue #74). */
+  periods: readonly string[];
 }
 
-export const NO_CHOICES: Choices = { categories: [], methods: [] };
+export const NO_CHOICES: Choices = { categories: [], methods: [], periods: [] };
 
 /** The Period error of a `groceries` row left blank (issue #43, owner decision: required). */
 export const GROCERIES_PERIOD_ERROR = 'Pick the store: a groceries row needs one';
@@ -291,7 +293,9 @@ export function tabOf(d: OpDraft): TabKey | null {
 
 export function choicesFor(tabs: readonly TabMeta[] | undefined, tab: TabKey | null): Choices {
   const meta = tabs?.find((t) => t.tabKey === tab);
-  return meta ? { categories: meta.categories, methods: meta.methods, groceryStores: meta.groceryStores } : NO_CHOICES;
+  return meta
+    ? { categories: meta.categories, methods: meta.methods, groceryStores: meta.groceryStores, periods: meta.periods }
+    : NO_CHOICES;
 }
 
 /** The options a pick field shows: the list, or (only when the list is empty) the current value by itself. */

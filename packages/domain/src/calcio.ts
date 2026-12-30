@@ -12,6 +12,7 @@ import type { CalcioExtraction, LocalDate, MemoryEntry, SheetCalcioRow, Warning 
 import { MAX_CALCIO_NOTES } from '@budget-helper/contracts';
 import { addDays, localDateFrom } from './dates.js';
 import { MASK } from './redact.js';
+import { recentDistinctValues } from './recent-values.js';
 
 /** The AI's date must be within this many days before the email's New York send date (and not after it). */
 export const CALCIO_DATE_WINDOW_DAYS = 14;
@@ -202,21 +203,14 @@ export function calcioVenue(
  * then later row). Case-insensitive; each venue keeps its most recent spelling. Blank and `unknown` are left out.
  */
 export function recentLocations(rows: readonly SheetCalcioRow[], today: LocalDate): string[] {
-  const from = addDays(today, -LOCATION_LIST_DAYS);
-  const recent = rows
-    .map((row, index) => ({ row, index }))
-    .filter(({ row }) => row.date >= from && row.date <= today && isVenue(row.location))
-    .sort((a, b) => b.row.date.localeCompare(a.row.date) || b.index - a.index);
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const { row } of recent) {
-    const name = row.location.trim();
-    const k = name.toLowerCase();
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push(name);
-  }
-  return out;
+  return recentDistinctValues(
+    rows,
+    today,
+    LOCATION_LIST_DAYS,
+    (row) => row.date,
+    (row) => (isVenue(row.location) ? row.location : undefined),
+    (name) => name.toLowerCase(),
+  );
 }
 
 /** The notes column's limit; longer notes are cut and flagged. */

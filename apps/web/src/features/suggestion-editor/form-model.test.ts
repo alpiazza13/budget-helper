@@ -27,7 +27,7 @@ import {
 } from './form-model';
 
 const tabs = TABS.tabs as TabMeta[];
-const spendingChoices = { categories: ['Groceries', 'Dining'], methods: ['Card A', 'Venmo'] };
+const spendingChoices = { categories: ['Groceries', 'Dining'], methods: ['Card A', 'Venmo'], periods: [] };
 
 const append: Operation = {
   type: 'append',
@@ -97,6 +97,7 @@ describe('spending rows', () => {
     expect(periodIsStorePick('groceries', spendingChoices)).toBe(false);
     expect(periodIsStorePick('groceries', { ...spendingChoices, groceryStores: [] })).toBe(false);
     expect(choicesFor(tabs, 'spending').groceryStores).toEqual(['corner grocer', "market & co's"]);
+    expect(choicesFor(tabs, 'partner_spending').periods).toEqual(['2026', 'Nov']);
     expect(choicesFor(tabs, 'calcio').groceryStores).toEqual([]);
   });
 
@@ -110,9 +111,13 @@ describe('spending rows', () => {
   });
 
   it('accepts any non-blank category when the list is empty (sheet unreadable)', () => {
-    const r = toOperation(spendingDraft({ category: 'Pet supplies' }), { categories: [], methods: ['Card A'] });
+    const r = toOperation(spendingDraft({ category: 'Pet supplies' }), {
+      categories: [],
+      methods: ['Card A'],
+      periods: [],
+    });
     expect(r.ok).toBe(true);
-    const blank = toOperation(spendingDraft({ category: '' }), { categories: [], methods: ['Card A'] });
+    const blank = toOperation(spendingDraft({ category: '' }), { categories: [], methods: ['Card A'], periods: [] });
     expect(!blank.ok && blank.errors['category']).toBe('Pick a category');
   });
 
@@ -137,7 +142,10 @@ describe('calcio rows', () => {
   };
 
   it('round-trips', () => {
-    expect(toOperation(fromOperation(calcio), { categories: [], methods: [] })).toEqual({ ok: true, op: calcio });
+    expect(toOperation(fromOperation(calcio), { categories: [], methods: [], periods: [] })).toEqual({
+      ok: true,
+      op: calcio,
+    });
   });
 
   it('needs whole minutes and a location', () => {
@@ -145,7 +153,7 @@ describe('calcio rows', () => {
     if (d.type !== 'append-calcio') throw new Error('expected calcio');
     const r = toOperation(
       { ...d, fields: { ...d.fields, duration: '45.5', location: '' } },
-      { categories: [], methods: [] },
+      { categories: [], methods: [], periods: [] },
     );
     expect(!r.ok && r.errors).toMatchObject({ duration: 'Whole minutes', location: 'Required' });
   });

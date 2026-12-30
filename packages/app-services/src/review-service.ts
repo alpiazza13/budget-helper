@@ -60,6 +60,7 @@ import { describeError } from './sync-service.js';
 import { loadTabLists } from './tab-lists.js';
 import { loadCalcioLocations } from './calcio-locations.js';
 import { loadGroceryStores } from './grocery-stores.js';
+import { loadSpendingPeriods } from './spending-periods.js';
 
 /** "Sync now" is refused if a run or request started less than this long ago (owner decision, Stage 5b). */
 export const SYNC_COOLDOWN_MS = 5 * 60_000;
@@ -484,14 +485,14 @@ export class ReviewService {
     ];
     for (const tabKey of Object.keys(TABS) as TabKey[]) {
       const def = TABS[tabKey];
-      const none = { categories: [], methods: [], locations: [], groceryStores: [] };
+      const none = { categories: [], methods: [], locations: [], groceryStores: [], periods: [] };
       out.push({
         tabKey,
         // `mfa_money`'s owes headers name people (config, ADR-0032); this answer goes to signed-in users only.
         headers: [...(tabHeaders(tabKey, this.deps.sheets.mfaOwesHeaders) ?? [])],
         dateFormat: def.dateFormat,
         ...(isSpendingTab(tabKey)
-          ? { ...(await this.lists(tabKey)), locations: [], groceryStores }
+          ? { ...(await this.lists(tabKey)), locations: [], groceryStores, periods: await this.periods(tabKey) }
           : tabKey === 'calcio'
             ? { ...none, locations: await this.locations() }
             : none),
@@ -503,6 +504,11 @@ export class ReviewService {
   /** The calcio Location list (`calcio-locations.ts`: the past year's venues, 6 h cache, never fails). */
   private async locations(): Promise<string[]> {
     return [...(await loadCalcioLocations(this.deps, { logPrefix: 'meta', describe: describeError }))];
+  }
+
+  /** The spending tab's Period list (`spending-periods.ts`: the past year's values, 6 h cache, never fails). */
+  private async periods(tab: SpendingTabKey): Promise<string[]> {
+    return [...(await loadSpendingPeriods(this.deps, tab, { logPrefix: 'meta', describe: describeError }))];
   }
 
   /** The tab's Category and Method lists (`tab-lists.ts`: the sheet's dropdowns, 6 h cache, never fails). */
